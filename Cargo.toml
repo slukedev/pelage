@@ -104,6 +104,7 @@ incremental = true
 
 [patch."https://github.com/zed-industries/zed"]
 gpui_macos = { path = "crates/gpui-macos" }
+gpui_windows = { path = "crates/gpui-windows" }
 
 [lints.clippy]
 type_complexity = "allow"
