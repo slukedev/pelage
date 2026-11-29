@@ -41,7 +41,9 @@ use objc2_foundation::{
 use objc2_quartz_core::CATransaction;
 
 use crate::core::menu::MenuEntry;
-use crate::platform::macos::appkit::{Container, draw_now, gpui_view, gpui_window, to_rect};
+use crate::platform::macos::appkit::{
+    Container, draw_now, gpui_view, gpui_window, guarded, to_rect,
+};
 use crate::platform::macos::controls::menu::sync_menu;
 use crate::platform::macos::host::element_key;
 use crate::platform::macos::system::wording::worded;
@@ -1506,7 +1508,7 @@ impl ToolbarDelegate {
                 item.setLabel(&worded(&label));
                 // The item takes over the field's layout on assignment, so configure it first.
                 let field = match build {
-                    Some(build) => build(mtm),
+                    Some(build) => guarded(|| NSSearchField::new(mtm), || build(mtm)),
                     None => NSSearchField::new(mtm),
                 };
                 if !placeholder.is_empty() {
@@ -1574,7 +1576,7 @@ impl ToolbarDelegate {
             } => {
                 let item = NSToolbarItem::initWithItemIdentifier(NSToolbarItem::alloc(mtm), ident);
                 item.setLabel(&worded(&label));
-                let view = build(mtm);
+                let view = guarded(|| NSView::new(mtm), || build(mtm));
                 let pinned: Vec<_> = [
                     (size.width, view.widthAnchor()),
                     (size.height, view.heightAnchor()),

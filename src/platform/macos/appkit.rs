@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 
 use gpui::{Bounds, Pixels, Window};
@@ -12,6 +13,13 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{MainThreadMarker, NSArray, NSPoint, NSRect, NSSize};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+/// Runs app code that AppKit calls synchronously. objc2 methods and blocks are `C-unwind`, so a
+/// panic would unwind through AppKit's frames, which are not unwind-safe; it stops here and AppKit
+/// gets `fallback`. The panic hook has already reported it.
+pub(crate) fn guarded<R>(fallback: impl FnOnce() -> R, run: impl FnOnce() -> R) -> R {
+    catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| fallback())
+}
 
 define_class!(
     #[unsafe(super(NSView))]
