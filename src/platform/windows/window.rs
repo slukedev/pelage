@@ -121,8 +121,13 @@ pub(crate) fn on_destroy(hwnd: isize, teardown: impl FnOnce() + 'static) {
     let procedure: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT = destroying;
     // SAFETY: `hwnd` is GPUI's live window on this, its owning, thread; the procedure replaced is
     // kept and called for every message, and restored on WM_DESTROY.
-    let previous =
-        unsafe { SetWindowLongPtrW(HWND(hwnd as *mut _), GWLP_WNDPROC, procedure as isize) };
+    let previous = unsafe {
+        SetWindowLongPtrW(
+            HWND(hwnd as *mut _),
+            GWLP_WNDPROC,
+            procedure as usize as isize,
+        )
+    };
     if previous == 0 {
         log::warn!("native-gpui: cannot watch the window for its teardown; islands close late");
         return;
