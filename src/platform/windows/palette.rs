@@ -209,6 +209,17 @@ mod tests {
     }
 
     #[test]
+    fn the_layer_lets_mica_through_and_the_base_does_not() {
+        let light = chrome(Appearance::Light);
+        let dark = chrome(Appearance::Dark);
+        assert!((light.layer.a - 0.5).abs() < 0.01);
+        assert!((dark.layer.a - 0.3).abs() < 0.01);
+        assert_eq!((light.base.a, dark.base.a), (1., 1.));
+        assert!(light.base.l > 0.9 && dark.base.l < 0.2);
+        assert_eq!(light.close, dark.close);
+    }
+
+    #[test]
     fn label_tiers_fade_and_follow_the_mode() {
         let accent = Theme::default().accent;
         let alpha = |color| fluent_color(color, Appearance::Light, accent).a;
