@@ -5,8 +5,9 @@ pub(crate) enum Plan {
     Reload,
     Content(Vec<u64>),
     Structural {
+        #[cfg_attr(target_os = "windows", allow(dead_code))]
         content: Vec<u64>,
-        #[cfg_attr(target_os = "linux", allow(dead_code))]
+        #[cfg_attr(any(target_os = "linux", target_os = "windows"), allow(dead_code))]
         old_children: Vec<(Option<u64>, Vec<u64>)>,
     },
 }

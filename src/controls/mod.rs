@@ -1,7 +1,7 @@
 //! Control builders: the props and setters every platform shares. Each platform realizes them.
 //! A setter documented "macOS only" is accepted everywhere and ignored where it has no meaning.
 
-// Read only by realizers; Windows and Linux have none yet.
+// Read only by realizers; a target without one leaves them unused.
 #![cfg_attr(
     not(any(target_os = "macos", target_os = "windows", target_os = "linux")),
     allow(dead_code)

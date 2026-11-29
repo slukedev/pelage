@@ -29,6 +29,8 @@ pub(crate) mod surface;
 #[cfg(target_os = "windows")]
 pub(crate) mod theme;
 #[cfg(target_os = "windows")]
+pub mod tokens;
+#[cfg(target_os = "windows")]
 pub(crate) mod window;
 #[cfg(target_os = "windows")]
 pub(crate) mod xaml;

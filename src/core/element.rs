@@ -35,6 +35,8 @@ pub trait ComposedElement {
 }
 
 /// Implements `Element` and `IntoElement` for a [`NativeElement`] with an `id: ElementId` field.
+// Linux composes its controls, so it hosts no views.
+#[cfg_attr(target_os = "linux", allow(unused_macros))]
 macro_rules! hosted_element {
     ($ty:ty) => {
         impl gpui::Element for $ty {
@@ -171,6 +173,7 @@ macro_rules! composed_element {
 pub(crate) use composed_element;
 
 /// Forwards layout and paint to a wrapped `child: AnyElement`, painting through `Self::paint`.
+#[cfg_attr(target_os = "linux", allow(unused_macros))]
 macro_rules! wrapper_element {
     ($ty:ty $(, before_layout: $before:path)?) => {
         impl gpui::Element for $ty {
@@ -234,7 +237,7 @@ macro_rules! wrapper_element {
 #[allow(unused_imports)]
 pub(crate) use wrapper_element;
 
-#[cfg_attr(target_os = "linux", allow(dead_code))]
+#[cfg_attr(any(target_os = "linux", target_os = "windows"), allow(dead_code))]
 pub(crate) fn full_size() -> Style {
     Style {
         size: gpui::Size::full(),

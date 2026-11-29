@@ -100,7 +100,7 @@ for it. Until a platform has one, its builders compile but are not elements.
 
 ## Theme
 
-`Theme` is a GPUI global holding appearance, accent, contrast, reduced motion, reduced transparency and the system font. Each platform calls `core::theme::feed` from its own source; windows refresh only when a field changed, and `Theme::observe` re-renders without a relaunch. On macOS, `tokens::init` feeds it. `SystemColor` names are shared. Values are resolved per platform: NSColor, Fluent tokens plus the UISettings accent, or Adwaita / Breeze tokens plus the portal accent.
+`Theme` is a GPUI global holding appearance, accent, contrast, reduced motion, reduced transparency and the system font. Each platform calls `core::theme::feed` from its own source; windows refresh only when a field changed, and `Theme::observe` re-renders without a relaunch. `tokens::init` starts the feed on every platform. `SystemColor` names are shared. Values are resolved per platform: NSColor, Fluent tokens plus the UISettings accent, or Adwaita / Breeze tokens plus the portal accent.
 
 ## Security
 

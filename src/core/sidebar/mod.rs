@@ -5,9 +5,41 @@ pub mod plan;
 
 use std::path::PathBuf;
 
-use gpui::SharedString;
+use gpui::{Global, Pixels, SharedString};
 
 use super::theme::SystemColor;
+
+/// How rows are sized. macOS honours every size and Linux scales its rows; Windows rows have one
+/// height.
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
+pub enum SidebarRowSize {
+    #[default]
+    System,
+    Small,
+    Medium,
+    Large,
+}
+
+/// macOS only; ignored elsewhere.
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
+pub enum PaneAlign {
+    #[default]
+    WindowAligned,
+    FillPane,
+}
+
+/// Where GPUI's content starts beside the sidebar and an inspector.
+#[derive(Copy, Clone, PartialEq, Debug, Default)]
+pub struct SidebarMetrics {
+    pub left: Pixels,
+    pub top: Pixels,
+    pub right: Pixels,
+    pub bottom: Pixels,
+    pub thickness: Pixels,
+    pub collapsed: bool,
+}
+
+impl Global for SidebarMetrics {}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum SidebarIcon {

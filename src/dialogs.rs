@@ -1,82 +1,70 @@
-//! Open and save panels, the same call on every platform.
+//! File dialogs, links and the screen colour picker: one set of calls on every platform.
 //!
-//! They are GPUI's own pickers, which are already the native ones: on Windows `IFileOpenDialog` and
-//! `IFileSaveDialog` on a dedicated STA thread, owned by the active window and cancelled when it
-//! closes, so the UI thread keeps pumping while the dialog is up; `NSOpenPanel` and `NSSavePanel`
-//! on macOS; the FileChooser portal on Linux.
+//! Each returns a [`Task`] that settles off the UI thread, so the window keeps drawing while a
+//! dialog is up. A cancelled dialog is an empty result, never an error.
+//!
+//! - macOS: `NSOpenPanel` and `NSSavePanel`; links through `NSWorkspace`.
+//! - Windows: `IFileOpenDialog` and `IFileSaveDialog` on a dedicated STA thread, owned by the
+//!   window; links through the shell.
+//! - Linux: the FileChooser, OpenURI and Screenshot portals, parented to the window on X11.
+//!
+//! Links open only when their scheme is allowed: `http`, `https` and `mailto`, or the app's own
+//! list through [`open_url_allowing`].
 
-use std::future::Future;
-use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use gpui::{App, PathPromptOptions, SharedString};
+use gpui::{App, Hsla, Task, Window};
 
-#[derive(Clone, Debug, Default)]
-pub struct OpenOptions {
-    pub files: bool,
-    pub directories: bool,
-    pub multiple: bool,
-    /// The confirm button's title; the platform's own when `None`.
-    pub prompt: Option<SharedString>,
-}
+pub use crate::core::dialogs::{
+    DialogError, FileFilter, OPENABLE_SCHEMES, OpenOptions, SaveOptions, openable_scheme,
+};
 
-impl OpenOptions {
-    pub fn files() -> Self {
-        Self {
-            files: true,
-            ..Self::default()
-        }
-    }
+#[cfg(target_os = "linux")]
+use crate::platform::linux::dialogs as imp;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use crate::platform::shell_dialogs as imp;
 
-    pub fn directory() -> Self {
-        Self {
-            directories: true,
-            ..Self::default()
-        }
-    }
-
-    pub fn multiple(mut self) -> Self {
-        self.multiple = true;
-        self
-    }
-
-    pub fn prompt(mut self, prompt: impl Into<SharedString>) -> Self {
-        self.prompt = Some(prompt.into());
-        self
-    }
-}
-
-/// The chosen paths, or `None` when the panel was cancelled.
+/// The chosen files or folders; empty when the user cancels.
 pub fn open_files(
+    window: &Window,
     cx: &App,
     options: OpenOptions,
-) -> impl Future<Output = io::Result<Option<Vec<PathBuf>>>> + 'static {
-    let picked = cx.prompt_for_paths(PathPromptOptions {
-        files: options.files || !options.directories,
-        directories: options.directories,
-        multiple: options.multiple,
-        prompt: options.prompt,
-    });
-    async move { settle(picked.await) }
+) -> Task<Result<Vec<PathBuf>, DialogError>> {
+    imp::open_files(window, cx, options)
 }
 
-/// Where to save, starting in `directory` with `suggested_name` filled in; `None` when cancelled.
+/// The path to save to, or `None` when the user cancels.
 pub fn save_file(
+    window: &Window,
     cx: &App,
-    directory: &Path,
-    suggested_name: Option<&str>,
-) -> impl Future<Output = io::Result<Option<PathBuf>>> + 'static {
-    let picked = cx.prompt_for_new_path(directory, suggested_name);
-    async move { settle(picked.await) }
+    options: SaveOptions,
+) -> Task<Result<Option<PathBuf>, DialogError>> {
+    imp::save_file(window, cx, options)
 }
 
-fn settle<T, E: std::fmt::Display>(
-    received: Result<Result<Option<T>, E>, impl std::fmt::Debug>,
-) -> io::Result<Option<T>> {
-    match received {
-        Ok(Ok(picked)) => Ok(picked),
-        Ok(Err(error)) => Err(io::Error::other(error.to_string())),
-        // The window closed before the panel answered.
-        Err(_) => Ok(None),
+/// Opens an `http`, `https` or `mailto` link in the user's handler for it.
+pub fn open_url(window: &Window, cx: &App, url: &str) -> Task<Result<(), DialogError>> {
+    open_url_allowing(window, cx, url, &OPENABLE_SCHEMES)
+}
+
+/// As [`open_url`], with the app's own list of schemes it may open.
+pub fn open_url_allowing(
+    window: &Window,
+    cx: &App,
+    url: &str,
+    schemes: &[&str],
+) -> Task<Result<(), DialogError>> {
+    if openable_scheme(url, schemes).is_none() {
+        return Task::ready(Err(DialogError::Refused(format!(
+            "{url:?} is not a link the app may open"
+        ))));
     }
+    imp::open_url(window, cx, url.trim())
+}
+
+/// A colour the user picks from anywhere on screen; `None` when they cancel. Linux only, through
+/// the Screenshot portal; macOS and Windows answer `None` at once, their colour wells having a
+/// picker of their own.
+pub fn pick_color(window: &Window, cx: &App) -> Task<Result<Option<Hsla>, DialogError>> {
+    imp::pick_color(window, cx)
 }

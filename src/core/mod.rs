@@ -1,12 +1,10 @@
 //! Platform-neutral: what every realizer shares. No `unsafe`, no platform types.
 
-// Seams the Windows and Linux realizers plug into; until they land only macOS uses them.
+// Seams the realizers plug into; a target without one leaves them unused.
 #![cfg_attr(
-    all(not(target_os = "macos"), not(target_os = "linux")),
+    not(any(target_os = "macos", target_os = "windows", target_os = "linux")),
     allow(dead_code, unused_macros)
 )]
-// Linux composes its controls, so the hosted-view macros go unused there.
-#![cfg_attr(target_os = "linux", allow(unused_macros))]
 
 pub mod dialogs;
 pub mod element;

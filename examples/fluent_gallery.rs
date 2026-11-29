@@ -9,6 +9,7 @@ use gpui::{
     App, Bounds, Context, Hsla, Render, SharedString, Window, WindowBounds, actions, div, point,
     prelude::*, px, rgb, size,
 };
+use native_gpui::dialogs;
 use native_gpui::sidebar::{NativeSidebar, SidebarMetrics, SidebarOptions};
 use native_gpui::{
     CheckState, DateElements, LevelStyle, MenuCommand, MenuEntry, MenuSection, Theme, add_menu,
@@ -427,15 +428,16 @@ fn main() {
                 cx.notify();
             });
         });
-        cx.on_action(|_: &OpenFile, cx| {
-            let picked =
-                native_gpui::dialogs::open_files(cx, native_gpui::dialogs::OpenOptions::files());
-            cx.spawn(async move |_| {
-                if let Ok(Some(paths)) = picked.await {
-                    eprintln!("opened {paths:?}");
-                }
-            })
-            .detach();
+        cx.on_action(move |_: &OpenFile, cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                let picked = dialogs::open_files(window, cx, dialogs::OpenOptions::files());
+                cx.spawn(async move |_, _| {
+                    if let Ok(paths) = picked.await {
+                        eprintln!("opened {paths:?}");
+                    }
+                })
+                .detach();
+            });
         });
 
         if let Some(seconds) = std::env::var("NG_QUIT_AFTER")

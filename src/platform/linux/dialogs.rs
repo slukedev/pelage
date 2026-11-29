@@ -14,9 +14,7 @@ use ashpd::desktop::open_uri::OpenFileRequest;
 use gpui::{App, Hsla, Task, Window};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-pub use crate::core::dialogs::{
-    DialogError, FileFilter, OPENABLE_SCHEMES, OpenOptions, SaveOptions, openable_scheme,
-};
+use crate::core::dialogs::{DialogError, FileFilter, OpenOptions, SaveOptions};
 
 fn parent(window: &Window) -> Option<c_ulong> {
     let handle = HasWindowHandle::window_handle(window).ok()?;
@@ -68,8 +66,7 @@ fn paths(files: &SelectedFiles) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The chosen files, or none when the user cancels.
-pub fn open_files(
+pub(crate) fn open_files(
     window: &Window,
     cx: &App,
     options: OpenOptions,
@@ -96,8 +93,7 @@ pub fn open_files(
     })
 }
 
-/// The path to save to, or `None` when the user cancels.
-pub fn save_file(
+pub(crate) fn save_file(
     window: &Window,
     cx: &App,
     options: SaveOptions,
@@ -123,26 +119,12 @@ pub fn save_file(
     })
 }
 
-/// Opens an `http`, `https` or `mailto` link in the user's handler for it.
-pub fn open_url(window: &Window, cx: &App, url: &str) -> Task<Result<(), DialogError>> {
-    open_url_allowing(window, cx, url, &OPENABLE_SCHEMES)
-}
-
-/// As [`open_url`], with the app's own list of schemes it may open.
-pub fn open_url_allowing(
-    window: &Window,
-    cx: &App,
-    url: &str,
-    schemes: &[&str],
-) -> Task<Result<(), DialogError>> {
+/// `url` has passed the scheme allowlist.
+pub(crate) fn open_url(window: &Window, cx: &App, url: &str) -> Task<Result<(), DialogError>> {
     let xid = parent(window);
-    let checked = openable_scheme(url, schemes)
-        .ok_or_else(|| DialogError::Refused(format!("{url:?} is not a link the app may open")))
-        .and_then(|_| {
-            ashpd::Uri::parse(url.trim()).map_err(|e| DialogError::Refused(e.to_string()))
-        });
+    let uri = ashpd::Uri::parse(url).map_err(|e| DialogError::Refused(e.to_string()));
     cx.background_executor().spawn(async move {
-        let uri = checked?;
+        let uri = uri?;
         OpenFileRequest::default()
             .identifier(identifier(xid))
             .ask(false)
@@ -153,9 +135,7 @@ pub fn open_url_allowing(
     })
 }
 
-/// A colour the user picks from anywhere on screen, through the Screenshot portal; `None` when
-/// they cancel.
-pub fn pick_color(window: &Window, cx: &App) -> Task<Result<Option<Hsla>, DialogError>> {
+pub(crate) fn pick_color(window: &Window, cx: &App) -> Task<Result<Option<Hsla>, DialogError>> {
     let xid = parent(window);
     cx.background_executor().spawn(async move {
         let request = Color::pick()

@@ -8,11 +8,13 @@ use ::windows::UI::ViewManagement::{
     AccessibilitySettings, UIColorType, UISettings, UISettingsAnimationsEnabledChangedEventArgs,
 };
 use ::windows::core::{IInspectable, RuntimeType};
+use std::cell::Cell;
+
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
-use gpui::{App, Global};
+use gpui::{App, Global, Hsla};
 
-use crate::core::theme::feed;
+use crate::core::theme::{Appearance, Theme, feed};
 use crate::platform::windows::palette::{self, Rgb8, SystemValues};
 
 /// Keeps the settings objects, and so their subscriptions, alive for the app's life.
@@ -99,9 +101,26 @@ fn subscribe(
     }
 }
 
+thread_local! {
+    static CURRENT: Cell<Option<(Appearance, Hsla)>> = const { Cell::new(None) };
+}
+
+/// The appearance and accent last read, or the defaults before the first read.
+pub(crate) fn current() -> (Appearance, Hsla) {
+    CURRENT.get().unwrap_or_else(|| {
+        let theme = Theme::default();
+        (theme.appearance, theme.accent)
+    })
+}
+
 fn publish(cx: &mut App, settings: &UISettings, accessibility: Option<&AccessibilitySettings>) {
     let values = read(settings, accessibility);
-    feed(cx, |theme| palette::apply(&values, theme));
+    let mut fed = None;
+    feed(cx, |theme| {
+        palette::apply(&values, theme);
+        fed = Some((theme.appearance, theme.accent));
+    });
+    CURRENT.set(fed);
 }
 
 fn read(settings: &UISettings, accessibility: Option<&AccessibilitySettings>) -> SystemValues {

@@ -48,29 +48,13 @@ pub use self::dragdrop::{drag_files, drag_files_deletable};
 use crate::core::sidebar::model::{Model, Node};
 use crate::core::sidebar::plan::plan_diff;
 pub use crate::core::sidebar::{
-    SidebarDiff, SidebarDrop, SidebarExpand, SidebarIcon, SidebarItem, SidebarMove, sidebar_group,
-    sidebar_item,
+    PaneAlign, SidebarDiff, SidebarDrop, SidebarExpand, SidebarIcon, SidebarItem, SidebarMetrics,
+    SidebarMove, SidebarRowSize, sidebar_group, sidebar_item,
 };
 
 pub const BADGE_GAP: f64 = 6.0;
 
 pub const CORE_TYPES_BUNDLE: &str = "/System/Library/CoreServices/CoreTypes.bundle";
-
-#[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
-pub enum PaneAlign {
-    #[default]
-    WindowAligned,
-    FillPane,
-}
-
-#[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
-pub enum SidebarRowSize {
-    #[default]
-    System,
-    Small,
-    Medium,
-    Large,
-}
 
 impl SidebarRowSize {
     fn appkit(self) -> NSTableViewRowSizeStyle {
@@ -130,18 +114,6 @@ impl Default for SidebarOptions {
         }
     }
 }
-
-#[derive(Copy, Clone, PartialEq, Debug, Default)]
-pub struct SidebarMetrics {
-    pub left: Pixels,
-    pub top: Pixels,
-    pub right: Pixels,
-    pub bottom: Pixels,
-    pub thickness: Pixels,
-    pub collapsed: bool,
-}
-
-impl Global for SidebarMetrics {}
 
 #[derive(Copy, Clone, PartialEq, Debug)]
 pub struct SidebarProbe {
@@ -628,6 +600,11 @@ impl NativeSidebar {
             .setPosition_ofDividerAtIndex(thickness.to_f64(), 0);
         views.sidebar_moving.set(false);
         self.0.align();
+    }
+
+    /// The sidebar's width now; zero while collapsed.
+    pub fn thickness(&self) -> Pixels {
+        self.metrics().thickness
     }
 
     /// The width the user last dragged the sidebar to.

@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, AnyView, App, Bounds, DispatchPhase, EntityId, IntoElement, MouseDownEvent,
-    ParentElement, Pixels, StyleRefinement, Styled, Window, div,
+    ParentElement, Pixels, SharedString, StyleRefinement, Styled, Window, div,
 };
 
 use crate::core::element::wrapper_element;
@@ -86,6 +86,31 @@ pub struct NativeRoot {
 }
 
 impl NativeRoot {
+    /// Linux only, the header bar's title; set the window's title elsewhere.
+    pub fn title(self, _: impl Into<SharedString>) -> Self {
+        self
+    }
+
+    /// Linux only; ignored elsewhere.
+    pub fn subtitle(self, _: impl Into<SharedString>) -> Self {
+        self
+    }
+
+    /// Linux only, a control at the header bar's start; ignored elsewhere.
+    pub fn header_start(self, _: impl IntoElement) -> Self {
+        self
+    }
+
+    /// Linux only, a control at the header bar's end; ignored elsewhere.
+    pub fn header_end(self, _: impl IntoElement) -> Self {
+        self
+    }
+
+    /// Linux only; ignored elsewhere.
+    pub fn header_bar(self, _: bool) -> Self {
+        self
+    }
+
     fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         let host = WinHost::get(window, cx);
         host.inspect(|surface, _| surface.sync(window, cx));

@@ -23,8 +23,8 @@ use crate::core::motion::{Animation, Motion, animate};
 use crate::core::sidebar::model::Model;
 use crate::core::sidebar::plan::{Plan, plan_diff};
 pub use crate::core::sidebar::{
-    SidebarDiff, SidebarDrop, SidebarExpand, SidebarIcon, SidebarItem, SidebarMove, sidebar_group,
-    sidebar_item,
+    PaneAlign, SidebarDiff, SidebarDrop, SidebarExpand, SidebarIcon, SidebarItem, SidebarMetrics,
+    SidebarMove, SidebarRowSize, sidebar_group, sidebar_item,
 };
 use crate::platform::linux::controls::FocusStop;
 use crate::platform::linux::controls::menu::{Hooks, OpenMenu, Pick, Row, panel, rows_of};
@@ -36,23 +36,6 @@ use crate::platform::linux::tokens::adwaita::metrics as m;
 
 /// Below this window width the sidebar overlays the content instead of sitting beside it.
 pub(crate) const BREAKPOINT: Pixels = px(400.);
-
-#[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
-pub enum SidebarRowSize {
-    #[default]
-    System,
-    Small,
-    Medium,
-    Large,
-}
-
-/// macOS only; ignored elsewhere.
-#[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
-pub enum PaneAlign {
-    #[default]
-    WindowAligned,
-    FillPane,
-}
 
 #[derive(Clone, Debug)]
 pub struct SidebarOptions {
@@ -131,6 +114,8 @@ pub(crate) struct SidebarState {
     resize: RefCell<Option<Resize>>,
     typeahead: RefCell<Typeahead>,
     focus: FocusHandle,
+    window: AnyWindowHandle,
+    inspector: Cell<Option<Pixels>>,
     scroll: ScrollHandle,
     handlers: RefCell<Handlers>,
     menu: Entity<RowMenu>,
@@ -193,6 +178,8 @@ impl NativeSidebar {
             resize: RefCell::default(),
             typeahead: RefCell::default(),
             focus: cx.focus_handle(),
+            window: window.window_handle(),
+            inspector: Cell::new(None),
             scroll: ScrollHandle::new(),
             handlers: RefCell::new(Handlers {
                 select: None,
@@ -337,6 +324,9 @@ impl NativeSidebar {
         self.0.handlers.borrow_mut().eject = Some(Rc::new(handler));
     }
 
+    /// Windows only; GNOME puts Preferences in the primary menu.
+    pub fn on_settings(&self, _handler: impl Fn(&mut Window, &mut App) + 'static) {}
+
     pub fn on_expand(&self, handler: impl Fn(&SidebarExpand, &mut Window, &mut App) + 'static) {
         self.0.handlers.borrow_mut().expand = Some(Rc::new(handler));
     }
@@ -383,6 +373,7 @@ impl NativeSidebar {
         self.0.refresh.request();
     }
 
+    /// The sidebar's width while shown.
     pub fn thickness(&self) -> Pixels {
         self.0.width.get()
     }
@@ -399,6 +390,55 @@ impl NativeSidebar {
             .width
             .set(self.0.width.get().clamp(limits.0, limits.1));
         self.0.refresh.request();
+    }
+
+    /// Reserves `thickness` at the right edge for an inspector GPUI draws, published as
+    /// [`SidebarMetrics::right`]; the limits are macOS only.
+    pub fn set_inspector(&self, thickness: Option<Pixels>, _min: Pixels, _max: Pixels) {
+        self.0.inspector.set(thickness);
+        self.0.refresh.request();
+    }
+
+    pub fn set_inspector_thickness(&self, thickness: Pixels) {
+        if self.0.inspector.get().is_some() {
+            self.set_inspector(Some(thickness), thickness, thickness);
+        }
+    }
+
+    /// The inspector is GPUI's own on Linux, so there is never a resize to take.
+    pub fn take_inspector_resize(&self) -> Option<Pixels> {
+        None
+    }
+
+    /// macOS only; ignored elsewhere.
+    pub fn set_inspector_footer(&self, _height: Pixels) {}
+
+    /// The content already sits beside the sidebar on Linux, so only the inspector is an inset.
+    pub fn metrics(&self) -> SidebarMetrics {
+        SidebarMetrics {
+            right: self.0.inspector.get().unwrap_or_default(),
+            thickness: self.0.width.get(),
+            collapsed: self.0.collapsed.get(),
+            ..SidebarMetrics::default()
+        }
+    }
+
+    /// Moves the keyboard from the rows to the content.
+    pub fn focus_content(&self) {
+        let (window, focus) = (self.0.window, self.0.focus.clone());
+        let mut cx = self.0.refresh.cx.clone();
+        self.0
+            .refresh
+            .executor
+            .spawn(async move {
+                cx.update_window(window, |_, window, cx| {
+                    if focus.contains_focused(window, cx) {
+                        window.blur(cx);
+                    }
+                })
+                .ok();
+            })
+            .detach();
     }
 
     pub fn set_toolbar(&self, visible: bool) {

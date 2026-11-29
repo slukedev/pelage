@@ -24,8 +24,8 @@ use crate::controls::MenuEntry;
 use crate::core::sidebar::model::{Model, Node};
 use crate::core::sidebar::plan::{Plan, plan_diff};
 pub use crate::core::sidebar::{
-    SidebarDiff, SidebarDrop, SidebarExpand, SidebarIcon, SidebarItem, SidebarMove, sidebar_group,
-    sidebar_item,
+    PaneAlign, SidebarDiff, SidebarDrop, SidebarExpand, SidebarIcon, SidebarItem, SidebarMetrics,
+    SidebarMove, SidebarRowSize, sidebar_group, sidebar_item,
 };
 use crate::core::theme::{Appearance, Theme};
 use crate::platform::windows::controls::build_menu;
@@ -38,23 +38,6 @@ use crate::platform::windows::xaml::{brush, element_theme, read_text, report, sy
 
 /// Fluent's compact rail.
 const RAIL: f32 = 48.;
-
-#[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
-pub enum PaneAlign {
-    #[default]
-    WindowAligned,
-    FillPane,
-}
-
-/// macOS only; Windows rows have one height.
-#[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
-pub enum SidebarRowSize {
-    #[default]
-    System,
-    Small,
-    Medium,
-    Large,
-}
 
 #[derive(Clone, Debug)]
 pub struct SidebarOptions {
@@ -99,19 +82,6 @@ impl Default for SidebarOptions {
         }
     }
 }
-
-/// Where GPUI's content starts beside the sidebar and an inspector.
-#[derive(Copy, Clone, PartialEq, Debug, Default)]
-pub struct SidebarMetrics {
-    pub left: Pixels,
-    pub top: Pixels,
-    pub right: Pixels,
-    pub bottom: Pixels,
-    pub thickness: Pixels,
-    pub collapsed: bool,
-}
-
-impl Global for SidebarMetrics {}
 
 type SelectHandler = Rc<dyn Fn(&Option<SharedString>, &mut Window, &mut App)>;
 type ExpandHandler = Rc<dyn Fn(&SidebarExpand, &mut Window, &mut App)>;
@@ -167,15 +137,19 @@ impl State {
 
     fn width(&self) -> Pixels {
         if self.open.get() {
-            let (min, max) = self.limits.get();
-            let thickness = self.thickness.get().max(min);
-            if max > min {
-                thickness.min(max)
-            } else {
-                thickness
-            }
+            self.open_width()
         } else {
             px(RAIL)
+        }
+    }
+
+    fn open_width(&self) -> Pixels {
+        let (min, max) = self.limits.get();
+        let thickness = self.thickness.get().max(min);
+        if max > min {
+            thickness.min(max)
+        } else {
+            thickness
         }
     }
 
@@ -667,6 +641,11 @@ impl NativeSidebar {
             );
         }
         defer(&self.0.cx, |window, _| window.refresh());
+    }
+
+    /// The pane's width while open.
+    pub fn thickness(&self) -> Pixels {
+        self.0.open_width()
     }
 
     /// The pane is not dragged on Windows, so there is never a resize to take.
