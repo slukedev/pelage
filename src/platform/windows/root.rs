@@ -3,6 +3,7 @@ use gpui::{
     ParentElement, Pixels, SharedString, StyleRefinement, Styled, Window, div,
 };
 
+use crate::controls::toast::toast_layer;
 use crate::core::element::wrapper_element;
 use crate::platform::windows::surface::WinHost;
 use crate::platform::windows::{menus, sidebar};
@@ -16,7 +17,14 @@ pub fn native_root(child: impl IntoElement) -> NativeRoot {
             .flex()
             .flex_col()
             .child(menus::menu_bar())
-            .child(div().flex_1().min_h_0().child(child))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(child)
+                    .child(toast_layer()),
+            )
             .into_any_element(),
     }
 }

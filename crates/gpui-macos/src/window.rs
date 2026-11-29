@@ -67,11 +67,11 @@ use raw_window_handle as rwh;
 use smallvec::SmallVec;
 use std::{
     cell::Cell,
-    ffi::{CStr, CString, c_void},
+    ffi::{CStr, CString, OsStr, c_void},
     mem,
     ops::Range,
     os::unix::ffi::OsStrExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     ptr::{self, NonNull},
     rc::Rc,
     sync::{
@@ -1477,11 +1477,7 @@ impl MacWindow {
                 nil
             };
 
-            let value_str = if !value.is_null() {
-                CStr::from_ptr(NSString::UTF8String(value)).to_string_lossy()
-            } else {
-                "".into()
-            };
+            let value_str = string_from_ns(value).unwrap_or_default();
 
             match value_str.as_ref() {
                 "manual" => Some(UserTabbingPreference::Never),
@@ -2313,11 +2309,7 @@ impl PlatformWindow for MacWindow {
                             nil
                         };
 
-                        let action_str = if !action.is_null() {
-                            CStr::from_ptr(NSString::UTF8String(action)).to_string_lossy()
-                        } else {
-                            "".into()
-                        };
+                        let action_str = string_from_ns(action).unwrap_or_default();
 
                         match action_str.as_ref() {
                             "None" => {
@@ -3866,7 +3858,7 @@ fn external_paths_from_event(dragging_info: *mut Object) -> Option<ExternalPaths
     if filenames != nil {
         let mut paths = SmallVec::new();
         for file in unsafe { filenames.iter() } {
-            paths.push(PathBuf::from(unsafe { string_from_ns(file) }));
+            paths.extend(unsafe { string_from_ns(file) }.map(PathBuf::from));
         }
         if !paths.is_empty() {
             return Some(ExternalPaths(paths));
@@ -3885,15 +3877,16 @@ fn external_paths_from_event(dragging_info: *mut Object) -> Option<ExternalPaths
         let url: id = unsafe { msg_send![class!(NSURL), URLWithString: ns_string(&file_url)] };
         if url != nil {
             let path: id = unsafe { msg_send![url, path] };
-            if path != nil {
+            if let Some(path) = unsafe { string_from_ns(path) } {
                 let mut paths = SmallVec::new();
-                paths.push(PathBuf::from(unsafe { string_from_ns(path) }));
+                paths.push(PathBuf::from(path));
                 return Some(ExternalPaths(paths));
             }
         }
     }
 
-    // Pass a web URL through ExternalPaths as an opaque value; the app recognises it.
+    // Pass a web URL through ExternalPaths as an opaque value; the app recognises it. It is
+    // not a path: an app must not open or stat it as one.
     if let Some(url) = pasteboard_string(pasteboard, "public.url")
         && (url.starts_with("http://") || url.starts_with("https://"))
     {
@@ -3931,17 +3924,25 @@ fn external_paths_from_event(dragging_info: *mut Object) -> Option<ExternalPaths
     None
 }
 
-unsafe fn string_from_ns(string: id) -> String {
+/// The text of `string` when it is an `NSString` that converts to UTF-8. Drag sources, the
+/// pasteboard and user defaults can hand back nil, another class or an unconvertible string.
+pub(crate) unsafe fn string_from_ns(string: id) -> Option<String> {
     unsafe {
-        CStr::from_ptr(NSString::UTF8String(string))
-            .to_string_lossy()
-            .into_owned()
+        if string.is_null() {
+            return None;
+        }
+        let is_string: BOOL = msg_send![string, isKindOfClass: class!(NSString)];
+        if is_string != YES {
+            return None;
+        }
+        let utf8 = NSString::UTF8String(string);
+        (!utf8.is_null()).then(|| CStr::from_ptr(utf8).to_string_lossy().into_owned())
     }
 }
 
 fn pasteboard_string(pasteboard: id, pasteboard_type: &str) -> Option<String> {
     let value: id = unsafe { msg_send![pasteboard, stringForType: ns_string(pasteboard_type)] };
-    (value != nil).then(|| unsafe { string_from_ns(value) })
+    unsafe { string_from_ns(value) }
 }
 
 fn pasteboard_has_type(pasteboard: id, pasteboard_type: &str) -> bool {
@@ -3969,9 +3970,22 @@ fn promised_paths(dragging_info: id, pasteboard: id) -> Option<SmallVec<[PathBuf
     }
     let mut paths = SmallVec::new();
     for name in unsafe { names.iter() } {
-        paths.push(directory.join(unsafe { string_from_ns(name) }));
+        let promised =
+            unsafe { string_from_ns(name) }.and_then(|name| promised_file(&directory, &name));
+        paths.extend(promised);
     }
     Some(paths)
+}
+
+/// Where a promised file lands, or `None` when the drag source names anything but a plain file
+/// name: an absolute path, `..`, a separator or a NUL would put it outside `directory`.
+fn promised_file(directory: &Path, name: &str) -> Option<PathBuf> {
+    let file = Path::new(name).file_name()?;
+    if file != OsStr::new(name) || name.contains('\0') {
+        return None;
+    }
+    let path = directory.join(file);
+    (path.parent() == Some(directory)).then_some(path)
 }
 
 fn unique_drop_directory() -> PathBuf {
@@ -4293,5 +4307,42 @@ mod tests {
     #[test]
     fn display_id_for_screen_returns_none_for_null_screen() {
         assert_eq!(display_id_for_screen(nil), None);
+    }
+
+    #[test]
+    fn promised_files_stay_in_the_drop_directory() {
+        let directory = Path::new("/tmp/gpui-drop-1");
+        assert_eq!(
+            promised_file(directory, "photo.jpg"),
+            Some(directory.join("photo.jpg"))
+        );
+        assert_eq!(
+            promised_file(directory, ".hidden"),
+            Some(directory.join(".hidden"))
+        );
+        for name in [
+            "",
+            ".",
+            "..",
+            "../escape",
+            "a/../../escape",
+            "nested/file",
+            "/etc/passwd",
+            "trailing/",
+            "nul\0byte",
+        ] {
+            assert_eq!(promised_file(directory, name), None, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn non_strings_have_no_text() {
+        assert_eq!(unsafe { string_from_ns(nil) }, None);
+        let number: id = unsafe { msg_send![class!(NSNumber), numberWithInt: 7] };
+        assert_eq!(unsafe { string_from_ns(number) }, None);
+        assert_eq!(
+            unsafe { string_from_ns(ns_string("drop")) }.as_deref(),
+            Some("drop")
+        );
     }
 }

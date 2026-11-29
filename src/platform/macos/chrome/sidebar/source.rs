@@ -6,6 +6,7 @@ use objc2_foundation::{NSInteger, NSNotification, ns_string};
 
 use super::cell::tint_rows;
 use super::{Shared, SidebarExpand, SidebarIcon};
+use crate::platform::macos::appkit::guarded;
 
 pub(super) fn children(shared: &Shared, item: Option<&AnyObject>) -> NSInteger {
     shared
@@ -65,7 +66,7 @@ pub(super) fn selection_changed(shared: &Shared) {
 pub(super) fn menu_needs_update(shared: &Shared, menu: &NSMenu, target: &AnyObject) {
     let row = shared.id_at_row(shared.outline.clickedRow());
     let entries = match (&row, shared.on_menu.borrow().as_ref()) {
-        (Some(row), Some((entries, _))) => entries(row),
+        (Some(row), Some((entries, _))) => guarded(Vec::new, || entries(row)),
         _ => Vec::new(),
     };
     *shared.menu_row.borrow_mut() = row;

@@ -6,6 +6,7 @@
     allow(dead_code, unused_macros)
 )]
 
+pub mod alert;
 pub mod dialogs;
 pub mod element;
 pub mod exec;
@@ -16,4 +17,5 @@ pub mod menu;
 pub mod motion;
 pub mod sidebar;
 pub mod theme;
+pub mod toast;
 pub mod value;

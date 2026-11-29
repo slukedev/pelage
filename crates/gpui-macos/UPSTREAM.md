@@ -18,9 +18,13 @@ of this crate (zed `#64251`).
 
 Everything that differs from upstream lives in `patches/`, one file per change,
 with provenance in the file header. On this tip that is `0001` through
-`0007`. `0007` drains an autorelease pool around the launch work `0003`
+`0009`. `0007` drains an autorelease pool around the launch work `0003`
 runs before `app.run()` (re-applied from a9ed59c; the 90d8514 roll dropped
-it). `CHANGELOG.md` records each roll.
+it). `0008` and `0009` are hardening: NSStrings from drag sources, the
+pasteboard and defaults are checked before they are read, promised file
+names stay inside the drop directory, and `GPUI_LAUNCH_TRACE` is read only
+in debug builds or with the `launch-trace` feature. `CHANGELOG.md` records
+each roll.
 
 ## Rolling
 

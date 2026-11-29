@@ -6,6 +6,7 @@ use std::rc::Rc;
 use crate::controls::{CheckState, MenuView};
 use crate::core::menu::{Fill, ViewFill};
 pub use crate::core::menu::{MenuCommand, MenuSection, TextCommand};
+use crate::platform::macos::appkit::guarded;
 use crate::platform::macos::controls::menu::{event_mask, set_state};
 use crate::platform::macos::system::wording::worded;
 use block2::RcBlock;
@@ -476,7 +477,9 @@ fn refresh_view(row: &NSMenuItem) {
     let Some(fill) = fill else {
         return;
     };
-    let fresh = fill();
+    let Some(fresh) = guarded(|| None, || Some(fill())) else {
+        return;
+    };
     let changed = VIEWS.with_borrow_mut(|views| {
         let view = views.iter_mut().find(|view| holds(&view.row, row))?;
         (view.shown != fresh).then(|| view.shown = fresh.clone())
@@ -524,7 +527,7 @@ fn refill(menu: &NSMenu) {
         return;
     };
     menu.removeAllItems();
-    insert_commands(mtm, menu, 0, fill());
+    insert_commands(mtm, menu, 0, guarded(Vec::new, || fill()));
 }
 
 thread_local! {
@@ -722,15 +725,18 @@ define_class!(
             }
             refresh_view(item);
             if let Some(state) =
-                STATE.with_borrow(Option::clone).and_then(|check| check(&*action))
+                STATE.with_borrow(Option::clone).and_then(|check| guarded(|| None, || check(&*action)))
             {
                 set_state(item, state);
             }
-            if let Some(title) = TITLE.with_borrow(Option::clone).and_then(|t| t(&*action)) {
+            if let Some(title) = TITLE
+                .with_borrow(Option::clone)
+                .and_then(|title| guarded(|| None, || title(&*action)))
+            {
                 item.setTitle(&worded(&title));
             }
             let enabled = ENABLED.with_borrow(Option::clone);
-            Bool::new(enabled.is_none_or(|enabled| enabled(&*action)))
+            Bool::new(enabled.is_none_or(|enabled| guarded(|| false, || enabled(&*action))))
         }
     }
 

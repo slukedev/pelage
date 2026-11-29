@@ -22,6 +22,7 @@ use super::glyph::Glyph;
 use super::menus;
 use super::popover::{self, Placement};
 use super::style::palette;
+use crate::controls::toast::toast_layer;
 use crate::core::element::{ComposedElement, composed_element};
 use crate::core::value::{NativeHandler, NativeValue};
 
@@ -407,6 +408,7 @@ impl ComposedElement for NativeRoot {
             .id(self.id.clone())
             .key_context("NativeRoot")
             .track_focus(&root_focus)
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -449,6 +451,7 @@ impl ComposedElement for NativeRoot {
             .children(header_line)
             .child(body)
             .children(menu_panel)
+            .child(toast_layer())
             .into_any_element();
         frame::frame(content, &p, window)
     }

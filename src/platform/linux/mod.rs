@@ -5,6 +5,7 @@ pub mod chrome;
 pub(crate) mod controls;
 pub(crate) mod desktop;
 pub(crate) mod dialogs;
+pub(crate) mod feedback;
 pub(crate) mod glyph;
 pub(crate) mod icons;
 pub(crate) mod menus;
