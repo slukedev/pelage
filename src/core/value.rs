@@ -42,6 +42,52 @@ impl From<bool> for CheckState {
     }
 }
 
+/// A file, folder or type whose system icon is wanted.
+#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
+pub enum FileType<'a> {
+    Folder,
+    FullFolder,
+    /// A filename extension without the dot, e.g. `"zip"`.
+    Extension(&'a str),
+    Uti(&'a str),
+    Path(&'a str),
+    FullPath(&'a str),
+    /// An AppKit image by name, e.g. `"NSTrashFull"`.
+    Named(&'a str),
+}
+
+impl FileType<'_> {
+    pub(crate) fn tag(self) -> String {
+        match self {
+            FileType::Folder => "uti:public.folder".into(),
+            FileType::FullFolder => "uti:public.folder+full".into(),
+            FileType::Uti(uti) => format!("uti:{uti}"),
+            FileType::Extension(extension) => format!("ext:{extension}"),
+            FileType::Path(path) => format!("path:{path}"),
+            FileType::FullPath(path) => format!("path:{path}+full"),
+            FileType::Named(name) => format!("named:{name}"),
+        }
+    }
+
+    pub(crate) fn from_tag(tag: &str) -> Option<FileType<'_>> {
+        let (scheme, value) = tag.split_once(':')?;
+        Some(match scheme {
+            "uti" => match value {
+                "public.folder" => FileType::Folder,
+                "public.folder+full" => FileType::FullFolder,
+                uti => FileType::Uti(uti),
+            },
+            "ext" => FileType::Extension(value),
+            "path" => match value.strip_suffix("+full") {
+                Some(path) => FileType::FullPath(path),
+                None => FileType::Path(value),
+            },
+            "named" => FileType::Named(value),
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum NativeValue {
     None,

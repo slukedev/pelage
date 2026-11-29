@@ -5,4 +5,5 @@
 
 pub mod element;
 pub mod host;
+pub mod theme;
 pub mod value;

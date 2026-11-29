@@ -21,6 +21,7 @@ use objc2_app_kit::{
     NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold, NSFontWeightThin,
     NSFontWeightUltraLight, NSGraphicsContext, NSImage, NSImageSymbolConfiguration,
     NSImageSymbolScale, NSKernAttributeName, NSLigatureAttributeName, NSScreen, NSWorkspace,
+    NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSAttributedString, NSBundle, NSDictionary,
@@ -29,15 +30,12 @@ use objc2_foundation::{
     NSSize, NSString, ns_string,
 };
 
+use crate::core::theme::{self, system_color_table};
+pub use crate::core::theme::{Appearance, SystemColor};
+pub use crate::core::value::FileType;
 use crate::platform::macos::chrome::sidebar::CORE_TYPES_BUNDLE;
 use crate::platform::macos::host::ControlSize;
 use crate::platform::macos::system::color::from_nscolor;
-
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
-pub enum Appearance {
-    Light,
-    Dark,
-}
 
 impl Appearance {
     fn ns_name(self) -> &'static NSAppearanceName {
@@ -104,23 +102,9 @@ pub fn set_app_appearance(appearance: Option<Appearance>) {
 
 type ColorFn = fn() -> Retained<NSColor>;
 
-macro_rules! system_colors {
+macro_rules! appkit_getters {
     ($(($variant:ident, $objc:ident)),* $(,)?) => {
-        #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
-        #[non_exhaustive]
-        pub enum SystemColor {
-            $($variant),*
-        }
-
         impl SystemColor {
-            pub const ALL: &'static [SystemColor] = &[$(SystemColor::$variant),*];
-
-            pub const fn objc_name(self) -> &'static str {
-                match self {
-                    $(SystemColor::$variant => stringify!($objc)),*
-                }
-            }
-
             const fn getter(self) -> ColorFn {
                 match self {
                     $(SystemColor::$variant => NSColor::$objc),*
@@ -130,66 +114,7 @@ macro_rules! system_colors {
     };
 }
 
-system_colors![
-    (Label, labelColor),
-    (SecondaryLabel, secondaryLabelColor),
-    (TertiaryLabel, tertiaryLabelColor),
-    (QuaternaryLabel, quaternaryLabelColor),
-    (QuinaryLabel, quinaryLabelColor),
-    (Text, textColor),
-    (PlaceholderText, placeholderTextColor),
-    (HeaderText, headerTextColor),
-    (TextBackground, textBackgroundColor),
-    (SelectedText, selectedTextColor),
-    (SelectedTextBackground, selectedTextBackgroundColor),
-    (
-        UnemphasizedSelectedTextBackground,
-        unemphasizedSelectedTextBackgroundColor
-    ),
-    (TextInsertionPoint, textInsertionPointColor),
-    (WindowBackground, windowBackgroundColor),
-    (UnderPageBackground, underPageBackgroundColor),
-    (ControlBackground, controlBackgroundColor),
-    (Control, controlColor),
-    (ControlText, controlTextColor),
-    (DisabledControlText, disabledControlTextColor),
-    (SelectedControl, selectedControlColor),
-    (SelectedControlText, selectedControlTextColor),
-    (
-        AlternateSelectedControlText,
-        alternateSelectedControlTextColor
-    ),
-    (SelectedContentBackground, selectedContentBackgroundColor),
-    (
-        UnemphasizedSelectedContentBackground,
-        unemphasizedSelectedContentBackgroundColor
-    ),
-    (Separator, separatorColor),
-    (Grid, gridColor),
-    (Link, linkColor),
-    (ControlAccent, controlAccentColor),
-    (KeyboardFocusIndicator, keyboardFocusIndicatorColor),
-    (FindHighlight, findHighlightColor),
-    (Shadow, shadowColor),
-    (SystemFill, systemFillColor),
-    (SecondarySystemFill, secondarySystemFillColor),
-    (TertiarySystemFill, tertiarySystemFillColor),
-    (QuaternarySystemFill, quaternarySystemFillColor),
-    (QuinarySystemFill, quinarySystemFillColor),
-    (SystemRed, systemRedColor),
-    (SystemOrange, systemOrangeColor),
-    (SystemYellow, systemYellowColor),
-    (SystemGreen, systemGreenColor),
-    (SystemMint, systemMintColor),
-    (SystemTeal, systemTealColor),
-    (SystemCyan, systemCyanColor),
-    (SystemBlue, systemBlueColor),
-    (SystemIndigo, systemIndigoColor),
-    (SystemPurple, systemPurpleColor),
-    (SystemPink, systemPinkColor),
-    (SystemBrown, systemBrownColor),
-    (SystemGray, systemGrayColor),
-];
+system_color_table!(appkit_getters);
 
 impl SystemColor {
     pub fn ns_color(self) -> Retained<NSColor> {
@@ -400,9 +325,26 @@ fn bump(cx: &AsyncApp) {
     APPEARANCE_MEMO.with(|memo| memo.set((ptr::null(), Appearance::Light)));
     // Deferred: a gpui-sourced appearance change arrives while gpui still holds its `App` borrow.
     cx.spawn(async move |cx| {
-        cx.update(|app| app.set_global(snapshot()));
+        cx.update(|app| {
+            app.set_global(snapshot());
+            feed_theme(app);
+        });
     })
     .detach();
+}
+
+fn feed_theme(cx: &mut App) {
+    let workspace = NSWorkspace::sharedWorkspace();
+    let (appearance, accent) = (current_appearance(), accent());
+    theme::feed(cx, |theme| {
+        theme.appearance = appearance;
+        theme.accent = accent;
+        theme.high_contrast = workspace.accessibilityDisplayShouldIncreaseContrast();
+        theme.reduced_motion = workspace.accessibilityDisplayShouldReduceMotion();
+        theme.reduced_transparency = workspace.accessibilityDisplayShouldReduceTransparency();
+        theme.font_family = system_font_family().into();
+        theme.font_size = system_font_size();
+    });
 }
 
 struct Observers {
@@ -417,6 +359,7 @@ thread_local! {
 /// Start tracking the system and publish the first [`SystemTheme`]. Idempotent.
 pub fn init(cx: &mut App) {
     cx.set_global(snapshot());
+    feed_theme(cx);
 
     if OBSERVERS.with(|slot| slot.borrow().is_some()) {
         return;
@@ -442,6 +385,24 @@ pub fn init(cx: &mut App) {
             });
         }
     }
+
+    // Contrast, motion and transparency settings post no colour notification.
+    let cx = async_cx.clone();
+    let block = StackBlock::new(move |_: ptr::NonNull<NSNotification>| {
+        cx.spawn(async move |cx| cx.update(feed_theme)).detach();
+    })
+    .copy();
+    let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
+    // SAFETY: the name is an AppKit constant, and the token is retained in `OBSERVERS` for as long
+    // as the block may run.
+    tokens.push(unsafe {
+        workspace.addObserverForName_object_queue_usingBlock(
+            Some(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification),
+            None,
+            None,
+            &block,
+        )
+    });
 
     let kvo = ThemeObserver::alloc(mtm).set_ivars(async_cx);
     let kvo: Retained<ThemeObserver> = unsafe { msg_send![super(kvo), init] };
@@ -764,51 +725,6 @@ fn rasterize_symbol(
             scale,
         )
     })
-}
-
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
-pub enum FileType<'a> {
-    Folder,
-    FullFolder,
-    /// A filename extension without the dot, e.g. `"zip"`.
-    Extension(&'a str),
-    Uti(&'a str),
-    Path(&'a str),
-    FullPath(&'a str),
-    /// An AppKit image by name, e.g. `"NSTrashFull"`.
-    Named(&'a str),
-}
-
-impl FileType<'_> {
-    pub(crate) fn tag(self) -> String {
-        match self {
-            FileType::Folder => "uti:public.folder".into(),
-            FileType::FullFolder => "uti:public.folder+full".into(),
-            FileType::Uti(uti) => format!("uti:{uti}"),
-            FileType::Extension(extension) => format!("ext:{extension}"),
-            FileType::Path(path) => format!("path:{path}"),
-            FileType::FullPath(path) => format!("path:{path}+full"),
-            FileType::Named(name) => format!("named:{name}"),
-        }
-    }
-
-    pub(crate) fn from_tag(tag: &str) -> Option<FileType<'_>> {
-        let (scheme, value) = tag.split_once(':')?;
-        Some(match scheme {
-            "uti" => match value {
-                "public.folder" => FileType::Folder,
-                "public.folder+full" => FileType::FullFolder,
-                uti => FileType::Uti(uti),
-            },
-            "ext" => FileType::Extension(value),
-            "path" => match value.strip_suffix("+full") {
-                Some(path) => FileType::FullPath(path),
-                None => FileType::Path(value),
-            },
-            "named" => FileType::Named(value),
-            _ => return None,
-        })
-    }
 }
 
 const FILE_ICONS_KEPT: usize = 512;
