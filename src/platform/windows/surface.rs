@@ -1,0 +1,671 @@
+//! The hosted half of the realizer: one XAML island per slot.
+//!
+//! Each slot's clip container is a `DesktopWindowXamlSource` island, a child window of GPUI's,
+//! sized to the slot's visible part. Its root is a `Canvas` holding the control at the slot's offset,
+//! so a control scrolled half out of view is cut where GPUI cuts it. Islands are stacked in paint
+//! order with `SetWindowPos`, and Tab walks them in paint order and back to GPUI.
+//!
+//! An island costs a child window, a content island and a XAML root, so creating one takes a few
+//! milliseconds; nothing about it costs anything per frame unless a prop or frame changed.
+
+use std::any::Any;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::hash::Hash;
+use std::rc::{Rc, Weak};
+
+use ::windows::Win32::Foundation::HWND;
+use ::windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetFocus, GetKeyState, SetFocus, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB,
+};
+use ::windows::Win32::UI::WindowsAndMessaging::{MSG, WM_KEYDOWN};
+use gpui::{App, AsyncWindowContext, Bounds, Pixels, Point, Style, Window, px, size};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use winui::bindings::{
+    Canvas, E_FAIL, FlyoutBase, FlyoutShowMode, FlyoutShowOptions, FrameworkElement, Panel,
+    Point as Point_, Size as XamlSize, UIElement, XamlSourceFocusNavigationReason,
+};
+use winui::windows_core::{Interface, Result};
+
+use crate::core::host::{Dispatch, Edge, Host, Read, Surface};
+use crate::core::theme::{Appearance, Theme};
+use crate::core::value::{Layer, NativeValue, ValueKind, hash_of};
+use crate::platform::windows::focus::{Direction, FocusRing, TERMINUS};
+use crate::platform::windows::geometry::{PhysicalRect, sane_scale, to_physical};
+use crate::platform::windows::xaml::{element_theme, report};
+use crate::platform::windows::{runtime, window};
+
+pub(crate) type WinHost = Host<IslandSurface>;
+pub(crate) type Slot<'a> = crate::core::element::Slot<'a, WinHost>;
+
+/// A platform callback hands the value it read to its slot's handler, deferred a turn: XAML raises
+/// events while GPUI may hold its `App` borrow, during a property write in paint for one.
+#[derive(Clone)]
+pub(crate) struct Events {
+    dispatch: Weak<Dispatch<dyn Any>>,
+    cx: AsyncWindowContext,
+}
+
+impl Events {
+    pub(crate) fn fire(&self, tag: u64, value: &dyn Any) {
+        let Some(dispatch) = self.dispatch.upgrade() else {
+            return;
+        };
+        let Some((read, handler)) = dispatch.route(tag) else {
+            return;
+        };
+        let value = read(value);
+        defer(&self.cx, move |window, cx| handler(value, window, cx));
+    }
+}
+
+pub(crate) fn defer(cx: &AsyncWindowContext, run: impl FnOnce(&mut Window, &mut App) + 'static) {
+    cx.spawn(async move |cx| {
+        let _ = cx.update(run);
+    })
+    .detach();
+}
+
+/// A reader that hands on a value of type `T` the callback already read.
+pub(crate) fn pass<T: Clone + 'static>() -> Read<dyn Any> {
+    Rc::new(|sender: &dyn Any| match sender.downcast_ref::<T>() {
+        Some(value) => Box::new(value.clone()),
+        None => Box::new(()),
+    })
+}
+
+pub struct IslandNode {
+    id: u64,
+    island: RefCell<Option<winui::Island>>,
+    root: Canvas,
+    root_element: FrameworkElement,
+    frame: Cell<Bounds<Pixels>>,
+    placed: Cell<Option<PhysicalRect>>,
+    hidden: Cell<bool>,
+}
+
+impl IslandNode {
+    fn with<R>(&self, run: impl FnOnce(&winui::Island) -> R) -> Option<R> {
+        self.island.borrow().as_ref().map(run)
+    }
+
+    fn place(&self, scale: f32) {
+        let rect = to_physical(self.frame.get(), scale);
+        if self.placed.replace(Some(rect)) == Some(rect) {
+            return;
+        }
+        if let Some(result) = self.with(|island| island.move_and_resize(win32_rect(rect))) {
+            report("island.move_and_resize", result.map_err(Into::into));
+        }
+    }
+
+    fn navigate(&self, direction: Direction) -> bool {
+        let reason = match direction {
+            Direction::Forward => XamlSourceFocusNavigationReason::First,
+            Direction::Backward => XamlSourceFocusNavigationReason::Last,
+        };
+        self.with(|island| island.navigate_focus(reason, None).unwrap_or(false))
+            .unwrap_or(false)
+    }
+}
+
+pub struct ElementNode {
+    element: UIElement,
+    framework: FrameworkElement,
+    island: Cell<u64>,
+}
+
+#[derive(Clone)]
+pub enum Node {
+    Layer(Layer),
+    Terminus,
+    Island(Rc<IslandNode>),
+    Element(Rc<ElementNode>),
+    /// What a slot holds when its control could not be made.
+    Inert,
+}
+
+/// The surface's state, shared with the island callbacks that move focus.
+pub(crate) struct Shared {
+    hwnd: isize,
+    islands: RefCell<HashMap<u64, Rc<IslandNode>>>,
+    ring: RefCell<FocusRing>,
+    next_id: Cell<u64>,
+    scale: Cell<f32>,
+    appearance: Cell<Option<Appearance>>,
+    gpui_focused: Cell<bool>,
+    measuring: RefCell<Option<Measuring>>,
+    anchor: RefCell<Option<Measuring>>,
+    this: Weak<Shared>,
+}
+
+struct Measuring {
+    island: winui::Island,
+    root: Canvas,
+}
+
+thread_local! {
+    static SURFACES: RefCell<HashMap<isize, Weak<Shared>>> = RefCell::new(HashMap::new());
+}
+
+impl Shared {
+    pub(crate) fn hwnd(&self) -> HWND {
+        HWND(self.hwnd as *mut _)
+    }
+
+    fn island(&self, id: u64) -> Option<Rc<IslandNode>> {
+        self.islands.borrow().get(&id).cloned()
+    }
+
+    /// Moves keyboard focus from `from` to the next island in `direction` that takes it, or to
+    /// GPUI. Says whether an island took it.
+    pub(crate) fn move_focus(&self, from: u64, direction: Direction) -> bool {
+        let target = self.ring.borrow().walk(from, direction, |id| {
+            self.island(id)
+                .is_some_and(|island| !island.hidden.get() && island.navigate(direction))
+        });
+        match target {
+            Some(TERMINUS) | None => {
+                self.focus_gpui();
+                false
+            }
+            Some(_) => true,
+        }
+    }
+
+    pub(crate) fn focus_gpui(&self) {
+        crate::platform::windows::menus::left_text();
+        let hwnd = self.hwnd();
+        // SAFETY: plain focus calls on GPUI's own top-level window, on its UI thread.
+        unsafe {
+            if GetFocus() != hwnd {
+                let _ = SetFocus(Some(hwnd));
+            }
+        }
+    }
+
+    fn new_island(&self, frame: Bounds<Pixels>) -> Result<Rc<IslandNode>> {
+        let id = self.next_id.get();
+        self.next_id.set(id + 1);
+        let mut island = winui::Island::new(self.hwnd as winui::HWND)?;
+        let root = Canvas::new()?;
+        let root_element: FrameworkElement = root.cast()?;
+        if let Some(appearance) = self.appearance.get() {
+            root_element.SetRequestedTheme(element_theme(appearance))?;
+        }
+        island.set_content(&root)?;
+        let shared = self.this.clone();
+        island.on_take_focus_requested(move |reason| {
+            let Some(shared) = shared.upgrade() else {
+                return;
+            };
+            let direction = match reason {
+                XamlSourceFocusNavigationReason::Last => Direction::Backward,
+                _ => Direction::Forward,
+            };
+            shared.move_focus(id, direction);
+        })?;
+        let node = Rc::new(IslandNode {
+            id,
+            island: RefCell::new(Some(island)),
+            root,
+            root_element,
+            frame: Cell::new(frame),
+            placed: Cell::new(None),
+            hidden: Cell::new(true),
+        });
+        node.place(self.scale.get());
+        // `Host` shows nothing it never hid, so a slot that starts visible is shown here.
+        let visible = !frame.is_empty();
+        if let Some(island) = node.island.borrow().as_ref() {
+            if visible {
+                island.show()?
+            } else {
+                island.hide()?
+            }
+        }
+        node.hidden.set(!visible);
+        self.islands.borrow_mut().insert(id, node.clone());
+        Ok(node)
+    }
+
+    /// A hidden island of the surface's own, made on first use: for measuring, or to anchor a
+    /// context menu at a point GPUI chose.
+    fn spare(&self, slot: &RefCell<Option<Measuring>>) -> Option<Canvas> {
+        if let Some(spare) = slot.borrow().as_ref() {
+            return Some(spare.root.clone());
+        }
+        let made = (|| -> Result<Measuring> {
+            let island = winui::Island::new(self.hwnd as winui::HWND)?;
+            let root = Canvas::new()?;
+            if let Some(appearance) = self.appearance.get() {
+                root.cast::<FrameworkElement>()?
+                    .SetRequestedTheme(element_theme(appearance))?;
+            }
+            island.set_content(&root)?;
+            island.hide()?;
+            Ok(Measuring { island, root })
+        })();
+        match made {
+            Ok(spare) => {
+                let root = spare.root.clone();
+                *slot.borrow_mut() = Some(spare);
+                Some(root)
+            }
+            Err(error) => {
+                report("spare island", Err(error));
+                None
+            }
+        }
+    }
+
+    fn measuring_root(&self) -> Option<Canvas> {
+        self.spare(&self.measuring)
+    }
+
+    /// Opens `flyout` at `at`, in GPUI's window coordinates, from a one-pixel island placed there.
+    pub(crate) fn show_at(&self, at: Point<Pixels>, flyout: &FlyoutBase) -> Result<()> {
+        let root = self
+            .spare(&self.anchor)
+            .ok_or_else(|| winui::windows_core::Error::from_hresult(E_FAIL))?;
+        let rect = to_physical(Bounds::new(at, size(px(1.), px(1.))), self.scale.get());
+        if let Some(anchor) = self.anchor.borrow().as_ref() {
+            anchor.island.move_and_resize(win32_rect(rect))?;
+            anchor.island.bring_to_top()?;
+            anchor.island.show()?;
+        }
+        let options = FlyoutShowOptions::new()?;
+        options.SetPosition(Some(Point_ { x: 0., y: 0. }))?;
+        options.SetShowMode(FlyoutShowMode::Standard)?;
+        flyout.ShowAtWithOptions(&root, &options)
+    }
+
+    pub(crate) fn hide_anchor(&self) {
+        if let Some(anchor) = self.anchor.borrow().as_ref() {
+            report("anchor.hide", anchor.island.hide().map_err(Into::into));
+        }
+    }
+
+    /// The control's desired size in effective pixels, laid out in a hidden island so its template
+    /// and theme resources apply.
+    fn measure(&self, element: &UIElement) -> Option<(f32, f32)> {
+        let root = self.measuring_root()?;
+        let children = root.cast::<Panel>().ok()?.Children().ok()?;
+        children.Append(element).ok()?;
+        let unbounded = XamlSize {
+            width: f32::INFINITY,
+            height: f32::INFINITY,
+        };
+        let size = element
+            .Measure(unbounded)
+            .and_then(|()| element.DesiredSize())
+            .ok();
+        report("measure.clear", children.Clear());
+        let size = size?;
+        (size.width.is_finite() && size.height.is_finite())
+            .then(|| (size.width.max(0.), size.height.max(0.)))
+    }
+
+    fn sync_theme(&self, appearance: Appearance) {
+        if self.appearance.replace(Some(appearance)) == Some(appearance) {
+            return;
+        }
+        let theme = element_theme(appearance);
+        let islands: Vec<_> = self.islands.borrow().values().cloned().collect();
+        for island in islands {
+            report("island.theme", island.root_element.SetRequestedTheme(theme));
+        }
+        for spare in [&self.measuring, &self.anchor] {
+            if let Some(spare) = spare.borrow().as_ref() {
+                if let Ok(root) = spare.root.cast::<FrameworkElement>() {
+                    report("spare.theme", root.SetRequestedTheme(theme));
+                }
+            }
+        }
+        window::apply_caption(self.hwnd(), appearance);
+    }
+
+    fn sync_scale(&self, scale: f32) {
+        let scale = sane_scale(scale);
+        if self.scale.replace(scale) == scale {
+            return;
+        }
+        let islands: Vec<_> = self.islands.borrow().values().cloned().collect();
+        for island in islands {
+            island.place(scale);
+        }
+    }
+}
+
+pub struct IslandSurface {
+    shared: Rc<Shared>,
+    events: Events,
+    layers: [Node; 2],
+    terminus: Node,
+}
+
+impl IslandSurface {
+    pub(crate) fn shared(&self) -> &Rc<Shared> {
+        &self.shared
+    }
+
+    pub(crate) fn events(&self) -> &Events {
+        &self.events
+    }
+
+    pub(crate) fn element(&self, element: UIElement) -> Node {
+        match element.cast::<FrameworkElement>() {
+            Ok(framework) => Node::Element(Rc::new(ElementNode {
+                element,
+                framework,
+                island: Cell::new(TERMINUS),
+            })),
+            Err(error) => {
+                report("element.cast", Err(error));
+                Node::Inert
+            }
+        }
+    }
+
+    /// Once per frame from `native_root`: follow the theme, the display scale and GPUI's focus.
+    pub(crate) fn sync(&self, window: &Window, cx: &App) {
+        self.shared.sync_theme(Theme::global(cx).appearance);
+        self.shared.sync_scale(window.scale_factor());
+        self.shared.gpui_focused.set(window.focused(cx).is_some());
+    }
+}
+
+pub(crate) fn win32_rect(rect: PhysicalRect) -> winui::RECT {
+    winui::RECT {
+        left: rect.x,
+        top: rect.y,
+        right: rect.x + rect.width,
+        bottom: rect.y + rect.height,
+    }
+}
+
+/// Whether `key` is down for the message being handled; it reads this thread's keyboard state.
+pub(crate) fn key_held(key: VIRTUAL_KEY) -> bool {
+    // SAFETY: GetKeyState takes any key code and only reads this thread's keyboard state.
+    unsafe { GetKeyState(i32::from(key.0)) < 0 }
+}
+
+pub(crate) fn gpui_hwnd(window: &Window) -> isize {
+    match HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) {
+        Ok(RawWindowHandle::Win32(handle)) => handle.hwnd.get(),
+        _ => 0,
+    }
+}
+
+impl Surface for IslandSurface {
+    type View = Node;
+    type Sender = dyn Any;
+
+    fn new(window: &mut Window, cx: &mut App, dispatch: Rc<Dispatch<dyn Any>>) -> Self {
+        runtime::ensure(cx);
+        let hwnd = gpui_hwnd(window);
+        let shared = Rc::new_cyclic(|this| Shared {
+            hwnd,
+            islands: RefCell::new(HashMap::new()),
+            ring: RefCell::new(FocusRing::default()),
+            next_id: Cell::new(TERMINUS + 1),
+            scale: Cell::new(sane_scale(window.scale_factor())),
+            appearance: Cell::new(Some(Theme::global(cx).appearance)),
+            gpui_focused: Cell::new(false),
+            measuring: RefCell::new(None),
+            anchor: RefCell::new(None),
+            this: this.clone(),
+        });
+        window::apply_frame(shared.hwnd(), Theme::global(cx).appearance);
+        SURFACES.with_borrow_mut(|surfaces| {
+            surfaces.retain(|_, surface| surface.strong_count() > 0);
+            surfaces.insert(hwnd, Rc::downgrade(&shared));
+        });
+        Self {
+            shared,
+            events: Events {
+                dispatch: Rc::downgrade(&dispatch),
+                cx: window.to_async(cx),
+            },
+            layers: [Node::Layer(Layer::Above), Node::Layer(Layer::Below)],
+            terminus: Node::Terminus,
+        }
+    }
+
+    fn release(&self) {
+        let islands: Vec<_> = self.shared.islands.borrow_mut().drain().collect();
+        for (_, island) in islands {
+            drop(island.island.borrow_mut().take());
+        }
+        self.shared.measuring.borrow_mut().take();
+        self.shared.anchor.borrow_mut().take();
+        SURFACES.with_borrow_mut(|surfaces| surfaces.remove(&self.shared.hwnd));
+    }
+
+    fn reader(_: ValueKind) -> Read<dyn Any> {
+        thread_local! {
+            static READ: Read<dyn Any> = pass::<NativeValue>();
+        }
+        READ.with(Rc::clone)
+    }
+
+    fn layer(&self, layer: Layer) -> &Node {
+        match layer {
+            Layer::Above => &self.layers[0],
+            Layer::Below => &self.layers[1],
+        }
+    }
+
+    fn terminus(&self) -> &Node {
+        &self.terminus
+    }
+
+    fn clip(&self, frame: Bounds<Pixels>) -> Node {
+        match self.shared.new_island(frame) {
+            Ok(island) => Node::Island(island),
+            Err(error) => {
+                report("island.new", Err(error));
+                Node::Inert
+            }
+        }
+    }
+
+    fn same(a: &Node, b: &Node) -> bool {
+        match (a, b) {
+            (Node::Layer(a), Node::Layer(b)) => a == b,
+            (Node::Terminus, Node::Terminus) => true,
+            (Node::Island(a), Node::Island(b)) => Rc::ptr_eq(a, b),
+            (Node::Element(a), Node::Element(b)) => Rc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+
+    fn add(&self, parent: &Node, child: &Node) {
+        match (parent, child) {
+            (Node::Island(island), Node::Element(element)) => {
+                element.island.set(island.id);
+                let appended = island
+                    .root
+                    .cast::<Panel>()
+                    .and_then(|panel| panel.Children())
+                    .and_then(|children| children.Append(&element.element));
+                report("island.add", appended);
+            }
+            (Node::Layer(layer), Node::Island(island)) => {
+                let result = island.with(|island| match layer {
+                    Layer::Above => island.bring_to_top(),
+                    Layer::Below => island.send_to_bottom(),
+                });
+                if let Some(result) = result {
+                    report("island.stack", result.map_err(Into::into));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn insert(&self, parent: &Node, child: &Node, edge: Edge, sibling: Option<&Node>) {
+        let Node::Island(child) = child else {
+            return;
+        };
+        let guard = child.island.borrow();
+        let Some(island) = guard.as_ref() else {
+            return;
+        };
+        let other = match sibling {
+            Some(Node::Island(other)) => Some(other.island.borrow()),
+            _ => None,
+        };
+        let result = match (other.as_ref().and_then(|other| other.as_ref()), edge) {
+            (Some(other), Edge::Above) => island.move_above(other),
+            (Some(other), Edge::Below) => island.move_below(other),
+            (None, edge) => {
+                let top = matches!((parent, edge), (Node::Layer(Layer::Above), Edge::Above));
+                if top {
+                    island.bring_to_top()
+                } else {
+                    island.send_to_bottom()
+                }
+            }
+        };
+        report("island.insert", result.map_err(Into::into));
+    }
+
+    fn remove(&self, view: &Node) {
+        let Node::Island(island) = view else {
+            return;
+        };
+        self.shared.islands.borrow_mut().remove(&island.id);
+        self.shared.ring.borrow_mut().forget(island.id);
+        if let Some(island) = island.island.borrow_mut().take() {
+            report("island.close", island.close().map_err(Into::into));
+        }
+    }
+
+    fn set_frame(&self, view: &Node, frame: Bounds<Pixels>) {
+        match view {
+            Node::Island(island) => {
+                island.frame.set(frame);
+                island.place(self.shared.scale.get());
+            }
+            Node::Element(element) => {
+                let result = (|| -> Result<()> {
+                    Canvas::SetLeft(&element.element, f64::from(f32::from(frame.origin.x)))?;
+                    Canvas::SetTop(&element.element, f64::from(f32::from(frame.origin.y)))?;
+                    element
+                        .framework
+                        .SetWidth(f64::from(f32::from(frame.size.width).max(0.)))?;
+                    element
+                        .framework
+                        .SetHeight(f64::from(f32::from(frame.size.height).max(0.)))
+                })();
+                report("element.frame", result);
+            }
+            _ => {}
+        }
+    }
+
+    fn set_hidden(&self, view: &Node, hidden: bool) {
+        let Node::Island(island) = view else {
+            return;
+        };
+        island.hidden.set(hidden);
+        let result = island.with(|island| if hidden { island.hide() } else { island.show() });
+        if let Some(result) = result {
+            report("island.visibility", result.map_err(Into::into));
+        }
+    }
+
+    fn set_alpha(&self, view: &Node, alpha: f32) {
+        if let Node::Island(island) = view {
+            let opacity = f64::from(alpha.clamp(0., 1.));
+            let result = island
+                .root
+                .cast::<UIElement>()
+                .and_then(|root| root.SetOpacity(opacity));
+            report("island.opacity", result);
+        }
+    }
+
+    fn link_focus(&self, from: &Node, to: Option<&Node>) {
+        let id = |node: &Node| match node {
+            Node::Terminus => Some(TERMINUS),
+            Node::Island(island) => Some(island.id),
+            Node::Element(element) => Some(element.island.get()),
+            _ => None,
+        };
+        let Some(from) = id(from) else {
+            return;
+        };
+        self.shared.ring.borrow_mut().link(from, to.and_then(id));
+    }
+}
+
+/// The per-window surface, starting WinUI on first use; `None` while the runtime is unavailable.
+pub(crate) fn host(window: &mut Window, cx: &mut App) -> Option<WinHost> {
+    let host = WinHost::get(window, cx);
+    runtime::ready(cx).then_some(host)
+}
+
+/// Tab on GPUI's window while GPUI has nothing focused moves into the first island, or with Shift
+/// into the last.
+pub(crate) fn tab_into_islands(msg: &MSG) -> bool {
+    if msg.message != WM_KEYDOWN || msg.wParam.0 != usize::from(VK_TAB.0) {
+        return false;
+    }
+    let Some(shared) = SURFACES
+        .with_borrow(|surfaces| surfaces.get(&(msg.hwnd.0 as isize)).and_then(Weak::upgrade))
+    else {
+        return false;
+    };
+    if shared.gpui_focused.get() || shared.ring.borrow().is_empty() {
+        return false;
+    }
+    if key_held(VK_CONTROL) || key_held(VK_MENU) {
+        return false;
+    }
+    let direction = if key_held(VK_SHIFT) {
+        Direction::Backward
+    } else {
+        Direction::Forward
+    };
+    shared.move_focus(TERMINUS, direction)
+}
+
+pub(crate) fn surface_for(hwnd: isize) -> Option<Rc<Shared>> {
+    SURFACES.with_borrow(|surfaces| surfaces.get(&hwnd).and_then(Weak::upgrade))
+}
+
+/// A control's fitting size, measured once per type and inputs and cached; `fallback` holds its
+/// place while WinUI is unavailable.
+pub(crate) fn measured(
+    window: &mut Window,
+    cx: &mut App,
+    class: &'static str,
+    inputs: impl Hash,
+    fallback: (f32, f32),
+    build: impl FnOnce() -> Result<UIElement>,
+) -> Style {
+    thread_local! {
+        static CACHE: RefCell<HashMap<(&'static str, u64), (f32, f32)>> =
+            RefCell::new(HashMap::new());
+    }
+    let key = (
+        class,
+        hash_of((inputs, f32::from(Theme::global(cx).font_size).to_bits())),
+    );
+    let fitted = CACHE
+        .with_borrow(|cache| cache.get(&key).copied())
+        .or_else(|| {
+            let host = host(window, cx)?;
+            let element = build().map_err(|error| report(class, Err(error))).ok()?;
+            let size = host.inspect(|surface, _| surface.shared.measure(&element))?;
+            CACHE.with_borrow_mut(|cache| cache.insert(key, size));
+            Some(size)
+        });
+    let (width, height) = fitted.unwrap_or(fallback);
+    Style {
+        size: size(px(width.ceil()).into(), px(height.ceil()).into()),
+        ..Default::default()
+    }
+}

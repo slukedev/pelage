@@ -3,7 +3,7 @@
 
 // Read only by realizers; Windows and Linux have none yet.
 #![cfg_attr(
-    all(not(target_os = "macos"), not(target_os = "linux")),
+    not(any(target_os = "macos", target_os = "windows", target_os = "linux")),
     allow(dead_code)
 )]
 

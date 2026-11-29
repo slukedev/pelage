@@ -26,12 +26,13 @@
 //! and anything that can block goes through [`crate::core::exec`]. `unsafe` stays in here, each
 //! block with a `SAFETY` comment.
 
-#[cfg(target_os = "macos")]
-pub(crate) mod macos;
-// #[cfg(target_os = "windows")]
-// pub(crate) mod windows;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
+#[cfg(target_os = "macos")]
+pub(crate) mod macos;
+// The Windows realizer's pure parts compile everywhere so their tests run on any host.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) mod windows;
 
 /// What a [`MenuView`](crate::core::menu::MenuView) row holds to build its view.
 #[cfg(target_os = "macos")]

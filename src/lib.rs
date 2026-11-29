@@ -12,6 +12,8 @@ pub mod core;
 mod platform;
 
 pub mod controls;
+#[cfg(not(target_os = "linux"))]
+pub mod dialogs;
 
 pub use crate::core::exec::{Debounce, Latest, Ticket, debounce, spawn_background};
 pub use crate::core::menu::{MenuCommand, MenuSection, TextCommand};
@@ -78,3 +80,16 @@ pub use platform::linux::root::{
 };
 #[cfg(target_os = "linux")]
 pub use platform::linux::tokens;
+#[cfg(target_os = "windows")]
+pub use platform::windows::menus::{
+    add_menu, extend_menu, install_menus, on_menu_enabled, on_menu_state, on_menu_title,
+    prepend_menu, replace_about_row, replace_edit_rows, set_menu,
+};
+#[cfg(target_os = "windows")]
+pub use platform::windows::root::{
+    NativeCached, NativeOpacity, NativeRoot, native_cached, native_opacity, native_root,
+};
+#[cfg(target_os = "windows")]
+pub use platform::windows::sidebar::{self, *};
+#[cfg(target_os = "windows")]
+pub use platform::windows::window::window_options;

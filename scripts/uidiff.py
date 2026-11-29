@@ -51,7 +51,7 @@ def describe(path, scale):
 
     steps, luma = full_width_steps(a)
     if not steps:
-        print("  no full-width boundary found — flat image, treat as a failed capture")
+        print("  no full-width boundary found; flat image, treat as a failed capture")
         return
     pt = lambda v: round(v / scale, 1)
     print(f"  full-width boundaries (pt): {[pt(s) for s in steps[:14]]}")
@@ -64,7 +64,7 @@ def describe(path, scale):
     if k:
         print(f"  row pitch: {k} px = {pt(k)} pt  (autocorrelation {strength:.2f})")
         if strength < 0.25:
-            print("    weak — the list may not have alternating bands, so treat as unmeasured")
+            print("    weak; the list may not have alternating bands, so treat as unmeasured")
 
     hdr = max(0, list_top - int(22 * scale))
     print(f"  column edges in the header band (pt): {[pt(c) for c in col_edges(a, hdr, list_top)][:12]}")

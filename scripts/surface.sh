@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# usage: surface.sh — type-check the four surface/*.rs arms (pos, posctl, neg, negctl)
+# usage: surface.sh: type-check the four surface/*.rs arms (pos, posctl, neg, negctl)
 #   against the built rlib, default features only. Exits non-zero if any arm goes the wrong way.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -54,7 +54,7 @@ errors=$(printf '%s\n' "$output" | grep -c '^error\[E')
 if [ "$status" -ne 0 ] && [ "$errors" -eq "$probes" ]; then
   printf 'ok    %-6s %s\n' 'neg' "each of the $probes removed paths is still gone, and gone separately"
 else
-  printf 'FAIL  %-6s %d of %d removed paths rejected — the rest are reachable again\n' \
+  printf 'FAIL  %-6s %d of %d removed paths rejected; the rest are reachable again\n' \
     'neg' "$errors" "$probes"
   printf '%s\n' "$output" | sed 's/^/        /'
   fail=1

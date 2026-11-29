@@ -137,7 +137,7 @@ echo
 echo "$found found, $fail missing, $(wc -l <"$dump" | tr -d ' ') rows read"
 if ((sabotage)); then
 	((found == 0)) && { echo "SABOTAGE PASS: no row survived a bar that was never installed"; exit 0; }
-	echo "SABOTAGE FAIL: $found rows found with no menu bar — the reader is not reading this app"
+	echo "SABOTAGE FAIL: $found rows found with no menu bar; the reader is not reading this app"
 	exit 1
 fi
 exit $((fail > 0))
