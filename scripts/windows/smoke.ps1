@@ -174,7 +174,7 @@ function Dump-Tree($app, [string]$path) {
 function Find-Control($elements, [string]$class, [string]$name) {
     foreach ($element in $elements) {
         $info = $element.Current
-        if (($class -eq "" -or $info.ClassName -eq $class) -and ($name -eq "" -or $info.Name -eq $name)) {
+        if (($class -eq "" -or $info.ClassName -eq $class -or $info.ClassName -like "*.$class") -and ($name -eq "" -or $info.Name -eq $name)) {
             return $element
         }
     }

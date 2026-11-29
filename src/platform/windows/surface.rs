@@ -229,8 +229,9 @@ impl Shared {
         Ok(node)
     }
 
-    /// A hidden island of the surface's own, made on first use: for measuring, or to anchor a
-    /// context menu at a point GPUI chose.
+    /// An island of the surface's own, made on first use: for measuring, or to anchor a context
+    /// menu at a point GPUI chose. XAML applies templates only to content an island shows, so the
+    /// measuring island is shown, one pixel outside the client area.
     fn spare(&self, slot: &RefCell<Option<Measuring>>) -> Option<Canvas> {
         if let Some(spare) = slot.borrow().as_ref() {
             return Some(spare.root.clone());
@@ -243,7 +244,18 @@ impl Shared {
                     .SetRequestedTheme(element_theme(appearance))?;
             }
             island.set_content(&root)?;
-            island.hide()?;
+            if std::ptr::eq(slot, &self.measuring) {
+                island.move_and_resize(winui::RECT {
+                    left: -1,
+                    top: -1,
+                    right: 0,
+                    bottom: 0,
+                })?;
+                island.send_to_bottom()?;
+                island.show()?;
+            } else {
+                island.hide()?;
+            }
             Ok(Measuring { island, root })
         })();
         match made {
@@ -296,14 +308,18 @@ impl Shared {
             width: f32::INFINITY,
             height: f32::INFINITY,
         };
-        let size = element
-            .Measure(unbounded)
+        let size = root
+            .cast::<UIElement>()
+            .and_then(|root| root.UpdateLayout())
+            .and_then(|()| element.Measure(unbounded))
             .and_then(|()| element.DesiredSize())
             .ok();
         report("measure.clear", children.Clear());
         let size = size?;
-        (size.width.is_finite() && size.height.is_finite())
-            .then(|| (size.width.max(0.), size.height.max(0.)))
+        log::info!("NGDIAG measured {}x{}", size.width, size.height);
+        // Nothing hosted is shorter than a pixel: a zero height means the template was not applied.
+        (size.width.is_finite() && size.height.is_finite() && size.height >= 1.)
+            .then(|| (size.width.max(0.), size.height))
     }
 
     fn sync_theme(&self, appearance: Appearance) {
@@ -651,7 +667,9 @@ pub(crate) fn measured(
     thread_local! {
         static CACHE: RefCell<HashMap<(&'static str, u64), (f32, f32)>> =
             RefCell::new(HashMap::new());
+        static MISSES: RefCell<HashMap<(&'static str, u64), u8>> = RefCell::new(HashMap::new());
     }
+    const RETRIES: u8 = 8;
     let key = (
         class,
         hash_of((inputs, f32::from(Theme::global(cx).font_size).to_bits())),
@@ -660,8 +678,16 @@ pub(crate) fn measured(
         .with_borrow(|cache| cache.get(&key).copied())
         .or_else(|| {
             let host = host(window, cx)?;
+            if MISSES.with_borrow(|misses| misses.get(&key).copied()) >= Some(RETRIES) {
+                return None;
+            }
             let element = build().map_err(|error| report(class, Err(error))).ok()?;
-            let size = host.inspect(|surface, _| surface.shared.measure(&element))?;
+            let Some(size) = host.inspect(|surface, _| surface.shared.measure(&element)) else {
+                // A template can land a frame late; measure again next frame, a few times at most.
+                MISSES.with_borrow_mut(|misses| *misses.entry(key).or_default() += 1);
+                window.refresh();
+                return None;
+            };
             CACHE.with_borrow_mut(|cache| cache.insert(key, size));
             Some(size)
         });
