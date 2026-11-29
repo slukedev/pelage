@@ -17,6 +17,8 @@ path = "src/lib.rs"
 default = []
 # Undocumented material values and private AppKit selectors.
 private-api = []
+# Windows: the Windows App Runtime ships next to the executable instead of being installed.
+self-contained = []
 
 [dependencies]
 gpui = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232" }
@@ -48,6 +50,24 @@ objc2-quick-look-thumbnailing = { version = "0.3.2", default-features = false, f
 # without font-kit you get NoopTextSystem and no text.
 gpui_macos = { path = "crates/gpui-macos", features = ["font-kit"] }
 
+[target.'cfg(target_os = "windows")'.dependencies]
+futures = "0.3"
+gpui_windows = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232" }
+log = "0.4"
+windows = { version = "0.62", features = [
+    "Foundation",
+    "UI",
+    "UI_ViewManagement",
+    "Wdk_System_SystemServices",
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_System_SystemInformation",
+    "Win32_System_Time",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+winui = { package = "native-gpui-winui", path = "crates/winui" }
+
 [dev-dependencies]
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232", features = ["font-kit"] }
 parking_lot = "0.12"
@@ -72,6 +92,12 @@ required-features = ["gpui_macos/font-kit", "private-api"]
 name = "gallery"
 path = "examples/gallery.rs"
 required-features = ["gpui_macos/font-kit"]
+
+# Windows only: gpui_windows is a dependency there alone.
+[[example]]
+name = "fluent_gallery"
+path = "examples/fluent_gallery.rs"
+required-features = ["gpui_windows/default"]
 
 [[example]]
 name = "glass"

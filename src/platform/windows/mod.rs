@@ -1,0 +1,34 @@
+//! WinUI 3 controls in XAML islands over a GPUI window.
+//!
+//! The submodules without platform types compile everywhere, so their logic is unit-tested on
+//! any host; the rest needs Windows.
+
+#![cfg_attr(not(target_os = "windows"), allow(dead_code))]
+
+pub(crate) mod accel;
+pub(crate) mod dates;
+pub(crate) mod fallback;
+pub(crate) mod focus;
+pub(crate) mod geometry;
+pub(crate) mod glyphs;
+pub(crate) mod palette;
+pub(crate) mod pathbar;
+
+#[cfg(target_os = "windows")]
+pub(crate) mod controls;
+#[cfg(target_os = "windows")]
+pub(crate) mod menus;
+#[cfg(target_os = "windows")]
+pub(crate) mod root;
+#[cfg(target_os = "windows")]
+pub(crate) mod runtime;
+#[cfg(target_os = "windows")]
+pub mod sidebar;
+#[cfg(target_os = "windows")]
+pub(crate) mod surface;
+#[cfg(target_os = "windows")]
+pub(crate) mod theme;
+#[cfg(target_os = "windows")]
+pub(crate) mod window;
+#[cfg(target_os = "windows")]
+pub(crate) mod xaml;

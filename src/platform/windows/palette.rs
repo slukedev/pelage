@@ -1,0 +1,194 @@
+use gpui::{Hsla, Rgba, px};
+
+use crate::core::theme::{Appearance, SystemColor, Theme};
+
+pub(crate) type Rgb8 = [u8; 4];
+
+/// What `UISettings` and `AccessibilitySettings` report, read in one place so the mapping to
+/// [`Theme`] is plain arithmetic.
+#[derive(Copy, Clone, PartialEq, Debug)]
+pub(crate) struct SystemValues {
+    pub(crate) foreground: Rgb8,
+    pub(crate) accent_light2: Rgb8,
+    pub(crate) accent_dark1: Rgb8,
+    pub(crate) high_contrast: bool,
+    pub(crate) animations: bool,
+    pub(crate) transparency: bool,
+    pub(crate) text_scale: f64,
+}
+
+/// `UISettings` dark mode is a light foreground, the test Microsoft documents.
+pub(crate) fn is_dark(foreground: Rgb8) -> bool {
+    let [r, g, b, _] = foreground.map(u32::from);
+    5 * g + 2 * r + b > 8 * 128
+}
+
+/// WinUI's `AccentFillColorDefaultBrush`: Light 2 on dark, Dark 1 on light.
+pub(crate) fn accent(values: &SystemValues) -> Hsla {
+    let [r, g, b, _] = if is_dark(values.foreground) {
+        values.accent_light2
+    } else {
+        values.accent_dark1
+    };
+    Rgba {
+        r: f32::from(r) / 255.,
+        g: f32::from(g) / 255.,
+        b: f32::from(b) / 255.,
+        a: 1.,
+    }
+    .into()
+}
+
+/// An opaque sRGB colour such as a menu row's dot.
+pub(crate) fn rgb8((r, g, b): (u8, u8, u8)) -> Hsla {
+    Rgba {
+        r: f32::from(r) / 255.,
+        g: f32::from(g) / 255.,
+        b: f32::from(b) / 255.,
+        a: 1.,
+    }
+    .into()
+}
+
+/// Fluent's body text is 14 epx; Windows lets people scale text from 100% to 225%.
+pub(crate) fn body_size(text_scale: f64) -> f32 {
+    let scale = if text_scale.is_finite() {
+        text_scale.clamp(1., 2.25)
+    } else {
+        1.
+    };
+    (14. * scale) as f32
+}
+
+pub(crate) fn apply(values: &SystemValues, theme: &mut Theme) {
+    theme.appearance = if is_dark(values.foreground) {
+        Appearance::Dark
+    } else {
+        Appearance::Light
+    };
+    theme.accent = accent(values);
+    theme.high_contrast = values.high_contrast;
+    theme.reduced_motion = !values.animations;
+    theme.reduced_transparency = !values.transparency || values.high_contrast;
+    theme.font_family = "Segoe UI".into();
+    theme.font_size = px(body_size(values.text_scale));
+}
+
+/// `#AARRGGBB` in Light, then Dark: WinUI's Fluent theme resources.
+fn token(light: u32, dark: u32, appearance: Appearance) -> Hsla {
+    let argb = match appearance {
+        Appearance::Light => light,
+        Appearance::Dark => dark,
+    };
+    let channel = |shift: u32| ((argb >> shift) & 0xFF) as f32 / 255.;
+    Rgba {
+        r: channel(16),
+        g: channel(8),
+        b: channel(0),
+        a: channel(24),
+    }
+    .into()
+}
+
+/// The Fluent token closest in role to each shared semantic colour; the accent stands in for
+/// every selection and link colour, as it does on Windows.
+pub(crate) fn fluent_color(color: SystemColor, appearance: Appearance, accent: Hsla) -> Hsla {
+    use SystemColor::*;
+    let pick = |light, dark| token(light, dark, appearance);
+    match color {
+        SecondaryLabel | PlaceholderText => pick(0x9E00_0000, 0xC5FF_FFFF),
+        TertiaryLabel | QuaternaryLabel | QuinaryLabel => pick(0x7200_0000, 0x87FF_FFFF),
+        DisabledControlText => pick(0x5C00_0000, 0x5DFF_FFFF),
+        Separator | Grid => pick(0x0F00_0000, 0x15FF_FFFF),
+        WindowBackground | UnderPageBackground => pick(0xFFF3_F3F3, 0xFF20_2020),
+        ControlBackground | TextBackground | Control => pick(0xB3FF_FFFF, 0x0FFF_FFFF),
+        ControlAccent
+        | Link
+        | SelectedContentBackground
+        | SelectedControl
+        | KeyboardFocusIndicator
+        | SelectedTextBackground
+        | TextInsertionPoint
+        | SystemBlue => accent,
+        SystemRed => pick(0xFFC4_2B1C, 0xFFFF_99A4),
+        SystemGreen | SystemMint => pick(0xFF0F_7B0F, 0xFF6C_CB5F),
+        SystemYellow | SystemOrange => pick(0xFF9D_5D00, 0xFFFC_E100),
+        SystemFill | SecondarySystemFill => pick(0x0F00_0000, 0x15FF_FFFF),
+        TertiarySystemFill | QuaternarySystemFill | QuinarySystemFill => {
+            pick(0x0900_0000, 0x0BFF_FFFF)
+        }
+        _ => pick(0xE400_0000, 0xFFFF_FFFF),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn values(foreground: Rgb8) -> SystemValues {
+        SystemValues {
+            foreground,
+            accent_light2: [0x99, 0xEB, 0xFF, 0xFF],
+            accent_dark1: [0x00, 0x5A, 0x9E, 0xFF],
+            high_contrast: false,
+            animations: true,
+            transparency: true,
+            text_scale: 1.,
+        }
+    }
+
+    #[test]
+    fn a_white_foreground_is_dark_mode_and_black_is_light() {
+        assert!(is_dark([255, 255, 255, 255]));
+        assert!(!is_dark([0, 0, 0, 255]));
+    }
+
+    #[test]
+    fn the_accent_follows_the_fill_brush_of_each_mode() {
+        let mut theme = Theme::default();
+        apply(&values([255, 255, 255, 255]), &mut theme);
+        assert_eq!(theme.appearance, Appearance::Dark);
+        assert!((Rgba::from(theme.accent).b - 1.).abs() < 1e-3);
+        apply(&values([0, 0, 0, 255]), &mut theme);
+        assert_eq!(theme.appearance, Appearance::Light);
+        let light = Rgba::from(theme.accent);
+        assert!((light.g - 0x5A as f32 / 255.).abs() < 1e-3);
+    }
+
+    #[test]
+    fn system_switches_map_to_the_shared_flags() {
+        let mut theme = Theme::default();
+        let mut v = values([0, 0, 0, 255]);
+        v.animations = false;
+        v.transparency = false;
+        apply(&v, &mut theme);
+        assert!(theme.reduced_motion && theme.reduced_transparency);
+        v = values([0, 0, 0, 255]);
+        v.high_contrast = true;
+        apply(&v, &mut theme);
+        assert!(theme.high_contrast && theme.reduced_transparency && !theme.reduced_motion);
+    }
+
+    #[test]
+    fn text_scale_is_clamped_to_what_windows_offers() {
+        assert_eq!(body_size(1.), 14.);
+        assert_eq!(body_size(1.5), 21.);
+        assert_eq!(body_size(9.), 31.5);
+        assert_eq!(body_size(0.2), 14.);
+        assert_eq!(body_size(f64::NAN), 14.);
+    }
+
+    #[test]
+    fn label_tiers_fade_and_follow_the_mode() {
+        let accent = Theme::default().accent;
+        let alpha = |color| fluent_color(color, Appearance::Light, accent).a;
+        assert!(alpha(SystemColor::Label) > alpha(SystemColor::SecondaryLabel));
+        assert!(alpha(SystemColor::SecondaryLabel) > alpha(SystemColor::TertiaryLabel));
+        let dark = Rgba::from(fluent_color(SystemColor::Label, Appearance::Dark, accent));
+        assert!(dark.r > 0.99 && dark.a > 0.99);
+        assert_eq!(
+            fluent_color(SystemColor::Link, Appearance::Dark, accent),
+            accent
+        );
+    }
+}

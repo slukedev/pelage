@@ -1,0 +1,300 @@
+// windows-bindgen 0.100 member-level filter for native-gpui-winui.
+// `Type::{}` emits a name-only shell, `Type::Member` selects members using
+// ABI names (get_X, put_X, add_X, remove_X). Types reached through selected
+// signatures (enums, structs, delegates) are pulled in automatically.
+
+// Application, resources and metadata
+Microsoft::UI::Xaml::Application::{CreateInstance, Current, Exit}
+Microsoft::UI::Xaml::IApplication::{get_Resources, get_RequestedTheme, put_RequestedTheme}
+Microsoft::UI::Xaml::IApplicationOverrides::{}
+Microsoft::UI::Xaml::Markup::IXamlMetadataProvider
+Microsoft::UI::Xaml::Markup::IXamlType::{}
+Microsoft::UI::Xaml::Markup::XamlReader::Load
+Microsoft::UI::Xaml::XamlTypeInfo::XamlControlsXamlMetaDataProvider::CreateInstance
+Microsoft::UI::Xaml::Controls::XamlControlsResources::CreateInstance
+Microsoft::UI::Xaml::ResourceDictionary::{}
+Microsoft::UI::Xaml::IResourceDictionary::get_MergedDictionaries
+Microsoft::UI::Xaml::Style::{}
+Windows::Foundation::IClosable::Close
+Windows::Foundation::PropertyValue::{CreateString, CreateDouble, CreateInt32, CreateBoolean}
+Windows::Foundation::IPropertyValue::{GetString, GetDouble, GetInt32, GetBoolean}
+Windows::Foundation::Uri::CreateUri
+
+// Dispatching
+Microsoft::UI::Dispatching::DispatcherQueueController::CreateOnCurrentThread
+Microsoft::UI::Dispatching::IDispatcherQueueController::get_DispatcherQueue
+Microsoft::UI::Dispatching::IDispatcherQueueController2::ShutdownQueue
+Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread
+Microsoft::UI::Dispatching::IDispatcherQueue::{TryEnqueue, TryEnqueueWithPriority}
+Microsoft::UI::Dispatching::IDispatcherQueue2::get_HasThreadAccess
+
+// Hosting (islands)
+Microsoft::UI::Xaml::Hosting::WindowsXamlManager::InitializeForCurrentThread
+Microsoft::UI::Xaml::Hosting::DesktopWindowXamlSource::CreateInstance
+Microsoft::UI::Xaml::Hosting::IDesktopWindowXamlSource::{get_Content, put_Content, get_HasFocus, put_SystemBackdrop, get_SiteBridge, add_TakeFocusRequested, remove_TakeFocusRequested, add_GotFocus, remove_GotFocus, NavigateFocus, Initialize}
+Microsoft::UI::Xaml::Hosting::IDesktopWindowXamlSource2::put_ShouldConstrainPopupsToWorkArea
+Microsoft::UI::Xaml::Hosting::IDesktopWindowXamlSourceTakeFocusRequestedEventArgs::get_Request
+Microsoft::UI::Xaml::Hosting::IDesktopWindowXamlSourceGotFocusEventArgs::get_Request
+Microsoft::UI::Xaml::Hosting::XamlSourceFocusNavigationRequest::{CreateInstance, CreateInstanceWithHintRect}
+Microsoft::UI::Xaml::Hosting::IXamlSourceFocusNavigationRequest::{get_Reason, get_HintRect}
+Microsoft::UI::Xaml::Hosting::IXamlSourceFocusNavigationResult::get_WasFocusMoved
+Microsoft::UI::Content::IDesktopSiteBridge::{get_WindowId, get_IsVisible, MoveAndResize, Show, Hide, MoveInZOrderAtTop, MoveInZOrderAtBottom, MoveInZOrderBelow, Enable, Disable}
+Microsoft::UI::Content::IDesktopChildSiteBridge::put_ResizePolicy
+Microsoft::UI::Content::ContentSizePolicy::{None, ResizeContentToParentWindow, ResizeParentWindowToContent}
+
+// Element tree basics
+Microsoft::UI::Xaml::IDependencyObject::{GetValue, SetValue, ClearValue, RegisterPropertyChangedCallback, UnregisterPropertyChangedCallback}
+Microsoft::UI::Xaml::DependencyProperty::{}
+Microsoft::UI::Xaml::UIElement::{}
+Microsoft::UI::Xaml::IUIElement::{get_Visibility, put_Visibility, put_Opacity, put_IsHitTestVisible, get_IsTabStop, put_IsTabStop, put_TabIndex, get_FocusState, Focus, get_XamlRoot, put_XamlRoot, get_DesiredSize, Measure, UpdateLayout, put_ContextFlyout, add_GotFocus, remove_GotFocus, add_LostFocus, remove_LostFocus, add_KeyDown, remove_KeyDown}
+Microsoft::UI::Xaml::FrameworkElement::{}
+Microsoft::UI::Xaml::IFrameworkElement::{put_Width, put_Height, put_MinWidth, put_MinHeight, put_MaxWidth, put_MaxHeight, get_ActualWidth, get_ActualHeight, get_Margin, put_Margin, put_HorizontalAlignment, put_VerticalAlignment, get_Name, put_Name, get_Tag, put_Tag, put_Style, put_FlowDirection, get_Resources, get_RequestedTheme, put_RequestedTheme, get_ActualTheme, add_ActualThemeChanged, remove_ActualThemeChanged, add_Loaded, remove_Loaded, add_Unloaded, remove_Unloaded, add_SizeChanged, remove_SizeChanged}
+Microsoft::UI::Xaml::IRoutedEventArgs::get_OriginalSource
+Microsoft::UI::Xaml::ISizeChangedEventArgs::get_NewSize
+Microsoft::UI::Xaml::IXamlRoot::{get_Size, get_RasterizationScale, add_Changed, remove_Changed}
+Microsoft::UI::Xaml::Input::IKeyRoutedEventArgs::{get_Key, get_Handled, put_Handled}
+Microsoft::UI::Xaml::Thickness
+Microsoft::UI::Xaml::CornerRadius
+Microsoft::UI::Xaml::GridLength
+Microsoft::UI::Xaml::ElementTheme::{Default, Light, Dark}
+Microsoft::UI::Xaml::FocusState::{Unfocused, Pointer, Keyboard, Programmatic}
+
+// Control bases
+Microsoft::UI::Xaml::Controls::Control::{}
+Microsoft::UI::Xaml::Controls::IControl::{get_IsEnabled, put_IsEnabled, put_FontSize, put_FontFamily, put_FontWeight, put_Foreground, put_Background, put_BorderBrush, put_BorderThickness, put_Padding, put_CornerRadius, put_HorizontalContentAlignment, put_VerticalContentAlignment}
+Microsoft::UI::Xaml::Controls::ContentControl::{}
+Microsoft::UI::Xaml::Controls::IContentControl::{get_Content, put_Content}
+Microsoft::UI::Xaml::Controls::ItemsControl::{}
+Microsoft::UI::Xaml::Controls::IItemsControl::{get_Items, get_ItemsSource, put_ItemsSource}
+Microsoft::UI::Xaml::Controls::ItemCollection::{}
+Microsoft::UI::Xaml::Controls::ISelectionChangedEventArgs::{get_AddedItems, get_RemovedItems}
+Microsoft::UI::Xaml::Controls::Primitives::Selector::{}
+Microsoft::UI::Xaml::Controls::Primitives::ISelector::{get_SelectedIndex, put_SelectedIndex, get_SelectedItem, put_SelectedItem, add_SelectionChanged, remove_SelectionChanged}
+Microsoft::UI::Xaml::Controls::Primitives::SelectorItem::{}
+Microsoft::UI::Xaml::Controls::Primitives::ISelectorItem::get_IsSelected
+
+// Layout panels
+Microsoft::UI::Xaml::Controls::Panel::{}
+Microsoft::UI::Xaml::Controls::IPanel::{get_Children, put_Background}
+Microsoft::UI::Xaml::Controls::UIElementCollection::{}
+Microsoft::UI::Xaml::Controls::Grid::{CreateInstance, SetRow, SetColumn, SetRowSpan, SetColumnSpan}
+Microsoft::UI::Xaml::Controls::IGrid::{get_RowDefinitions, get_ColumnDefinitions, put_RowSpacing, put_ColumnSpacing}
+Microsoft::UI::Xaml::Controls::RowDefinition::CreateInstance
+Microsoft::UI::Xaml::Controls::IRowDefinition::put_Height
+Microsoft::UI::Xaml::Controls::RowDefinitionCollection::{}
+Microsoft::UI::Xaml::Controls::ColumnDefinition::CreateInstance
+Microsoft::UI::Xaml::Controls::IColumnDefinition::put_Width
+Microsoft::UI::Xaml::Controls::ColumnDefinitionCollection::{}
+Microsoft::UI::Xaml::Controls::Canvas::{CreateInstance, SetLeft, SetTop}
+Microsoft::UI::Xaml::Controls::StackPanel::CreateInstance
+Microsoft::UI::Xaml::Controls::IStackPanel::{put_Orientation, put_Spacing}
+Microsoft::UI::Xaml::Controls::Border::CreateInstance
+Microsoft::UI::Xaml::Controls::IBorder::{put_Child, put_Background, put_BorderBrush, put_BorderThickness, put_CornerRadius, put_Padding}
+
+// Buttons and toggles
+Microsoft::UI::Xaml::Controls::Primitives::ButtonBase::{}
+Microsoft::UI::Xaml::Controls::Primitives::IButtonBase::{add_Click, remove_Click}
+Microsoft::UI::Xaml::Controls::Button::CreateInstance
+Microsoft::UI::Xaml::Controls::IButton::{get_Flyout, put_Flyout}
+Microsoft::UI::Xaml::Controls::HyperlinkButton::CreateInstance
+Microsoft::UI::Xaml::Controls::IHyperlinkButton::put_NavigateUri
+Microsoft::UI::Xaml::Controls::Primitives::RepeatButton::CreateInstance
+Microsoft::UI::Xaml::Controls::Primitives::ToggleButton::CreateInstance
+Microsoft::UI::Xaml::Controls::Primitives::IToggleButton::{get_IsChecked, put_IsChecked, put_IsThreeState, add_Checked, remove_Checked, add_Unchecked, remove_Unchecked, add_Indeterminate, remove_Indeterminate}
+Microsoft::UI::Xaml::Controls::CheckBox::CreateInstance
+Microsoft::UI::Xaml::Controls::RadioButton::CreateInstance
+Microsoft::UI::Xaml::Controls::IRadioButton::{get_GroupName, put_GroupName}
+Microsoft::UI::Xaml::Controls::ToggleSwitch::CreateInstance
+Microsoft::UI::Xaml::Controls::IToggleSwitch::{get_IsOn, put_IsOn, put_Header, put_OnContent, put_OffContent, add_Toggled, remove_Toggled}
+Microsoft::UI::Xaml::Controls::SplitButton::CreateInstance
+Microsoft::UI::Xaml::Controls::ISplitButton::{put_Flyout, add_Click, remove_Click}
+Microsoft::UI::Xaml::Controls::DropDownButton::CreateInstance
+
+// Range and value controls
+Microsoft::UI::Xaml::Controls::Primitives::RangeBase::{}
+Microsoft::UI::Xaml::Controls::Primitives::IRangeBase::{get_Value, put_Value, put_Minimum, put_Maximum, put_SmallChange, put_LargeChange, add_ValueChanged, remove_ValueChanged}
+Microsoft::UI::Xaml::Controls::Primitives::IRangeBaseValueChangedEventArgs::{get_OldValue, get_NewValue}
+Microsoft::UI::Xaml::Controls::Slider::CreateInstance
+Microsoft::UI::Xaml::Controls::ISlider::{put_Header, put_StepFrequency, put_TickFrequency, put_Orientation}
+Microsoft::UI::Xaml::Controls::ProgressBar::CreateInstance
+Microsoft::UI::Xaml::Controls::IProgressBar::{put_IsIndeterminate, put_ShowError, put_ShowPaused}
+Microsoft::UI::Xaml::Controls::ProgressRing::CreateInstance
+Microsoft::UI::Xaml::Controls::IProgressRing::{put_IsActive, put_IsIndeterminate, put_Value, put_Minimum, put_Maximum}
+Microsoft::UI::Xaml::Controls::RatingControl::CreateInstance
+Microsoft::UI::Xaml::Controls::IRatingControl::{get_Value, put_Value, put_MaxRating, put_Caption, put_IsReadOnly, add_ValueChanged, remove_ValueChanged}
+Microsoft::UI::Xaml::Controls::NumberBox::CreateInstance
+Microsoft::UI::Xaml::Controls::INumberBox::{get_Value, put_Value, put_Minimum, put_Maximum, put_SmallChange, put_LargeChange, put_Header, put_PlaceholderText, put_SpinButtonPlacementMode, add_ValueChanged, remove_ValueChanged}
+Microsoft::UI::Xaml::Controls::INumberBoxValueChangedEventArgs::{get_OldValue, get_NewValue}
+Microsoft::UI::Xaml::Controls::ColorPicker::CreateInstance
+Microsoft::UI::Xaml::Controls::IColorPicker::{get_Color, put_Color, put_IsAlphaEnabled, add_ColorChanged, remove_ColorChanged}
+Microsoft::UI::Xaml::Controls::IColorChangedEventArgs::{get_OldColor, get_NewColor}
+
+// Selection controls
+Microsoft::UI::Xaml::Controls::ComboBox::CreateInstance
+Microsoft::UI::Xaml::Controls::IComboBox::{put_Header, put_PlaceholderText, get_IsDropDownOpen, put_IsDropDownOpen, put_IsEditable}
+Microsoft::UI::Xaml::Controls::ComboBoxItem::CreateInstance
+
+// Text
+Microsoft::UI::Xaml::Controls::TextBlock::CreateInstance
+Microsoft::UI::Xaml::Controls::ITextBlock::{get_Text, put_Text, put_FontSize, put_FontWeight, put_FontFamily, put_Foreground, put_TextWrapping, put_TextTrimming, put_TextAlignment, put_IsTextSelectionEnabled, put_MaxLines}
+Microsoft::UI::Xaml::Controls::TextBox::CreateInstance
+Microsoft::UI::Xaml::Controls::ITextBox::{get_Text, put_Text, put_Header, put_PlaceholderText, put_IsReadOnly, put_AcceptsReturn, put_TextWrapping, put_MaxLength, get_SelectionStart, put_SelectionStart, get_SelectionLength, put_SelectionLength, SelectAll, add_TextChanged, remove_TextChanged}
+Microsoft::UI::Xaml::Controls::TextChangedEventArgs::{}
+Microsoft::UI::Xaml::Controls::PasswordBox::CreateInstance
+Microsoft::UI::Xaml::Controls::IPasswordBox::{get_Password, put_Password, put_Header, put_PlaceholderText, add_PasswordChanged, remove_PasswordChanged}
+Microsoft::UI::Xaml::Controls::AutoSuggestBox::CreateInstance
+Microsoft::UI::Xaml::Controls::IAutoSuggestBox::{get_Text, put_Text, put_Header, put_PlaceholderText, put_QueryIcon, put_IsSuggestionListOpen, add_TextChanged, remove_TextChanged, add_QuerySubmitted, remove_QuerySubmitted, add_SuggestionChosen, remove_SuggestionChosen}
+Microsoft::UI::Xaml::Controls::IAutoSuggestBoxTextChangedEventArgs::{get_Reason, CheckCurrent}
+Microsoft::UI::Xaml::Controls::IAutoSuggestBoxQuerySubmittedEventArgs::{get_QueryText, get_ChosenSuggestion}
+Microsoft::UI::Xaml::Controls::IAutoSuggestBoxSuggestionChosenEventArgs::get_SelectedItem
+
+// Dates and times
+Microsoft::UI::Xaml::Controls::CalendarDatePicker::CreateInstance
+Microsoft::UI::Xaml::Controls::ICalendarDatePicker::{get_Date, put_Date, put_Header, put_PlaceholderText, add_DateChanged, remove_DateChanged}
+Microsoft::UI::Xaml::Controls::ICalendarDatePickerDateChangedEventArgs::{get_OldDate, get_NewDate}
+Microsoft::UI::Xaml::Controls::DatePicker::CreateInstance
+Microsoft::UI::Xaml::Controls::IDatePicker::{put_Header, get_SelectedDate, put_SelectedDate, add_SelectedDateChanged, remove_SelectedDateChanged}
+Microsoft::UI::Xaml::Controls::IDatePickerSelectedValueChangedEventArgs::{get_OldDate, get_NewDate}
+Microsoft::UI::Xaml::Controls::TimePicker::CreateInstance
+Microsoft::UI::Xaml::Controls::ITimePicker::{put_Header, put_ClockIdentifier, put_MinuteIncrement, get_SelectedTime, put_SelectedTime, add_SelectedTimeChanged, remove_SelectedTimeChanged}
+Microsoft::UI::Xaml::Controls::ITimePickerSelectedValueChangedEventArgs::{get_OldTime, get_NewTime}
+
+// Status
+Microsoft::UI::Xaml::Controls::InfoBar::CreateInstance
+Microsoft::UI::Xaml::Controls::IInfoBar::{get_IsOpen, put_IsOpen, put_Title, put_Message, put_Severity, put_IsClosable, add_Closed, remove_Closed}
+
+// Icons and images
+Microsoft::UI::Xaml::Controls::IconElement::{}
+Microsoft::UI::Xaml::Controls::IIconElement::put_Foreground
+Microsoft::UI::Xaml::Controls::FontIcon::CreateInstance
+Microsoft::UI::Xaml::Controls::IFontIcon::{put_Glyph, put_FontFamily, put_FontSize}
+Microsoft::UI::Xaml::Controls::SymbolIcon::{CreateInstance, CreateInstanceWithSymbol}
+Microsoft::UI::Xaml::Controls::ISymbolIcon::put_Symbol
+Microsoft::UI::Xaml::Controls::Image::CreateInstance
+Microsoft::UI::Xaml::Controls::IImage::{put_Source, put_Stretch}
+Microsoft::UI::Xaml::Media::ImageSource::{}
+Microsoft::UI::Xaml::Media::Imaging::BitmapImage::{CreateInstance, CreateInstanceWithUriSource}
+Microsoft::UI::Xaml::Media::Imaging::IBitmapImage::{put_UriSource, put_DecodePixelWidth, put_DecodePixelHeight}
+
+// Navigation
+Microsoft::UI::Xaml::Controls::NavigationView::CreateInstance
+Microsoft::UI::Xaml::Controls::INavigationView::{get_MenuItems, get_FooterMenuItems, get_SelectedItem, put_SelectedItem, get_IsPaneOpen, put_IsPaneOpen, put_IsSettingsVisible, put_IsPaneToggleButtonVisible, put_Header, add_SelectionChanged, remove_SelectionChanged, add_ItemInvoked, remove_ItemInvoked}
+Microsoft::UI::Xaml::Controls::INavigationView2::{put_PaneDisplayMode, put_IsBackButtonVisible, put_PaneTitle}
+Microsoft::UI::Xaml::Controls::INavigationViewSelectionChangedEventArgs::{get_SelectedItem, get_IsSettingsSelected}
+Microsoft::UI::Xaml::Controls::INavigationViewSelectionChangedEventArgs2::get_SelectedItemContainer
+Microsoft::UI::Xaml::Controls::INavigationViewItemInvokedEventArgs::{get_InvokedItem, get_IsSettingsInvoked}
+Microsoft::UI::Xaml::Controls::INavigationViewItemInvokedEventArgs2::get_InvokedItemContainer
+Microsoft::UI::Xaml::Controls::NavigationViewItemBase::{}
+Microsoft::UI::Xaml::Controls::NavigationViewItem::CreateInstance
+Microsoft::UI::Xaml::Controls::INavigationViewItem::{get_Icon, put_Icon}
+Microsoft::UI::Xaml::Controls::INavigationViewItem2::{get_MenuItems, put_SelectsOnInvoked}
+Microsoft::UI::Xaml::Controls::NavigationViewItemHeader::CreateInstance
+Microsoft::UI::Xaml::Controls::NavigationViewItemSeparator::CreateInstance
+Microsoft::UI::Xaml::Controls::TreeView::CreateInstance
+Microsoft::UI::Xaml::Controls::ITreeView::{get_RootNodes, put_SelectionMode, add_ItemInvoked, remove_ItemInvoked, add_Expanding, remove_Expanding, add_Collapsed, remove_Collapsed}
+Microsoft::UI::Xaml::Controls::TreeViewNode::CreateInstance
+Microsoft::UI::Xaml::Controls::ITreeViewNode::{get_Children, get_Content, put_Content, get_IsExpanded, put_IsExpanded, put_HasUnrealizedChildren, get_Depth}
+Microsoft::UI::Xaml::Controls::ITreeViewItemInvokedEventArgs::{get_InvokedItem, put_Handled}
+Microsoft::UI::Xaml::Controls::ITreeViewExpandingEventArgs::get_Node
+Microsoft::UI::Xaml::Controls::ITreeViewCollapsedEventArgs::get_Node
+
+// Flyouts, menus, dialogs, tips
+Microsoft::UI::Xaml::Controls::Primitives::FlyoutBase::{}
+Microsoft::UI::Xaml::Controls::Primitives::IFlyoutBase::ShowAtWithOptions
+Microsoft::UI::Xaml::Controls::Primitives::IFlyoutBase::ShowAtWithOptions
+Microsoft::UI::Xaml::Controls::Primitives::FlyoutShowOptions::CreateInstance
+Microsoft::UI::Xaml::Controls::Primitives::IFlyoutShowOptions::{put_Position, put_Placement, put_ShowMode}
+Microsoft::UI::Xaml::Controls::Flyout::CreateInstance
+Microsoft::UI::Xaml::Controls::IFlyout::{get_Content, put_Content}
+Microsoft::UI::Xaml::Controls::MenuFlyout::CreateInstance
+Microsoft::UI::Xaml::Controls::IMenuFlyout::get_Items
+Microsoft::UI::Xaml::Controls::MenuFlyoutItemBase::{}
+Microsoft::UI::Xaml::Controls::MenuFlyoutItem::CreateInstance
+Microsoft::UI::Xaml::Controls::IMenuFlyoutItem::put_KeyboardAcceleratorTextOverride
+Microsoft::UI::Xaml::Controls::IMenuFlyoutItem::put_Icon
+Microsoft::UI::Xaml::Controls::IMenuFlyoutItem::put_KeyboardAcceleratorTextOverride
+Microsoft::UI::Xaml::Controls::MenuFlyoutSubItem::CreateInstance
+Microsoft::UI::Xaml::Controls::IMenuFlyoutSubItem::put_Icon
+Microsoft::UI::Xaml::Controls::IMenuFlyoutSubItem::put_Icon
+Microsoft::UI::Xaml::Controls::MenuFlyoutSeparator::CreateInstance
+Microsoft::UI::Xaml::Controls::ToggleMenuFlyoutItem::CreateInstance
+Microsoft::UI::Xaml::Controls::IToggleMenuFlyoutItem::{get_IsChecked, put_IsChecked}
+Microsoft::UI::Xaml::Controls::ContentDialog::CreateInstance
+Microsoft::UI::Xaml::Controls::IContentDialog::{put_Title, put_PrimaryButtonText, put_SecondaryButtonText, put_CloseButtonText, put_DefaultButton, ShowAsync, Hide}
+Microsoft::UI::Xaml::Controls::TeachingTip::CreateInstance
+Microsoft::UI::Xaml::Controls::ITeachingTip::{put_Title, put_Subtitle, get_IsOpen, put_IsOpen, put_Target, put_PreferredPlacement, put_IsLightDismissEnabled, put_ActionButtonContent, put_CloseButtonContent, add_ActionButtonClick, remove_ActionButtonClick, add_Closed, remove_Closed}
+Microsoft::UI::Xaml::Controls::ToolTip::CreateInstance
+Microsoft::UI::Xaml::Controls::ToolTipService::{GetToolTip, SetToolTip, SetPlacement}
+
+// Media
+Microsoft::UI::Xaml::Media::Brush::{}
+Microsoft::UI::Xaml::Media::IBrush::{get_Opacity, put_Opacity}
+Microsoft::UI::Xaml::Media::SolidColorBrush::{CreateInstance, CreateInstanceWithColor}
+Microsoft::UI::Xaml::Media::ISolidColorBrush::{get_Color, put_Color}
+Microsoft::UI::Xaml::Media::AcrylicBrush::CreateInstance
+Microsoft::UI::Xaml::Media::IAcrylicBrush::{put_TintColor, put_TintOpacity}
+Microsoft::UI::Xaml::Media::FontFamily::CreateInstanceWithName
+Microsoft::UI::Xaml::Media::SystemBackdrop::{}
+Microsoft::UI::Xaml::Media::MicaBackdrop::CreateInstance
+Microsoft::UI::Xaml::Media::DesktopAcrylicBackdrop::CreateInstance
+
+// Win32 used by the host glue
+HWND
+RECT
+MSG
+FreeLibrary
+LoadLibraryExW
+GetProcAddress
+LOAD_LIBRARY_SEARCH_DEFAULT_DIRS
+LOAD_LIBRARY_SEARCH_APPLICATION_DIR
+CoInitializeEx
+CoUninitialize
+COINIT_APARTMENTTHREADED
+RPC_E_CHANGED_MODE
+GetCurrentPackageFullName
+APPMODEL_ERROR_NO_PACKAGE
+ERROR_INSUFFICIENT_BUFFER
+STATEREPOSITORY_E_DEPENDENCY_NOT_RESOLVED
+PACKAGE_VERSION
+SetWindowPos
+HWND_TOP
+SWP_NOACTIVATE
+SWP_NOZORDER
+SWP_NOMOVE
+SWP_NOSIZE
+SWP_SHOWWINDOW
+GetWindow
+GW_HWNDPREV
+E_FAIL
+
+// The native-gpui Windows realizer
+Microsoft::UI::Content::IDesktopSiteBridge::MoveInZOrderAtBottom
+Microsoft::UI::Xaml::Automation::AutomationProperties::{SetName}
+Microsoft::UI::Xaml::Controls::BreadcrumbBar::{CreateInstance}
+Microsoft::UI::Xaml::Controls::IBreadcrumbBar::{add_ItemClicked, put_ItemsSource, remove_ItemClicked}
+Microsoft::UI::Xaml::Controls::IBreadcrumbBarItemClickedEventArgs::{get_Index}
+Microsoft::UI::Xaml::Controls::IComboBox::{add_TextSubmitted, get_Text, put_Text, remove_TextSubmitted}
+Microsoft::UI::Xaml::Controls::IInfoBadge::{put_Value}
+Microsoft::UI::Xaml::Controls::IMenuBar::{get_Items}
+Microsoft::UI::Xaml::Controls::IMenuBarItem::{put_Title, get_Items}
+Microsoft::UI::Xaml::Controls::IMenuFlyoutItem::{add_Click, put_Text, remove_Click}
+Microsoft::UI::Xaml::Controls::IMenuFlyoutSubItem::{get_Items, put_Text}
+Microsoft::UI::Xaml::Controls::INavigationView2::{add_Collapsed, add_Expanding, add_PaneClosed, add_PaneOpening, remove_Collapsed, remove_Expanding, remove_PaneClosed, remove_PaneOpening}
+Microsoft::UI::Xaml::Controls::INavigationView::{put_IsTitleBarAutoPaddingEnabled, put_OpenPaneLength}
+Microsoft::UI::Xaml::Controls::INavigationViewItem2::{get_IsExpanded, put_IsExpanded}
+Microsoft::UI::Xaml::Controls::INavigationViewItem3::{put_InfoBadge}
+Microsoft::UI::Xaml::Controls::INavigationViewItemCollapsedEventArgs::{get_CollapsedItemContainer}
+Microsoft::UI::Xaml::Controls::INavigationViewItemExpandingEventArgs::{get_ExpandingItemContainer}
+Microsoft::UI::Xaml::Controls::IRatingControl::{put_IsClearEnabled}
+Microsoft::UI::Xaml::Controls::ISelectorBar::{get_Items, get_SelectedItem, put_SelectedItem, add_SelectionChanged, remove_SelectionChanged}
+Microsoft::UI::Xaml::Controls::ISelectorBarItem::{put_Text, put_Icon}
+Microsoft::UI::Xaml::Controls::ISlider::{put_SnapsTo, put_TickPlacement}
+Microsoft::UI::Xaml::Controls::ITextBox::{Select, get_CanRedo, get_CanUndo, CopySelectionToClipboard, CutSelectionToClipboard, PasteFromClipboard, Redo, Undo}
+Microsoft::UI::Xaml::Controls::InfoBadge::{CreateInstance}
+Microsoft::UI::Xaml::Controls::MenuBar::{CreateInstance}
+Microsoft::UI::Xaml::Controls::MenuBarItem::{CreateInstance}
+Microsoft::UI::Xaml::Controls::Primitives::IFlyoutBase::{add_Closed, add_Opening, remove_Closed, remove_Opening}
+Microsoft::UI::Xaml::Controls::Primitives::TickPlacement
+Microsoft::UI::Xaml::Controls::SelectorBar::{CreateInstance}
+Microsoft::UI::Xaml::Controls::SelectorBarItem::{CreateInstance}
+Microsoft::UI::Xaml::IUIElement::{add_PreviewKeyDown, remove_PreviewKeyDown}

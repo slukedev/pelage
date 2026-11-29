@@ -2,7 +2,10 @@
 //! A setter documented "macOS only" is accepted everywhere and ignored where it has no meaning.
 
 // Read only by realizers; Windows and Linux have none yet.
-#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#![cfg_attr(
+    all(not(target_os = "macos"), not(target_os = "windows")),
+    allow(dead_code)
+)]
 
 pub(crate) mod button;
 pub(crate) mod image;
