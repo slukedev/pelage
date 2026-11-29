@@ -18,6 +18,7 @@ use super::controls::button::flat_symbol_button;
 use super::controls::keyed;
 use super::controls::menu::{Hooks, OpenMenu, Pick, Row, panel};
 use super::controls::shape;
+use super::feedback;
 use super::glyph::Glyph;
 use super::menus;
 use super::popover::{self, Placement};
@@ -452,6 +453,7 @@ impl ComposedElement for NativeRoot {
             .child(body)
             .children(menu_panel)
             .child(toast_layer())
+            .children(feedback::alert_layer(window, cx))
             .into_any_element();
         frame::frame(content, &p, window)
     }

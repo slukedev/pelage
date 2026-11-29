@@ -86,6 +86,12 @@ pub(crate) fn freedesktop_name(symbol: &str) -> &str {
         "cloud" => "weather-overcast",
         "network" => "network-workgroup",
         "square.and.arrow.up.on.square" => "send-to",
+        "bold" => "format-text-bold",
+        "italic" => "format-text-italic",
+        "underline" => "format-text-underline",
+        "text.alignleft" => "format-justify-left",
+        "text.aligncenter" => "format-justify-center",
+        "text.alignright" => "format-justify-right",
         _ => symbol,
     }
 }

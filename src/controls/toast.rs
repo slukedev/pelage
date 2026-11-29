@@ -157,7 +157,9 @@ pub(crate) struct ToastView {
     pub id: ElementId,
     pub title: SharedString,
     pub action: Option<SharedString>,
-    /// Untimed toasts carry a close button: nothing else would take them away.
+    /// Untimed toasts carry a close button: nothing else would take them away. Linux draws
+    /// `AdwToast`'s, which every toast has.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub closable: bool,
     pub entered: Instant,
     /// When it started leaving; it is drawn until [`Motion::exit`] has run from then.

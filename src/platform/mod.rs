@@ -38,7 +38,7 @@
 //! block with a `SAFETY` comment.
 
 // Until a platform has its own alerts, toasts and forms.
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(target_os = "windows")]
 pub(crate) mod interim;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;

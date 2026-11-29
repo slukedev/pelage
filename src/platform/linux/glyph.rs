@@ -28,6 +28,8 @@ pub(crate) enum Glyph {
     Reveal,
     Conceal,
     Calendar,
+    Edit,
+    ExpanderArrow,
 }
 
 macro_rules! svg {
@@ -141,6 +143,18 @@ impl Glyph {
                     r#"<path fill-rule="evenodd" d="M4 1h2v1h4V1h2v1h1a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h1zM3 6v7h10V6z"/>"#
                 ),
             ),
+            Glyph::Edit => (
+                "ng-glyph:edit",
+                svg!(
+                    r#"<path fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M2 13l1 1M2 11l3 3M10 3l3 3M2 14v-3l8.46-8.46a2.18 2.18 0 0 1 3.08 0 2.16 2.16 0 0 1-.08 3L5 14z"/>"#
+                ),
+            ),
+            Glyph::ExpanderArrow => (
+                "ng-glyph:expander-arrow",
+                svg!(
+                    r#"<path fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 10l5-5 5 5"/>"#
+                ),
+            ),
         }
     }
 }
@@ -153,6 +167,7 @@ pub(crate) fn glyph(glyph: Glyph, side: Pixels, color: Hsla) -> Shape {
         data: Data::Static(data.as_bytes()),
         side,
         color,
+        turns: 0.,
     }
 }
 
@@ -163,6 +178,7 @@ pub(crate) fn themed(path: SharedString, data: Arc<[u8]>, side: Pixels, color: H
         data: Data::Shared(data),
         side,
         color,
+        turns: 0.,
     }
 }
 
@@ -176,6 +192,15 @@ pub(crate) struct Shape {
     data: Data,
     side: Pixels,
     color: Hsla,
+    turns: f32,
+}
+
+impl Shape {
+    /// Turned clockwise about its centre by `turns` of a full circle, as `-gtk-icon-transform`.
+    pub fn rotated(mut self, turns: f32) -> Self {
+        self.turns = turns;
+        self
+    }
 }
 
 impl Element for Shape {
@@ -230,11 +255,20 @@ impl Element for Shape {
             Data::Static(bytes) => *bytes,
             Data::Shared(bytes) => bytes,
         };
+        let transform = if self.turns == 0. {
+            TransformationMatrix::unit()
+        } else {
+            let (center, scale) = (bounds.center(), window.scale_factor());
+            TransformationMatrix::unit()
+                .translate(center.scale(scale))
+                .rotate(gpui::radians(self.turns * std::f32::consts::TAU))
+                .translate(center.scale(-scale))
+        };
         if let Err(error) = window.paint_svg(
             bounds,
             self.path.clone(),
             Some(data),
-            TransformationMatrix::unit(),
+            transform,
             self.color,
             cx,
         ) {
@@ -276,6 +310,8 @@ mod tests {
             Glyph::Reveal,
             Glyph::Conceal,
             Glyph::Calendar,
+            Glyph::Edit,
+            Glyph::ExpanderArrow,
         ];
         let mut keys: Vec<_> = all.iter().map(|g| g.source().0).collect();
         keys.sort_unstable();
