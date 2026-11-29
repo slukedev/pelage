@@ -7,7 +7,8 @@
 #      SHOT_SIZE                   Xvfb screen (default 1280x800x24)
 #      SHOT_KEEP_X=1               leave an Xvfb this script started running, for the next shot
 #      SHOT_PYTHON                 interpreter with python3-gi (default: the first python3 that has it)
-# needs: Xvfb, xdotool, ImageMagick (import), dbus-daemon, python3-gi, and Vulkan (lavapipe works).
+#      VK_ICD_FILENAMES            Vulkan driver (default: lavapipe, the software rasterizer, if installed)
+# needs: Xvfb, xdotool, ImageMagick (import), dbus-daemon, python3-gi and a Vulkan driver.
 set -euo pipefail
 
 bin=${1:?usage: shot.sh <binary> <out.png> [seconds] [KEY=VALUE ...]}
@@ -22,7 +23,11 @@ log=${out%.png}.log
 mkdir -p "$(dirname "$out")"
 
 export DISPLAY=${SHOT_DISPLAY:-:99}
-export VK_ICD_FILENAMES=${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}
+if [[ -z ${VK_ICD_FILENAMES:-} ]]; then
+  for icd in /usr/share/vulkan/icd.d/lvp_icd*.json; do
+    [[ -f $icd ]] && export VK_ICD_FILENAMES=$icd && break
+  done
+fi
 export RUST_LOG=${RUST_LOG:-info}
 unset WAYLAND_DISPLAY
 
