@@ -1,8 +1,7 @@
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::fmt;
-use std::hash::{Hash, Hasher};
+use std::hash::Hash;
 use std::panic::Location;
 use std::rc::Rc;
 
@@ -33,6 +32,7 @@ use crate::controls::{
     sync_font_size, with_width,
 };
 use crate::core::element::NativeElement;
+pub use crate::core::menu::{MenuEntry, MenuOrigin, MenuView};
 use crate::platform::macos::appkit::Container;
 use crate::platform::macos::host::{
     ControlSize, Layer, NativeDispatch, NativeHost, Slot, ValueKind, element_key, hosted_element,
@@ -41,108 +41,7 @@ use crate::platform::macos::system::color::to_nscolor;
 use crate::platform::macos::system::tokens::{FileType, SystemColor, ns_file_icon};
 use crate::platform::macos::system::wording::worded;
 
-/// A native menu row; a separator takes an index as in `NSMenu`, and view rows never report.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
-pub enum MenuEntry {
-    Item {
-        title: String,
-        symbol: Option<String>,
-        /// A filled disc in this sRGB colour, drawn where the symbol would go.
-        dot: Option<(u8, u8, u8)>,
-        file_icon: Option<String>,
-        enabled: bool,
-        checked: CheckState,
-        /// Drawn at the trailing edge only; a transient menu is not listening.
-        key: Option<(String, Modifiers)>,
-        alternate: bool,
-        submenu: Vec<MenuEntry>,
-    },
-    Separator,
-    View(MenuView),
-}
-
 impl MenuEntry {
-    pub fn item(title: impl Into<String>) -> Self {
-        Self::Item {
-            title: title.into(),
-            symbol: None,
-            dot: None,
-            file_icon: None,
-            enabled: true,
-            checked: CheckState::Off,
-            key: None,
-            alternate: false,
-            submenu: Vec::new(),
-        }
-    }
-
-    pub fn separator() -> Self {
-        Self::Separator
-    }
-
-    pub fn view(view: MenuView) -> Self {
-        Self::View(view)
-    }
-
-    pub fn symbol(mut self, name: impl Into<String>) -> Self {
-        if let Self::Item { symbol, .. } = &mut self {
-            *symbol = Some(name.into());
-        }
-        self
-    }
-
-    pub fn dot(mut self, color: (u8, u8, u8)) -> Self {
-        if let Self::Item { dot, .. } = &mut self {
-            *dot = Some(color);
-        }
-        self
-    }
-
-    pub fn file_icon(mut self, kind: FileType<'_>) -> Self {
-        if let Self::Item { file_icon, .. } = &mut self {
-            *file_icon = Some(kind.tag());
-        }
-        self
-    }
-
-    pub fn disabled(mut self) -> Self {
-        if let Self::Item { enabled, .. } = &mut self {
-            *enabled = false;
-        }
-        self
-    }
-
-    pub fn checked<S: Into<CheckState>>(mut self, state: S) -> Self {
-        if let Self::Item { checked, .. } = &mut self {
-            *checked = state.into();
-        }
-        self
-    }
-
-    /// `equivalent` is the unmodified lowercase character.
-    pub fn key(mut self, equivalent: impl Into<String>, modifiers: Modifiers) -> Self {
-        if let Self::Item { key, .. } = &mut self {
-            *key = Some((equivalent.into(), modifiers));
-        }
-        self
-    }
-
-    /// Stands in for the row above while ⌥ is held; only a row without a key equivalent can.
-    pub fn option_alternate(mut self) -> Self {
-        if let Self::Item { alternate, .. } = &mut self {
-            *alternate = true;
-        }
-        self
-    }
-
-    /// A real `NSMenu` under this row; its rows report by depth-first position in the whole tree.
-    pub fn submenu(mut self, entries: impl IntoIterator<Item = MenuEntry>) -> Self {
-        if let Self::Item { submenu, .. } = &mut self {
-            *submenu = entries.into_iter().collect();
-        }
-        self
-    }
-
     fn is_separator(&self) -> bool {
         matches!(self, Self::Separator)
     }
@@ -171,14 +70,6 @@ fn item_kind(item: &NSMenuItem) -> Kind {
     } else {
         Kind::Item
     }
-}
-
-/// A caller-built `NSView` menu row, outside GPUI layout; `build` runs only for a new `key`.
-#[derive(Clone)]
-pub struct MenuView {
-    key: u64,
-    size: NSSize,
-    build: Rc<dyn Fn(MainThreadMarker) -> Retained<NSView>>,
 }
 
 struct SwatchIvars {
@@ -283,9 +174,9 @@ impl MenuView {
         size: Size<Pixels>,
         build: impl Fn(MainThreadMarker) -> Retained<NSView> + 'static,
     ) -> Self {
-        let size = NSSize::new(size.width.to_f64(), size.height.to_f64());
+        let points = NSSize::new(size.width.to_f64(), size.height.to_f64());
         Self {
-            key: hash_of((key, size.width.to_bits(), size.height.to_bits())),
+            key: hash_of((key, points.width.to_bits(), points.height.to_bits())),
             size,
             build: Rc::new(build),
         }
@@ -351,31 +242,11 @@ impl MenuView {
 
     pub(crate) fn make_view(&self, mtm: MainThreadMarker) -> Retained<NSView> {
         let built = (self.build)(mtm);
-        built.setFrameSize(self.size);
+        built.setFrameSize(NSSize::new(
+            self.size.width.to_f64(),
+            self.size.height.to_f64(),
+        ));
         built
-    }
-}
-
-impl PartialEq for MenuView {
-    fn eq(&self, other: &Self) -> bool {
-        self.key == other.key
-    }
-}
-
-impl Eq for MenuView {}
-
-impl Hash for MenuView {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.key.hash(state);
-    }
-}
-
-impl fmt::Debug for MenuView {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("MenuView")
-            .field("key", &self.key)
-            .field("size", &(self.size.width, self.size.height))
-            .finish_non_exhaustive()
     }
 }
 
@@ -639,6 +510,9 @@ fn mixed_state_image() -> Retained<NSImage> {
 }
 
 /// Brings `menu` in line with `entries` in place: `removeAllItems` would close an open menu.
+/// What builds a [`MenuView`] row on macOS.
+pub(crate) type MenuViewBuild = Rc<dyn Fn(MainThreadMarker) -> Retained<NSView>>;
+
 pub(crate) fn sync_menu(
     mtm: MainThreadMarker,
     menu: &NSMenu,
@@ -1124,13 +998,6 @@ impl PopupFace {
         popup.addSubview(&face);
         Some(face)
     }
-}
-
-#[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
-pub enum MenuOrigin {
-    #[default]
-    Pointer,
-    ElementTopLeft,
 }
 
 struct SinkIvars {

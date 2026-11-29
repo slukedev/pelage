@@ -16,6 +16,7 @@ use crate::controls::{
     sync_control_size, sync_enabled, sync_font_size, with_width,
 };
 use crate::core::element::NativeElement;
+pub use crate::core::value::CheckState;
 use crate::platform::macos::host::NativeHost;
 use crate::platform::macos::host::{
     ControlSize, NativeDispatch, NativeHandler, NativeRead, NativeValue, Slot, ValueKind,
@@ -79,13 +80,6 @@ fn sync_symbol(button: &NSButton, symbol: Option<&str>, label: &str, only: bool)
     sync_title(button, if symbol.is_some() && only { "" } else { label });
 }
 
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
-pub enum CheckState {
-    Off,
-    On,
-    Mixed,
-}
-
 impl CheckState {
     fn from_native(raw: i64) -> Self {
         match raw {
@@ -101,12 +95,6 @@ impl CheckState {
             Self::On => NSControlStateValueOn,
             Self::Mixed => NSControlStateValueMixed,
         }
-    }
-}
-
-impl From<bool> for CheckState {
-    fn from(on: bool) -> Self {
-        if on { Self::On } else { Self::Off }
     }
 }
 

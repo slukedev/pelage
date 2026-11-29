@@ -1,11 +1,12 @@
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
-use std::ffi::CStr;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
 use crate::controls::menu::{event_mask, set_state};
 use crate::controls::{CheckState, MenuView};
+use crate::core::menu::{Fill, ViewFill};
+pub use crate::core::menu::{MenuCommand, MenuSection, TextCommand};
 use crate::platform::macos::system::wording::worded;
 use block2::RcBlock;
 use gpui::{Action, App, AsyncApp, Keystroke, Menu, MenuItem, SharedString};
@@ -21,16 +22,6 @@ use objc2_foundation::{
     NSString, NSTimer,
 };
 
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
-pub enum MenuSection {
-    App,
-    File,
-    Edit,
-    View,
-    Window,
-    Help,
-}
-
 impl MenuSection {
     fn title(self) -> Cow<'static, str> {
         match self {
@@ -44,17 +35,6 @@ impl MenuSection {
     }
 }
 
-/// A stock Edit command of the text being typed in, or of an image view editing its image.
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
-pub enum TextCommand {
-    Undo,
-    Redo,
-    Cut,
-    Copy,
-    Paste,
-    SelectAll,
-}
-
 impl TextCommand {
     fn selector(self) -> Sel {
         match self {
@@ -65,134 +45,6 @@ impl TextCommand {
             Self::Paste => sel!(paste:),
             Self::SelectAll => sel!(selectAll:),
         }
-    }
-
-    fn title(self) -> &'static str {
-        match self {
-            Self::Undo => "Undo",
-            Self::Redo => "Redo",
-            Self::Cut => "Cut",
-            Self::Copy => "Copy",
-            Self::Paste => "Paste",
-            Self::SelectAll => "Select All",
-        }
-    }
-}
-
-/// The chord is the item's key equivalent, not a GPUI keymap binding.
-pub struct MenuCommand {
-    title: String,
-    chord: Option<String>,
-    action: Option<Box<dyn Action>>,
-    rows: Vec<MenuCommand>,
-    alternate: bool,
-    option_only: bool,
-    checked: CheckState,
-    text: Option<TextCommand>,
-    selector: Option<Sel>,
-    main_window: bool,
-    fill: Option<Rc<Fill>>,
-    view: Option<Rc<ViewFill>>,
-}
-
-type Fill = dyn Fn() -> Vec<MenuCommand>;
-
-type ViewFill = dyn Fn() -> MenuView;
-
-impl MenuCommand {
-    pub fn new(title: impl Into<String>, action: impl Action) -> Self {
-        Self {
-            title: title.into(),
-            action: Some(Box::new(action)),
-            ..Self::separator()
-        }
-    }
-
-    /// A row that sends `selector` up the responder chain, as AppKit's own rows do.
-    pub fn appkit(title: impl Into<String>, selector: &CStr) -> Self {
-        Self {
-            title: title.into(),
-            selector: Some(Sel::register(selector)),
-            ..Self::separator()
-        }
-    }
-
-    /// Sends the row's selector to the main window, which answers for it even while a panel is key.
-    pub fn to_main_window(mut self) -> Self {
-        self.main_window = true;
-        self
-    }
-
-    /// A row showing the view `view` builds each time its menu opens; a pick sends `action`.
-    pub fn view(view: impl Fn() -> MenuView + 'static, action: impl Action) -> Self {
-        Self {
-            view: Some(Rc::new(view)),
-            ..Self::new(String::new(), action)
-        }
-    }
-
-    /// Nests `rows` under this row, which its action then only enables.
-    pub fn rows(mut self, rows: impl IntoIterator<Item = MenuCommand>) -> Self {
-        self.rows = rows.into_iter().collect();
-        self
-    }
-
-    /// Nests the rows `fill` builds each time the submenu is about to show.
-    pub fn filled(mut self, fill: impl Fn() -> Vec<MenuCommand> + 'static) -> Self {
-        self.fill = Some(Rc::new(fill));
-        self
-    }
-
-    pub fn checked<S: Into<CheckState>>(mut self, state: S) -> Self {
-        self.checked = state.into();
-        self
-    }
-
-    /// Stands in for the row above it while Option is held.
-    pub fn option_alternate(mut self) -> Self {
-        self.alternate = true;
-        self
-    }
-
-    pub fn option_only(mut self) -> Self {
-        self.option_only = true;
-        self
-    }
-
-    pub fn submenu(title: impl Into<String>, rows: impl IntoIterator<Item = MenuCommand>) -> Self {
-        Self {
-            title: title.into(),
-            rows: rows.into_iter().collect(),
-            ..Self::separator()
-        }
-    }
-
-    pub fn separator() -> Self {
-        Self {
-            title: String::new(),
-            chord: None,
-            action: None,
-            rows: Vec::new(),
-            alternate: false,
-            option_only: false,
-            checked: CheckState::Off,
-            text: None,
-            selector: None,
-            main_window: false,
-            fill: None,
-            view: None,
-        }
-    }
-
-    pub fn key(mut self, chord: impl Into<String>) -> Self {
-        self.chord = Some(chord.into());
-        self
-    }
-
-    /// While text or an editable image view is being edited, the row acts as `text`'s stock row.
-    pub fn edits_text(mut self, text: TextCommand) -> Self {
-        self.text = Some(text);
-        self
     }
 }
 
@@ -536,7 +388,7 @@ fn add_command(mtm: MainThreadMarker, into: &NSMenu, at: isize, command: MenuCom
     let row = match (command.action, command.selector) {
         (None, _) if nested => nested_row(mtm, &command.title, command.rows, command.fill),
         (None, Some(selector)) => {
-            let row = menu_item(mtm, &command.title, selector, &key, mask);
+            let row = menu_item(mtm, &command.title, Sel::register(&selector), &key, mask);
             if command.main_window {
                 RELAY.with(|relay| {
                     let relay = relay
