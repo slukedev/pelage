@@ -9,7 +9,6 @@ mod platform;
 
 pub use crate::core::theme::Theme;
 
-#[cfg(target_os = "macos")]
 pub mod controls;
 
 #[cfg(target_os = "macos")]

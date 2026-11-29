@@ -40,8 +40,9 @@ use objc2_foundation::{
 };
 use objc2_quartz_core::CATransaction;
 
-use crate::controls::menu::{MenuEntry, sync_menu};
+use crate::core::menu::MenuEntry;
 use crate::platform::macos::appkit::{Container, draw_now, gpui_view, gpui_window, to_rect};
+use crate::platform::macos::controls::menu::sync_menu;
 use crate::platform::macos::host::element_key;
 use crate::platform::macos::system::wording::worded;
 use crate::tokens;

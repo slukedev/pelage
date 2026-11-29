@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use block2::StackBlock;
 use gpui::{
-    App, AsyncApp, Font, FontFeatures, FontStyle, FontWeight, Global, Hsla, Img, Pixels,
-    RenderImage, Rgba, Size, Styled, img, px, size,
+    App, AsyncApp, Font, FontFeatures, FontStyle, FontWeight, Global, Hsla, Pixels, RenderImage,
+    Rgba, px, size,
 };
 use image::{Frame, RgbaImage};
 use objc2::rc::Retained;
@@ -32,7 +32,7 @@ use objc2_foundation::{
 
 use crate::core::theme::{self, system_color_table};
 pub use crate::core::theme::{Appearance, SystemColor};
-pub use crate::core::value::FileType;
+pub use crate::core::value::{FileType, Symbol};
 use crate::platform::macos::chrome::sidebar::CORE_TYPES_BUNDLE;
 use crate::platform::macos::host::ControlSize;
 use crate::platform::macos::system::color::from_nscolor;
@@ -636,21 +636,6 @@ impl SymbolColor {
                 Some(NSImageSymbolConfiguration::configurationPreferringMulticolor())
             }
         }
-    }
-}
-
-#[derive(Clone)]
-pub struct Symbol {
-    pub image: Arc<RenderImage>,
-    pub size: Size<Pixels>,
-    pub scale: f32,
-}
-
-impl Symbol {
-    pub fn img(&self) -> Img {
-        img(self.image.clone())
-            .w(self.size.width)
-            .h(self.size.height)
     }
 }
 

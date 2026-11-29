@@ -216,7 +216,7 @@ impl MenuCommand {
     }
 
     /// A row that sends `selector` up the responder chain, as AppKit's own rows do.
-    /// macOS only; elsewhere the row is a separator.
+    /// macOS only; elsewhere the row is left out.
     pub fn appkit(title: impl Into<String>, selector: &CStr) -> Self {
         Self {
             title: title.into(),
@@ -226,6 +226,7 @@ impl MenuCommand {
     }
 
     /// Sends the row's selector to the main window, which answers for it even while a panel is key.
+    /// macOS only; ignored elsewhere.
     pub fn to_main_window(mut self) -> Self {
         self.main_window = true;
         self

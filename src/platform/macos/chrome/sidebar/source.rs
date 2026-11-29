@@ -69,7 +69,7 @@ pub(super) fn menu_needs_update(shared: &Shared, menu: &NSMenu, target: &AnyObje
         _ => Vec::new(),
     };
     *shared.menu_row.borrow_mut() = row;
-    crate::controls::menu::sync_menu(
+    crate::platform::macos::controls::menu::sync_menu(
         menu.mtm(),
         menu,
         &entries,

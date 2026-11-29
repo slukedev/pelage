@@ -3,10 +3,10 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::ptr::NonNull;
 use std::rc::Rc;
 
-use crate::controls::menu::{event_mask, set_state};
 use crate::controls::{CheckState, MenuView};
 use crate::core::menu::{Fill, ViewFill};
 pub use crate::core::menu::{MenuCommand, MenuSection, TextCommand};
+use crate::platform::macos::controls::menu::{event_mask, set_state};
 use crate::platform::macos::system::wording::worded;
 use block2::RcBlock;
 use gpui::{Action, App, AsyncApp, Keystroke, Menu, MenuItem, SharedString};

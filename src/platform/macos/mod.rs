@@ -1,5 +1,6 @@
 pub(crate) mod appkit;
 pub(crate) mod chrome;
+pub(crate) mod controls;
 pub(crate) mod host;
 pub mod materials;
 pub(crate) mod menus;

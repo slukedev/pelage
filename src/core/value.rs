@@ -2,8 +2,9 @@ use std::any::Any;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+use std::sync::Arc;
 
-use gpui::{App, GlobalElementId, Window};
+use gpui::{App, GlobalElementId, Img, Pixels, RenderImage, Size, Styled, Window, img};
 
 pub fn element_key(id: Option<&GlobalElementId>) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -36,9 +37,36 @@ pub enum CheckState {
     Mixed,
 }
 
+impl CheckState {
+    /// `-1` mixed, `0` off, anything else on: AppKit's control state values.
+    pub(crate) fn from_native(raw: i64) -> Self {
+        match raw {
+            -1 => Self::Mixed,
+            0 => Self::Off,
+            _ => Self::On,
+        }
+    }
+}
+
 impl From<bool> for CheckState {
     fn from(on: bool) -> Self {
         if on { Self::On } else { Self::Off }
+    }
+}
+
+/// A rendered icon or symbol at a size and display scale.
+#[derive(Clone)]
+pub struct Symbol {
+    pub image: Arc<RenderImage>,
+    pub size: Size<Pixels>,
+    pub scale: f32,
+}
+
+impl Symbol {
+    pub fn img(&self) -> Img {
+        img(self.image.clone())
+            .w(self.size.width)
+            .h(self.size.height)
     }
 }
 
