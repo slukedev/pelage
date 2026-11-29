@@ -38,7 +38,7 @@ nothing, and the log says once what to install.
 | `native_label`, `native_rule`, `native_image` | drawn by GPUI with DirectWrite, Fluent colours and Segoe Fluent Icons; an island each would cost a child window for text GPUI already draws the same |
 | menus | a `MenuBar` atop the window content; chords are GPUI key bindings, `cmd` read as Ctrl; View has Show Sidebar |
 | `NativeSidebar` | `NavigationView` on the left; collapsing leaves the compact icon rail |
-| `window_options()` | Mica on build 22621+, opaque below; caption colour follows `Theme`; rounded corners |
+| `window_options()` | Mica on build 22621+, opaque below; content extends into the caption and `native_root` draws the title bar (pane button, title, caption buttons with Snap Layouts); content beside the pane sits on `LayerFillColorDefault`; rounded corners |
 | `dialogs` | `IFileOpenDialog` / `IFileSaveDialog` on a dedicated STA thread owned by the window |
 | `Theme` | `UISettings` accent, dark mode, animations, transparency and text scale; `AccessibilitySettings` high contrast |
 
@@ -46,12 +46,19 @@ nothing, and the log says once what to install.
 
 `scripts/windows/smoke.ps1 -Exe target/release/examples/fluent_gallery.exe` opens the gallery in
 light and dark, follows a live switch between them, clicks a button, a switch, a checkbox and a
-sidebar row, and checks the log that each handler fired. CI runs it on `windows-2025` with the
+sidebar row, and checks the log that each handler fired. It reads back through UI Automation that
+a slider ranged 10 to 20 follows the value the app sets, opens and closes the About window, and
+closes the gallery with `WM_CLOSE`, expecting exit code 0. The `hello` example of
+`crates/winui` runs and closes the same way. CI runs it on `windows-2025` with the
 signed bootstrapper from the pinned Foundation NuGet and uploads the screenshots and logs as
 `windows-smoke`.
 
 ![The gallery in light mode](screenshots/windows-light.png)
 ![The gallery in dark mode](screenshots/windows-dark.png)
+
+An app that opens its own windows needs an application manifest (Windows 10 `supportedOS`,
+PerMonitorV2, Common Controls 6); GPUI embeds one by default. Without it XAML fails fast at
+startup.
 
 ## Known limits
 
