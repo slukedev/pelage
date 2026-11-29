@@ -6,10 +6,10 @@
 //! instead. Enabled, checked and title callbacks run as each row is about to show.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use ::windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_MENU, VK_SHIFT};
+use ::windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_MENU, VK_RMENU, VK_SHIFT};
 use ::windows::Win32::UI::WindowsAndMessaging::{
     GA_ROOT, GetAncestor, MSG, WM_KEYDOWN, WM_SYSKEYDOWN,
 };
@@ -31,7 +31,7 @@ use crate::platform::windows::accel::Accelerator;
 use crate::platform::windows::controls::{Live, NativeElement, Shared, place};
 use crate::platform::windows::sidebar::NativeSidebar;
 use crate::platform::windows::surface::{Slot, WinHost, key_held, measured, surface_for};
-use crate::platform::windows::xaml::{changed, report};
+use crate::platform::windows::xaml::{changed, contain, report};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stock {
@@ -355,12 +355,25 @@ pub(crate) fn flush(cx: &mut App) {
         }
         let mut fresh = Vec::new();
         let Bar { menus, bound, .. } = bar;
+        // The first row with a chord keeps it, as the message filter matches it.
+        let mut owners: HashMap<String, String> = HashMap::new();
         for menu in menus.iter() {
             each_row(&menu.rows, &mut |row| {
                 let (Some(accelerator), Some(action)) = (&row.accelerator, &row.action) else {
                     return;
                 };
                 if accelerator.binding.is_empty() {
+                    return;
+                }
+                let owner = owners
+                    .entry(accelerator.binding.clone())
+                    .or_insert_with(|| action.name().to_owned());
+                if owner != action.name() {
+                    log::warn!(
+                        "native-gpui: {} is {owner}'s chord on Windows; {} goes without it",
+                        accelerator.label,
+                        action.name()
+                    );
                     return;
                 }
                 let id = (accelerator.binding.clone(), action.name().to_owned());
@@ -393,7 +406,8 @@ pub(crate) fn intercept(msg: &MSG, app: &AsyncApp) -> bool {
         return false;
     }
     let (ctrl, alt, shift) = (key_held(VK_CONTROL), key_held(VK_MENU), key_held(VK_SHIFT));
-    if !ctrl && !alt {
+    // AltGr arrives as Ctrl with the right Alt: it types a character, never a chord.
+    if (!ctrl && !alt) || key_held(VK_RMENU) {
         return false;
     }
     let Ok(vk) = u16::try_from(msg.wParam.0) else {
@@ -417,6 +431,10 @@ pub(crate) fn intercept(msg: &MSG, app: &AsyncApp) -> bool {
     let Some(action) = action else {
         return false;
     };
+    let enabled = ENABLED.with_borrow(Clone::clone);
+    if enabled.is_some_and(|enabled| !enabled(&*action)) {
+        return false;
+    }
     app.spawn(async move |cx: &mut AsyncApp| {
         cx.update(|cx| cx.dispatch_action(&*action));
     })
@@ -543,17 +561,19 @@ fn build_rows(
                 // A filled submenu is built afresh each time it is about to show.
                 sub.cast::<FrameworkElement>()?
                     .Loaded(move |sender, _| {
-                        let Some(sub) = sender
-                            .as_ref()
-                            .and_then(|s| s.cast::<MenuFlyoutSubItem>().ok())
-                        else {
-                            return;
-                        };
-                        let result = sub.Items().and_then(|items| {
-                            items.Clear()?;
-                            build_rows(&items, &rows(fill()), &cx)
-                        });
-                        report("menu.fill", result);
+                        contain("menus.Loaded", || {
+                            let Some(sub) = sender
+                                .as_ref()
+                                .and_then(|s| s.cast::<MenuFlyoutSubItem>().ok())
+                            else {
+                                return;
+                            };
+                            let result = sub.Items().and_then(|items| {
+                                items.Clear()?;
+                                build_rows(&items, &rows(fill()), &cx)
+                            });
+                            report("menu.fill", result);
+                        })
                     })?
                     .into_token();
             }
@@ -578,7 +598,7 @@ fn build_rows(
                 item.SetKeyboardAcceleratorTextOverride(&accelerator.label)?;
             }
             let (clicked, cx_) = (row.clone(), cx.clone());
-            item.Click(move |_, _| perform(&clicked, &cx_))?
+            item.Click(move |_, _| contain("menus.Click", || perform(&clicked, &cx_)))?
                 .into_token();
             item.cast()?
         };
@@ -586,12 +606,14 @@ fn build_rows(
         // The sender, not a captured item: the item owns this handler.
         item.cast::<FrameworkElement>()?
             .Loaded(move |sender, _| {
-                if let Some(item) = sender
-                    .as_ref()
-                    .and_then(|s| s.cast::<MenuFlyoutItemBase>().ok())
-                {
-                    refresh(&shown, &item);
-                }
+                contain("menus.Loaded", || {
+                    if let Some(item) = sender
+                        .as_ref()
+                        .and_then(|s| s.cast::<MenuFlyoutItemBase>().ok())
+                    {
+                        refresh(&shown, &item);
+                    }
+                })
             })?
             .into_token();
         items.Append(&item)?;
