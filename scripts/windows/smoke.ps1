@@ -28,6 +28,22 @@ public static class Smoke {
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint msg, UIntPtr wparam, IntPtr lparam);
+    [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+
+    // A process that is not in the foreground may only take it right after input; a tap of Alt
+    // counts. Mica shows only on the active window.
+    public static bool Activate(IntPtr hwnd) {
+        keybd_event(0x12, 0, 0, UIntPtr.Zero);
+        keybd_event(0x12, 0, 2, UIntPtr.Zero);
+        SetForegroundWindow(hwnd);
+        return GetForegroundWindow() == hwnd;
+    }
+
+    public static void Close(IntPtr hwnd) {
+        PostMessage(hwnd, 0x0010, UIntPtr.Zero, IntPtr.Zero);
+    }
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern uint SendInput(uint count, INPUT[] inputs, int size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -143,20 +159,95 @@ function Start-App([string]$name) {
         $failures.Add("$name opened no window in 60 s")
         return $app
     }
-    $null = [Smoke]::SetForegroundWindow($app.MainWindowHandle)
     Start-Sleep -Seconds $Seconds
+    Note "$name window active: $([Smoke]::Activate($app.MainWindowHandle))"
+    Start-Sleep -Milliseconds 500
     $frame = [Smoke]::Frame($app.MainWindowHandle)
     Note "$name window $($frame.Left),$($frame.Top) $($frame.Right - $frame.Left)x$($frame.Bottom - $frame.Top) at $([Smoke]::GetDpiForWindow($app.MainWindowHandle)) dpi"
     $app
 }
 
+# Closes the window as its close button does and expects a clean exit: the islands close, the
+# runtime stays up until the process ends, and nothing crashes on the way out.
 function Stop-App($app, [string]$name) {
     if (-not $app) { return }
     if ($app.HasExited) {
         $failures.Add("$name exited with code $($app.ExitCode) while running")
-    } else {
+        return
+    }
+    [Smoke]::Close($app.MainWindowHandle)
+    if (-not $app.WaitForExit(15000)) {
+        $failures.Add("$name did not exit within 15 s of WM_CLOSE")
         Stop-Process -Id $app.Id -Force
-        $app.WaitForExit(10000) | Out-Null
+        return
+    }
+    $app.WaitForExit()
+    if ($app.ExitCode -ne 0) {
+        $failures.Add(("{0} exited with 0x{1:X8} after WM_CLOSE" -f $name, $app.ExitCode))
+    } else {
+        Note "ok    $name closed by WM_CLOSE, exit code 0"
+    }
+}
+
+function Check-Slider($elements, [double]$minimum, [double]$want) {
+    foreach ($element in $elements) {
+        if ($element.Current.ControlType -ne [System.Windows.Automation.ControlType]::Slider) { continue }
+        $pattern = $null
+        if (-not $element.TryGetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern, [ref]$pattern)) { continue }
+        if ([math]::Abs($pattern.Current.Minimum - $minimum) -gt 0.001) { continue }
+        $value = $pattern.Current.Value
+        if ([math]::Abs($value - $want) -lt 0.001) {
+            Note "ok    slider $minimum..$($pattern.Current.Maximum) follows the app: $value"
+        } else {
+            $failures.Add("slider from $minimum shows $value, the app set $want")
+            Note "FAIL  slider from $minimum shows $value, the app set $want"
+        }
+        return
+    }
+    $failures.Add("no slider from $minimum in the UI Automation tree")
+}
+
+function Find-Anywhere([int]$processId, [string]$name) {
+    $condition = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $processId),
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name))
+    $deadline = (Get-Date).AddSeconds(5)
+    while ((Get-Date) -lt $deadline) {
+        $found = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+        if ($found) { return $found }
+        Start-Sleep -Milliseconds 250
+    }
+    $null
+}
+
+function Click-Element($element) {
+    $box = $element.Current.BoundingRectangle
+    [Smoke]::Click([int]($box.X + $box.Width / 2), [int]($box.Y + $box.Height / 2))
+}
+
+# Opens Help > About, a second window with a hosted button, and closes it with that button.
+function Check-About($app, $elements, [string]$log) {
+    $help = Find-Control $elements "MenuBarItem" "Help"
+    if (-not $help) { $failures.Add("no Help menu"); return }
+    Click-Element $help
+    $about = Find-Anywhere $app.Id "About fluent_gallery"
+    if (-not $about) { $failures.Add("no About row in Help"); return }
+    Click-Element $about
+    if (-not (Wait-Log $log "gallery: about opened" 5000)) { $failures.Add("About did not open"); return }
+    $ok = Find-Anywhere $app.Id "OK"
+    if (-not $ok) { $failures.Add("no OK button in About"); return }
+    Start-Sleep -Milliseconds 500
+    Save-Shot (Join-Path $Out "windows-about.png") ([int]$ok.Current.BoundingRectangle.X - 150) ([int]$ok.Current.BoundingRectangle.Y - 150) 360 220
+    Click-Element $ok
+    if (Wait-Log $log "gallery: about closed" 5000) {
+        Start-Sleep -Milliseconds 500
+        if ($app.HasExited) {
+            $failures.Add("closing About ended the app with code $($app.ExitCode)")
+        } else {
+            Note "ok    About opened and closed; the gallery runs on"
+        }
+    } else {
+        $failures.Add("About's OK did not close it")
     }
 }
 
@@ -222,12 +313,15 @@ if ($app -and $app.MainWindowHandle -ne [IntPtr]::Zero) {
     Save-Shots $app "windows-light"
     $log = Join-Path $Out "light.stderr.log"
     $elements = Dump-Tree $app (Join-Path $Out "light.uia.txt")
+    if (Wait-Log $log "gallery: level set 17" 1000) { Check-Slider $elements 10 17 } else { $failures.Add("the app never set the level") }
     Click-Control $app $elements $log "Save button" "Button" "Save" "gallery: save clicked"
     Click-Control $app $elements $log "switch" "ToggleSwitch" "" "gallery: switch false"
     Click-Control $app $elements $log "checkbox" "CheckBox" "Mixed Allowed" "gallery: check"
     Click-Control $app $elements $log "sidebar row" "NavigationViewItem" "Toggles" "gallery: page"
     Start-Sleep -Milliseconds 500
     Save-Shots $app "windows-light-clicked"
+    Check-About $app $elements $log
+    $null = [Smoke]::Activate($app.MainWindowHandle)
 
     Set-AppsTheme dark
     Start-Sleep -Seconds 3

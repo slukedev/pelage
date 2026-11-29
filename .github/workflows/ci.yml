@@ -64,10 +64,11 @@ jobs:
         with:
           key: ${{ runner.os }}
           save-if: ${{ github.event_name == 'push' }}
-      - run: cargo build --locked --release --examples
-      - run: cargo test --locked --release --lib
-      - run: cargo clippy --locked --release --all-targets -- -D warnings
-      - run: cargo doc --locked --no-deps
+      # The vendored gpui crates are checked upstream; ours and the WinUI bindings are gated here.
+      - run: cargo build --locked --release --examples -p native-gpui -p native-gpui-winui
+      - run: cargo test --locked --release --lib -p native-gpui -p native-gpui-winui
+      - run: cargo clippy --locked --release --all-targets -p native-gpui -p native-gpui-winui -- -D warnings
+      - run: cargo doc --locked --no-deps -p native-gpui -p native-gpui-winui
         env:
           RUSTDOCFLAGS: -D warnings
 
@@ -110,6 +111,28 @@ jobs:
           if (-not ($packages | Where-Object { $_.Name -eq 'Microsoft.WindowsAppRuntime.2' -and [version]$_.Version -ge [version]'2.7.0.0' })) {
             throw 'no Windows App Runtime 2.7 framework package after install'
           }
+
+      # The bindings alone in a plain Win32 window: starts, shows its island, closes cleanly.
+      - name: Smoke the WinUI bindings
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path shots | Out-Null
+          $exe = Resolve-Path target/release/examples/hello.exe
+          $app = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru `
+            -RedirectStandardError shots/hello.stderr.log
+          $null = $app.Handle
+          $deadline = (Get-Date).AddSeconds(30)
+          while ((Get-Date) -lt $deadline -and -not $app.HasExited -and $app.MainWindowHandle -eq [IntPtr]::Zero) {
+            Start-Sleep -Milliseconds 250
+            $app.Refresh()
+          }
+          Start-Sleep -Seconds 3
+          if ($app.HasExited) { throw ("hello exited early with 0x{0:X8}" -f $app.ExitCode) }
+          if (-not $app.CloseMainWindow()) { throw "hello has no window to close" }
+          if (-not $app.WaitForExit(15000)) { Stop-Process -Id $app.Id -Force; throw "hello did not exit after WM_CLOSE" }
+          $app.WaitForExit()
+          if ($app.ExitCode -ne 0) { throw ("hello exited with 0x{0:X8}" -f $app.ExitCode) }
+          "hello ran and closed with exit code 0"
 
       # Hosted Windows runners run jobs in an interactive desktop session, so the window is real,
       # CopyFromScreen sees it and SendInput reaches it.

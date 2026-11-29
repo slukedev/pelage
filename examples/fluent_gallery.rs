@@ -12,16 +12,16 @@ use gpui::{
 use native_gpui::dialogs;
 use native_gpui::sidebar::{NativeSidebar, SidebarMetrics, SidebarOptions};
 use native_gpui::{
-    CheckState, DateElements, LevelStyle, MenuCommand, MenuEntry, MenuSection, Theme, add_menu,
-    extend_menu, install_menus, native_button, native_checkbox, native_color_well,
+    CheckState, ControlSize, DateElements, LevelStyle, MenuCommand, MenuEntry, MenuSection, Theme,
+    add_menu, extend_menu, install_menus, native_button, native_checkbox, native_color_well,
     native_combo_box, native_context_menu, native_date_picker, native_label, native_level,
     native_path_control, native_popup, native_progress, native_radio, native_root, native_rule,
     native_search_field, native_secure_field, native_segmented, native_slider, native_spinner,
-    native_stepper, native_switch, native_symbol, native_text_field, on_menu_state, sidebar_group,
-    sidebar_item, window_options,
+    native_stepper, native_switch, native_symbol, native_text_field, on_menu_state,
+    replace_about_row, sidebar_group, sidebar_item, window_options,
 };
 
-actions!(gallery, [Reset, ToggleCompact, OpenFile]);
+actions!(gallery, [Reset, ToggleCompact, OpenFile, About]);
 
 struct Gallery {
     page: SharedString,
@@ -30,6 +30,7 @@ struct Gallery {
     radio: usize,
     segment: usize,
     slider: f64,
+    level: f64,
     stepper: f64,
     rating: f64,
     choice: usize,
@@ -71,7 +72,7 @@ impl Gallery {
                     ))
                     .child(native_button("cancel", "Cancel"))
                     .child(native_button("trash", "Delete").symbol("trash"))
-                    .child(native_button("off", "Disabled").enabled(false)),
+                    .child(native_button("archive", "Archive").enabled(false)),
             )
             .child(
                 self.row("Toggles")
@@ -126,6 +127,20 @@ impl Gallery {
                 ),
             )
             .child(
+                // A range that starts above zero, following a value the app changes on its own.
+                self.row("Level").child(
+                    div().w(px(260.)).child(
+                        native_slider("level", self.level)
+                            .range(10., 20.)
+                            .on_change(cx.listener(|this, value: &f64, _, cx| {
+                                log::info!("gallery: level {value:.1}");
+                                this.level = *value;
+                                cx.notify();
+                            })),
+                    ),
+                ),
+            )
+            .child(
                 self.row("Numbers")
                     .child(
                         native_stepper("stepper", self.stepper)
@@ -152,6 +167,7 @@ impl Gallery {
                             .child(native_progress("progress", self.slider)),
                     )
                     .child(native_spinner("spinner"))
+                    .child(native_spinner("small spinner").control_size(ControlSize::Small))
                     .child(
                         div().w(px(120.)).child(
                             native_level("battery", self.slider * 5.)
@@ -305,6 +321,56 @@ impl Render for Gallery {
     }
 }
 
+struct AboutView;
+
+impl Render for AboutView {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        native_root(
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_4()
+                .child(native_label("about", "Native GPUI Gallery"))
+                .child(
+                    native_button("ok", "OK")
+                        .default_button(true)
+                        .on_click(|_, window, _| {
+                            log::info!("gallery: about closed");
+                            window.remove_window();
+                        }),
+                ),
+        )
+    }
+}
+
+fn open_about(cx: &mut App) {
+    let opened = cx.open_window(
+        gpui::WindowOptions {
+            titlebar: Some(gpui::TitlebarOptions {
+                title: Some("About".into()),
+                ..Default::default()
+            }),
+            window_bounds: Some(WindowBounds::centered(size(px(360.), px(220.)), cx)),
+            is_resizable: false,
+            ..window_options()
+        },
+        |window, cx| {
+            log::info!("gallery: about opened");
+            window.on_window_should_close(cx, |_, _| {
+                log::info!("gallery: about closed");
+                true
+            });
+            cx.new(|_| AboutView)
+        },
+    );
+    if let Err(error) = opened {
+        log::error!("gallery: about: {error}");
+    }
+}
+
 struct Stderr(log::LevelFilter);
 
 impl log::Log for Stderr {
@@ -389,6 +455,7 @@ fn main() {
                         radio: 0,
                         segment: 1,
                         slider: 0.4,
+                        level: 12.,
                         stepper: 3.,
                         rating: 3.,
                         choice: 0,
@@ -443,6 +510,27 @@ fn main() {
                 .detach();
             });
         });
+
+        replace_about_row(About);
+        cx.on_action(|_: &About, cx| open_about(cx));
+        // The last window closing quits, as a Windows app does.
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                log::info!("gallery: quit");
+                cx.quit();
+            }
+        })
+        .detach();
+        // The app moves the level on its own a second in; the slider must follow.
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let _ = window.update(cx, |gallery, _, cx| {
+                gallery.level = 17.;
+                log::info!("gallery: level set 17");
+                cx.notify();
+            });
+        })
+        .detach();
 
         if let Some(seconds) = std::env::var("NG_QUIT_AFTER")
             .ok()
