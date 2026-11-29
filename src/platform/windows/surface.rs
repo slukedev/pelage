@@ -340,15 +340,20 @@ impl Shared {
             width: f32::INFINITY,
             height: f32::INFINITY,
         };
-        // Items controls realize their items in a second pass.
+        // Items controls realize their items over several passes, sized by estimate until then.
         let size = root
             .cast::<UIElement>()
             .and_then(|root| {
-                root.UpdateLayout()?;
-                element.Measure(unbounded)?;
-                root.UpdateLayout()?;
-                element.Measure(unbounded)?;
-                element.DesiredSize()
+                let mut size = None;
+                for _ in 0..4 {
+                    root.UpdateLayout()?;
+                    element.Measure(unbounded)?;
+                    let now = element.DesiredSize()?;
+                    if size.replace(now) == Some(now) {
+                        break;
+                    }
+                }
+                Ok(size.unwrap_or_default())
             })
             .ok();
         report("measure.clear", children.Clear());

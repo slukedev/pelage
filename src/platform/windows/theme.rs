@@ -2,8 +2,9 @@
 //!
 //! Their change events arrive on a worker thread. They only ring a channel; the UI thread reads
 //! the settings afresh and feeds the theme, so a burst of changes costs one read. An unpackaged
-//! app does not always get `ColorValuesChanged`, so a change of the window's light or dark
-//! appearance, which GPUI tracks from `WM_SETTINGCHANGE`, reads them afresh too.
+//! app does not always get `ColorValuesChanged`, and then `UISettings` keeps reporting the old
+//! colours; light or dark is taken from GPUI's window appearance instead, which it reads from the
+//! registry on `WM_SETTINGCHANGE`.
 
 use std::cell::Cell;
 
@@ -76,6 +77,13 @@ pub(crate) fn follow(window: &Window, cx: &mut App) {
     cx.defer(move |cx| publish(cx, &settings, accessibility.as_ref()));
 }
 
+fn is_dark(appearance: WindowAppearance) -> bool {
+    matches!(
+        appearance,
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    )
+}
+
 fn subscribe(
     settings: &UISettings,
     accessibility: Option<&AccessibilitySettings>,
@@ -123,7 +131,17 @@ fn subscribe(
 }
 
 fn publish(cx: &mut App, settings: &UISettings, accessibility: Option<&AccessibilitySettings>) {
-    let values = read(settings, accessibility);
+    let mut values = read(settings, accessibility);
+    let window = cx.try_global::<Watch>().and_then(|watch| watch.seen.get());
+    if let Some(appearance) = window {
+        if is_dark(appearance) != palette::is_dark(values.foreground) {
+            values.foreground = if is_dark(appearance) {
+                [255, 255, 255, 255]
+            } else {
+                [0, 0, 0, 255]
+            };
+        }
+    }
     feed(cx, |theme| palette::apply(&values, theme));
 }
 
