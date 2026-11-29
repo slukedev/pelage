@@ -10,10 +10,11 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AsyncApp, ClickEvent, FocusHandle, ForegroundExecutor,
-    Global, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder, px,
+    AnyElement, AnyWindowHandle, App, AppContext, AsyncApp, ClickEvent, Entity, FocusHandle,
+    ForegroundExecutor, Global, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Role, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder,
+    px,
 };
 
 use self::nav::{Line, Nav, Typeahead};
@@ -26,8 +27,10 @@ pub use crate::core::sidebar::{
     sidebar_item,
 };
 use crate::platform::linux::controls::FocusStop;
+use crate::platform::linux::controls::menu::{Hooks, OpenMenu, Pick, Row, panel, rows_of};
 use crate::platform::linux::controls::{BOLD, shape, symbol};
 use crate::platform::linux::glyph::Glyph;
+use crate::platform::linux::popover::Placement;
 use crate::platform::linux::style::{Palette, palette};
 use crate::platform::linux::tokens::adwaita::metrics as m;
 
@@ -130,12 +133,7 @@ pub(crate) struct SidebarState {
     focus: FocusHandle,
     scroll: ScrollHandle,
     handlers: RefCell<Handlers>,
-    menu: RefCell<
-        Option<(
-            SharedString,
-            crate::platform::linux::controls::menu::OpenMenu,
-        )>,
-    >,
+    menu: Entity<RowMenu>,
     refresh: Refresh,
 }
 
@@ -202,7 +200,10 @@ impl NativeSidebar {
                 eject: None,
                 menu: None,
             }),
-            menu: RefCell::default(),
+            menu: cx.new(|_| RowMenu {
+                id: None,
+                open: None,
+            }),
             refresh: Refresh {
                 executor: cx.foreground_executor().clone(),
                 cx: cx.to_async(),
@@ -653,7 +654,7 @@ pub(crate) fn pane(
         _ => m::SIDEBAR_ROW_MIN_HEIGHT,
     });
     let menu_handlers = state.handlers.borrow().menu.clone();
-    let open_menu = render_menu(sidebar, &p);
+    let open_menu = render_menu(sidebar, &p, cx);
 
     let mut list = div()
         .id("ng-sidebar-rows")
@@ -891,127 +892,43 @@ fn open_row_menu(
     if entries.is_empty() {
         return;
     }
-    let rows = crate::platform::linux::controls::menu::rows_of(&entries);
-    let menu = crate::platform::linux::controls::menu::OpenMenu::new(
-        rows,
-        crate::platform::linux::popover::Placement::At(at),
-        window,
-        cx,
-    );
-    *state.menu.borrow_mut() = Some((id, menu));
-    window.refresh();
+    let open = OpenMenu::new(rows_of(&entries), Placement::At(at), window, cx);
+    state.menu.update(cx, |menu, cx| {
+        menu.id = Some(id);
+        menu.open = Some(open);
+        cx.notify();
+    });
 }
 
-/// The row menu, drawn by a small entity-free wrapper that routes picks to `on_menu`.
-fn render_menu(sidebar: &NativeSidebar, p: &Palette) -> Option<AnyElement> {
+/// A row's context menu while it is open, and which row it is for.
+pub(crate) struct RowMenu {
+    id: Option<SharedString>,
+    open: Option<OpenMenu>,
+}
+
+fn row_menu_open(menu: &mut RowMenu) -> &mut Option<OpenMenu> {
+    &mut menu.open
+}
+
+/// The open row menu; a pick goes to `on_menu` with the row's id.
+fn render_menu(sidebar: &NativeSidebar, p: &Palette, cx: &App) -> Option<AnyElement> {
     let state = &*sidebar.0;
-    let menu = state.menu.borrow();
-    let (id, open) = menu.as_ref()?;
+    let menu = state.menu.read(cx);
+    let open = menu.open.as_ref()?;
+    let id = menu.id.clone()?;
     let picked = state.handlers.borrow().menu.as_ref()?.1.clone();
-    let id = id.clone();
-    let rows = open.level().to_vec();
-    let highlight = open.highlight;
-    let focus = open.focus.clone();
-    let placement = open.placement;
-    let close_sidebar = sidebar.clone();
-    let key_sidebar = sidebar.clone();
-    let mut list = div()
-        .flex()
-        .flex_col()
-        .p(px(m::MENU_BOX_PADDING))
-        .min_w(px(m::MENU_MIN_WIDTH));
-    for (i, row) in rows.iter().enumerate() {
-        if row.separator {
-            list = list.child(
-                div()
-                    .h(px(1.))
-                    .my(px(m::MENU_SEPARATOR_MARGIN_Y))
-                    .bg(p.border()),
-            );
-            continue;
-        }
-        let picked = picked.clone();
-        let id = id.clone();
-        let sidebar = sidebar.clone();
-        let row_id = row.id;
-        let enabled = row.enabled;
-        let hover = p.fg(p.alpha.selected);
-        list = list.child(
-            div()
-                .id(("ng-sidebar-menu-row", i))
-                .flex()
-                .items_center()
-                .min_h(px(m::MENU_ITEM_MIN_HEIGHT))
-                .px(px(m::MENU_ITEM_PAD_X))
-                .rounded(p.radius.menu_item)
-                .when(highlight == Some(i), |this| this.bg(hover))
-                .when(!enabled, |this| this.opacity(p.alpha.disabled))
-                .when(enabled, |this| {
-                    this.hover(move |s| s.bg(hover))
-                        .on_click(move |_, window, cx| {
-                            *sidebar.0.menu.borrow_mut() = None;
-                            window.refresh();
-                            picked(&id, row_id, window, cx);
-                        })
-                })
-                .child(div().flex_1().truncate().child(row.title.clone()))
-                .when_some(row.accel.clone(), |this, accel| {
-                    this.child(
-                        div()
-                            .ml(px(m::MENU_ACCEL_MARGIN))
-                            .text_color(p.dim())
-                            .child(accel),
-                    )
-                }),
-        );
-    }
-    let surface = crate::platform::linux::popover::surface(p)
-        .track_focus(&focus)
-        .on_mouse_down_out(move |_, window, _| {
-            *close_sidebar.0.menu.borrow_mut() = None;
-            window.refresh();
-        })
-        .on_key_down(move |event: &KeyDownEvent, window, cx| {
-            let mut menu = key_sidebar.0.menu.borrow_mut();
-            let Some((id, open)) = menu.as_mut() else {
-                return;
-            };
-            let id = id.clone();
-            let result = crate::platform::linux::controls::menu::key(
-                open,
-                &event.keystroke.key,
-                event.keystroke.key_char.as_deref(),
-            );
-            use crate::platform::linux::controls::menu::KeyResult;
-            match result {
-                KeyResult::Ignored => return,
-                KeyResult::Moved => {}
-                KeyResult::Close => *menu = None,
-                KeyResult::Pick(row) => {
-                    *menu = None;
-                    drop(menu);
-                    let picked = key_sidebar
-                        .0
-                        .handlers
-                        .borrow()
-                        .menu
-                        .as_ref()
-                        .map(|m| m.1.clone());
-                    window.focus(&key_sidebar.0.focus, cx);
-                    if let Some(picked) = picked {
-                        picked(&id, row.id, window, cx);
-                    }
-                    cx.stop_propagation();
-                    window.refresh();
-                    return;
-                }
-            }
-            window.refresh();
-            cx.stop_propagation();
-        })
-        .child(list);
-    Some(crate::platform::linux::popover::float(
-        placement, p, surface,
+    let pick: Pick = Rc::new(move |row: &Row, window, cx| picked(&id, row.id, window, cx));
+    Some(panel(
+        &state.menu,
+        open,
+        p,
+        px(0.),
+        row_menu_open,
+        Hooks {
+            pick,
+            restore: Some(state.focus.clone()),
+            on_close: None,
+        },
     ))
 }
 

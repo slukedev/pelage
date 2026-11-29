@@ -59,12 +59,17 @@ pub(crate) fn first_weekday(locale: &str) -> Weekday {
     }
 }
 
-fn locale() -> String {
-    ["LC_ALL", "LC_TIME", "LANG"]
-        .iter()
-        .filter_map(|key| std::env::var(key).ok())
-        .find(|value| !value.is_empty())
-        .unwrap_or_default()
+/// The week's first day for this process's locale, read from the environment once.
+fn locale_first_weekday() -> Weekday {
+    static FIRST: std::sync::OnceLock<Weekday> = std::sync::OnceLock::new();
+    *FIRST.get_or_init(|| {
+        let locale = ["LC_ALL", "LC_TIME", "LANG"]
+            .iter()
+            .filter_map(|key| std::env::var(key).ok())
+            .find(|value| !value.is_empty())
+            .unwrap_or_default();
+        first_weekday(&locale)
+    })
 }
 
 /// The six weeks shown for `month`, starting on `first`.
@@ -277,7 +282,7 @@ fn calendar(
             )),
     );
     if show_days {
-        let first = first_weekday(&locale());
+        let first = locale_first_weekday();
         let mut names = div().flex();
         for i in 0..7 {
             let day = first.num_days_from_monday() + i;

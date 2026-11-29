@@ -314,7 +314,11 @@ fn command_rows(
 ) -> Vec<Row> {
     let mut rows = Vec::new();
     for command in commands {
-        if command.selector.is_some() || command.option_only || command.alternate {
+        if command.selector.is_some()
+            || command.view.is_some()
+            || command.option_only
+            || command.alternate
+        {
             continue;
         }
         if command.title.is_empty() && command.action.is_none() && command.rows.is_empty() {
@@ -333,12 +337,16 @@ fn command_rows(
                 .map(|c| chord_label(&linux_chord(c)).into()),
             ..Row::blank()
         };
-        let mut children_source = command.rows.clone_rows();
-        if let Some(fill) = &command.fill {
-            children_source = fill();
-        }
-        if !children_source.is_empty() {
-            row.children = command_rows(&children_source, menus, actions, window, cx);
+        let filled;
+        let children: &[MenuCommand] = match &command.fill {
+            Some(fill) => {
+                filled = fill();
+                &filled
+            }
+            None => &command.rows,
+        };
+        if !children.is_empty() {
+            row.children = command_rows(children, menus, actions, window, cx);
         }
         if let Some(action) = &command.action {
             row.enabled = match &menus.enabled {
@@ -365,33 +373,6 @@ fn command_rows(
         rows.pop();
     }
     rows
-}
-
-trait CloneRows {
-    fn clone_rows(&self) -> Vec<MenuCommand>;
-}
-
-impl CloneRows for Vec<MenuCommand> {
-    fn clone_rows(&self) -> Vec<MenuCommand> {
-        self.iter().map(clone_command).collect()
-    }
-}
-
-fn clone_command(command: &MenuCommand) -> MenuCommand {
-    MenuCommand {
-        title: command.title.clone(),
-        chord: command.chord.clone(),
-        action: command.action.as_ref().map(|a| a.boxed_clone()),
-        rows: command.rows.clone_rows(),
-        alternate: command.alternate,
-        option_only: command.option_only,
-        checked: command.checked,
-        text: command.text,
-        selector: command.selector.clone(),
-        main_window: command.main_window,
-        fill: command.fill.clone(),
-        view: command.view.clone(),
-    }
 }
 
 /// `ctrl-shift-s` as GTK writes it: `Ctrl+Shift+S`.
