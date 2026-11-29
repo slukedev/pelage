@@ -141,8 +141,19 @@ pub(crate) fn fluent_color(color: SystemColor, appearance: Appearance, accent: H
         | TextInsertionPoint
         | SystemBlue => accent,
         SystemRed => pick(0xFFC4_2B1C, 0xFFFF_99A4),
-        SystemGreen | SystemMint => pick(0xFF0F_7B0F, 0xFF6C_CB5F),
-        SystemYellow | SystemOrange => pick(0xFF9D_5D00, 0xFFFC_E100),
+        SystemGreen => pick(0xFF0F_7B0F, 0xFF6C_CB5F),
+        SystemYellow => pick(0xFF9D_5D00, 0xFFFC_E100),
+        // Windows has no system hue for the rest: the Windows accent palette's named swatches,
+        // their lighter tints in Dark.
+        SystemOrange => pick(0xFFCA_5010, 0xFFF7_894A),
+        SystemMint => pick(0xFF00_8272, 0xFF00_CC9A),
+        SystemTeal => pick(0xFF03_8387, 0xFF00_B7C3),
+        SystemCyan => pick(0xFF00_99BC, 0xFF4D_C7E8),
+        SystemIndigo => pick(0xFF5B_5FC7, 0xFF9A_9CF0),
+        SystemPurple => pick(0xFF87_64B8, 0xFFB4_A0FF),
+        SystemPink => pick(0xFFE3_008C, 0xFFEE_5FB7),
+        SystemBrown => pick(0xFF8E_562E, 0xFFC5_9573),
+        SystemGray => pick(0xFF7A_7574, 0xFFA1_9F9D),
         SystemFill | SecondarySystemFill => pick(0x0F00_0000, 0x15FF_FFFF),
         TertiarySystemFill | QuaternarySystemFill | QuinarySystemFill => {
             pick(0x0900_0000, 0x0BFF_FFFF)
@@ -217,6 +228,36 @@ mod tests {
         assert_eq!((light.base.a, dark.base.a), (1., 1.));
         assert!(light.base.l > 0.9 && dark.base.l < 0.2);
         assert_eq!(light.close, dark.close);
+    }
+
+    #[test]
+    fn every_hue_has_a_colour_of_its_own() {
+        let accent = Theme::default().accent;
+        let hues = [
+            SystemColor::SystemRed,
+            SystemColor::SystemOrange,
+            SystemColor::SystemYellow,
+            SystemColor::SystemGreen,
+            SystemColor::SystemMint,
+            SystemColor::SystemTeal,
+            SystemColor::SystemCyan,
+            SystemColor::SystemIndigo,
+            SystemColor::SystemPurple,
+            SystemColor::SystemPink,
+            SystemColor::SystemBrown,
+            SystemColor::SystemGray,
+        ];
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            let text = fluent_color(SystemColor::Label, appearance, accent);
+            let colors: Vec<_> = hues
+                .iter()
+                .map(|hue| fluent_color(*hue, appearance, accent))
+                .collect();
+            for (i, color) in colors.iter().enumerate() {
+                assert_ne!(*color, text);
+                assert!(colors[i + 1..].iter().all(|other| other != color));
+            }
+        }
     }
 
     #[test]
