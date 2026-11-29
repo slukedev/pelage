@@ -262,7 +262,7 @@ pub mod typography {
 pub mod motion {
     use std::time::Duration;
     /// breeze.kcfg AnimationsDuration default; scaled by kdeglobals
-    /// [KDE] AnimationDurationFactor (x100 ms, 0 disables).
+    /// `[KDE] AnimationDurationFactor` (x100 ms, 0 disables).
     pub const ANIMATION: Duration = Duration::from_millis(100);
     pub const PROGRESS_BUSY_STEP: Duration = Duration::from_millis(800);
     pub const KIRIGAMI_VERY_SHORT: Duration = Duration::from_millis(50);
