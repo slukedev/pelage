@@ -356,6 +356,7 @@ crate::core::element::hosted_element!(NativeProgress);
 #[derive(Default)]
 struct RingShadow {
     active: Option<bool>,
+    done: Option<Option<u32>>,
 }
 
 #[derive(Clone)]
@@ -387,13 +388,26 @@ impl NativeElement for NativeSpinner {
         let visible = !slot.bounds.intersect(&slot.mask).is_empty();
         let Some(Ring(live)) = place(&slot, cx, "ProgressRing", |_, _| {
             let ring = ProgressRing::new()?;
-            ring.SetIsIndeterminate(true)?;
+            ring.SetMinimum(0.)?;
+            ring.SetMaximum(1.)?;
             let (live, element) = Live::new(ring, Vec::new())?;
             Ok((Ring(live), element))
         }) else {
             return;
         };
-        if changed(&mut live.shadow.borrow_mut().active, visible) {
+        let done = self.done();
+        let mut shadow = live.shadow.borrow_mut();
+        if changed(&mut shadow.done, done.map(f32::to_bits)) {
+            let result = live
+                .x
+                .SetIsIndeterminate(done.is_none())
+                .and_then(|_| match done {
+                    Some(done) => live.x.SetValue(f64::from(done)),
+                    None => Ok(()),
+                });
+            report("spinner.fraction", result);
+        }
+        if changed(&mut shadow.active, visible) {
             report("spinner.active", live.x.SetIsActive(visible));
         }
     }

@@ -156,11 +156,15 @@ impl ComposedElement for NativeSpinner {
     fn render(&mut self, _: &mut Window, _: &mut App) -> AnyElement {
         let p = palette();
         let side = spinner_side(self.control_size);
-        let ink: Hsla = p.fg;
+        let done = self.done();
+        // AdwSpinner has no determinate form; a fraction fills the ring as GtkProgressBar fills
+        // its trough, in the accent.
+        let ink: Hsla = if done.is_some() { p.accent_bg } else { p.fg };
         let track = p.fg.opacity(m::SPINNER_TRACK_OPACITY);
         div()
             .id(self.id.clone())
             .role(Role::ProgressIndicator)
+            .when_some(done, |this, done| this.aria_numeric_value(f64::from(done)))
             .flex_none()
             .size(px(side))
             .child(
@@ -191,9 +195,15 @@ impl ComposedElement for NativeSpinner {
                         if let Some(path) = circle(0., 2. * PI) {
                             window.paint_path(path, track);
                         }
-                        let (start, length) = arc(seconds());
-                        if on_screen(bounds, window) {
+                        let (start, length) = match done {
+                            Some(done) => (-PI / 2., 2. * PI * done),
+                            None => arc(seconds()),
+                        };
+                        if done.is_none() && on_screen(bounds, window) {
                             window.request_animation_frame();
+                        }
+                        if length <= 0. {
+                            return;
                         }
                         if let Some(path) = circle(start, length) {
                             window.paint_path(path, ink);

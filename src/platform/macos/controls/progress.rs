@@ -96,6 +96,8 @@ impl NativeElement for NativeSpinner {
             let spinner = NSProgressIndicator::new(mtm);
             spinner.setStyle(NSProgressIndicatorStyle::Spinning);
             spinner.setIndeterminate(true);
+            spinner.setMinValue(0.);
+            spinner.setMaxValue(1.);
             spinner.setControlSize(control_size);
             spinner.setDisplayedWhenStopped(true);
             unsafe { spinner.startAnimation(None) };
@@ -103,6 +105,23 @@ impl NativeElement for NativeSpinner {
         });
         if spinner.controlSize() != control_size {
             spinner.setControlSize(control_size);
+        }
+        let done = self.done();
+        if spinner.isIndeterminate() != done.is_none() {
+            spinner.setIndeterminate(done.is_none());
+            // SAFETY: plain AppKit calls on the spinner this slot owns, on the main thread.
+            unsafe {
+                if done.is_none() {
+                    spinner.startAnimation(None);
+                } else {
+                    spinner.stopAnimation(None);
+                }
+            }
+        }
+        if let Some(done) = done.map(f64::from) {
+            if spinner.doubleValue() != done {
+                spinner.setDoubleValue(done);
+            }
         }
     }
 }

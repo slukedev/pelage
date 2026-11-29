@@ -292,6 +292,7 @@ impl Gallery {
                     )
                     .child(native_spinner("spinner"))
                     .child(native_spinner("small spinner").control_size(ControlSize::Small))
+                    .child(native_spinner("done").fraction(Some(0.6)))
                     .child(
                         div().w(px(120.)).child(
                             native_level("battery", self.slider * 5.)

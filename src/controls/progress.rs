@@ -50,18 +50,37 @@ pub fn native_spinner(id: impl Into<ElementId>) -> NativeSpinner {
     NativeSpinner {
         id: id.into(),
         control_size: ControlSize::default(),
+        fraction: None,
     }
 }
 
 pub struct NativeSpinner {
     pub(crate) id: ElementId,
     pub(crate) control_size: ControlSize,
+    pub(crate) fraction: Option<f32>,
 }
 
 impl NativeSpinner {
     pub fn control_size(mut self, control_size: ControlSize) -> Self {
         self.control_size = control_size;
         self
+    }
+
+    /// How much is done, from 0 to 1, drawn as a ring that fills; `None`, the default, spins.
+    pub fn fraction(mut self, fraction: Option<f32>) -> Self {
+        self.fraction = fraction;
+        self
+    }
+
+    /// The fraction made safe to draw: finite and within 0 to 1.
+    pub(crate) fn done(&self) -> Option<f32> {
+        self.fraction.map(|fraction| {
+            if fraction.is_nan() {
+                0.
+            } else {
+                fraction.clamp(0., 1.)
+            }
+        })
     }
 }
 
@@ -135,5 +154,21 @@ impl NativeLevel {
     pub fn on_change(mut self, handler: impl Fn(&f64, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(number_handler(handler));
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_spinner_fraction_is_clamped_and_nan_is_none_done() {
+        let done = |f: f32| native_spinner("s").fraction(Some(f)).done();
+        assert_eq!(done(0.4), Some(0.4));
+        assert_eq!(done(-1.), Some(0.));
+        assert_eq!(done(7.), Some(1.));
+        assert_eq!(done(f32::NAN), Some(0.));
+        assert_eq!(done(f32::INFINITY), Some(1.));
+        assert_eq!(native_spinner("s").done(), None);
     }
 }
