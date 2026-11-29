@@ -542,7 +542,7 @@ fn chrome(window: &Window) -> Retained<ChromeHost> {
         .expect("GPUI's view is in its window by the time anything paints");
 
     let corner = Corner {
-        supported: ns_window.respondsToSelector(sel!(_setCornerRadius:)),
+        supported: writes_corner_radius(&ns_window),
         system: read_corner_radius(&ns_window).unwrap_or(0.),
         written: None,
     };
@@ -563,16 +563,46 @@ fn chrome(window: &Window) -> Retained<ChromeHost> {
     host
 }
 
+// `_setCornerRadius:` and `_cornerRadius` are private AppKit: only with the `private-api` feature.
+#[cfg(feature = "private-api")]
+fn writes_corner_radius(window: &NSWindow) -> bool {
+    window.respondsToSelector(sel!(_setCornerRadius:))
+}
+
+#[cfg(not(feature = "private-api"))]
+fn writes_corner_radius(_: &NSWindow) -> bool {
+    false
+}
+
+#[cfg(feature = "private-api")]
 fn read_corner_radius(window: &NSWindow) -> Option<f64> {
     window
         .respondsToSelector(sel!(_cornerRadius))
         .then(|| unsafe { msg_send![window, _cornerRadius] })
 }
 
+#[cfg(not(feature = "private-api"))]
+fn read_corner_radius(_: &NSWindow) -> Option<f64> {
+    None
+}
+
+#[cfg(feature = "private-api")]
+fn write_corner_radius(window: &NSWindow, radius: f64) {
+    unsafe {
+        let _: () = msg_send![window, _setCornerRadius: radius];
+    }
+}
+
+#[cfg(not(feature = "private-api"))]
+fn write_corner_radius(_: &NSWindow, _: f64) {}
+
+/// Whether [`set_corner_radius`] can change this window's corners: only with the `private-api`
+/// feature, on a macOS that has the private call.
 pub fn supports_corner_radius(window: &Window) -> bool {
     chrome(window).ivars().corner.get().supported
 }
 
+/// The window's own corner radius; zero without the `private-api` feature, which reads it.
 pub fn system_corner_radius(window: &Window) -> Pixels {
     let host = chrome(window);
     let mut corner = host.ivars().corner.get();
@@ -594,6 +624,7 @@ pub fn corner_radius(window: &Window) -> Option<Pixels> {
         .map(|r| px(r as f32))
 }
 
+/// `None` restores the system's radius. Needs the `private-api` feature; does nothing without it.
 pub fn set_corner_radius(window: &Window, radius: Option<Pixels>) {
     let host = chrome(window);
     let mut corner = host.ivars().corner.get();
@@ -604,10 +635,7 @@ pub fn set_corner_radius(window: &Window, radius: Option<Pixels>) {
     if corner.written == wanted {
         return;
     }
-    let ns_window = gpui_window(window);
-    unsafe {
-        let _: () = msg_send![&*ns_window, _setCornerRadius: wanted.unwrap_or(0.0)];
-    }
+    write_corner_radius(&gpui_window(window), wanted.unwrap_or(0.0));
     corner.written = wanted;
     host.ivars().corner.set(corner);
 }
