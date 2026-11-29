@@ -1,7 +1,7 @@
 use gpui::{
     AnyElement, AnyView, App, Bounds, DispatchPhase, Element, ElementId, Empty, EntityId,
     GlobalElementId, InspectorElementId, IntoElement, LayoutId, MouseDownEvent, ParentElement,
-    Pixels, SharedString, StyleRefinement, Styled, Window, div, prelude::FluentBuilder, px,
+    Pixels, SharedString, StyleRefinement, Styled, Window, div, point, prelude::FluentBuilder, px,
 };
 
 use crate::controls::toast::toast_layer;
@@ -175,6 +175,11 @@ impl NativeRoot {
         };
         let host = WinHost::get(window, cx);
         host.inspect(|surface, _| surface.sync(window, cx));
+        let content = Bounds::from_corners(
+            point(bounds.origin.x, bounds.origin.y + self.chrome),
+            bounds.bottom_right(),
+        );
+        host.inspect(|surface, _| surface.shared().set_content(content));
         // A click on GPUI's content takes the keyboard back from whichever island had it.
         let shared = host.inspect(|surface, _| surface.shared().clone());
         window.on_mouse_event(move |_: &MouseDownEvent, phase, _, _| {

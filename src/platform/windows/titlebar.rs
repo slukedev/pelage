@@ -53,7 +53,7 @@ fn window_text(hwnd: isize) -> String {
     }
 }
 
-fn glyph_font() -> &'static str {
+pub(crate) fn glyph_font() -> &'static str {
     if windows_build() >= 22000 {
         "Segoe Fluent Icons"
     } else {

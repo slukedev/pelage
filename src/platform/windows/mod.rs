@@ -6,6 +6,7 @@
 #![cfg_attr(not(target_os = "windows"), allow(dead_code))]
 
 pub(crate) mod accel;
+pub(crate) mod alert_slots;
 pub(crate) mod dates;
 pub(crate) mod fallback;
 pub(crate) mod focus;

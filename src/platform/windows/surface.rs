@@ -22,7 +22,7 @@ use ::windows::Win32::UI::WindowsAndMessaging::{MSG, WM_KEYDOWN};
 use gpui::{App, AsyncWindowContext, Bounds, Pixels, Point, Style, Window, px, size};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winui::bindings::{
-    Canvas, E_FAIL, FlyoutBase, FlyoutShowMode, FlyoutShowOptions, FrameworkElement, Panel,
+    Canvas, E_FAIL, FlyoutBase, FlyoutShowMode, FlyoutShowOptions, FrameworkElement, Grid, Panel,
     Point as Point_, Size as XamlSize, UIElement, XamlSourceFocusNavigationReason,
 };
 use winui::windows_core::{EventRevoker, Interface, Result};
@@ -138,8 +138,54 @@ pub(crate) struct Shared {
     gpui_focused: Cell<bool>,
     measuring: RefCell<Option<Measuring>>,
     anchor: RefCell<Option<Measuring>>,
+    /// The window below its title bar, where an overlay goes.
+    content: Cell<Bounds<Pixels>>,
+    overlays: RefCell<Vec<Rc<Overlay>>>,
     cx: AsyncWindowContext,
     this: Weak<Shared>,
+}
+
+/// An island over the whole content, above every other, for a dialog that needs a XAML root of
+/// the window's size. It closes with its dialog, or with the window.
+pub(crate) struct Overlay {
+    island: RefCell<Option<winui::Island>>,
+    pub(crate) root: FrameworkElement,
+    placed: Cell<Option<PhysicalRect>>,
+    on_teardown: RefCell<Option<Box<dyn FnOnce()>>>,
+}
+
+impl Overlay {
+    fn place(&self, content: Bounds<Pixels>, scale: f32) {
+        let rect = to_physical(content, scale);
+        if self.placed.replace(Some(rect)) == Some(rect) {
+            return;
+        }
+        if let Some(island) = self.island.borrow().as_ref() {
+            report(
+                "overlay.move_and_resize",
+                island.move_and_resize(win32_rect(rect)).map_err(Into::into),
+            );
+        }
+    }
+
+    /// Moves the keyboard into the overlay, to whatever its dialog focused.
+    pub(crate) fn take_focus(&self) {
+        if let Some(island) = self.island.borrow().as_ref() {
+            let moved = island.navigate_focus(XamlSourceFocusNavigationReason::Programmatic, None);
+            report("overlay.focus", moved.map(|_| ()).map_err(Into::into));
+        }
+    }
+
+    /// Runs as the window is destroyed with the overlay still open.
+    pub(crate) fn on_teardown(&self, run: impl FnOnce() + 'static) {
+        *self.on_teardown.borrow_mut() = Some(Box::new(run));
+    }
+
+    fn close(&self) {
+        if let Some(island) = self.island.try_borrow_mut().ok().and_then(|mut i| i.take()) {
+            report("overlay.close", island.close().map_err(Into::into));
+        }
+    }
 }
 
 struct Measuring {
@@ -226,6 +272,67 @@ impl Shared {
                 report("spare.close", spare.island.close().map_err(Into::into));
             }
         }
+        let overlays = match self.overlays.try_borrow_mut() {
+            Ok(mut overlays) => std::mem::take(&mut *overlays),
+            Err(_) => Vec::new(),
+        };
+        for overlay in overlays {
+            let teardown = overlay
+                .on_teardown
+                .try_borrow_mut()
+                .ok()
+                .and_then(|mut t| t.take());
+            if let Some(run) = teardown {
+                contain("overlay teardown", run);
+            }
+            overlay.close();
+        }
+    }
+
+    /// Opens an overlay over the content with `root` as its XAML content, above every island.
+    pub(crate) fn open_overlay(&self) -> Result<Rc<Overlay>> {
+        let island = winui::Island::new(self.hwnd as winui::HWND)?;
+        let grid = Grid::new()?;
+        let root: FrameworkElement = grid.cast()?;
+        if let Some(appearance) = self.appearance.get() {
+            root.SetRequestedTheme(element_theme(appearance))?;
+        }
+        island.set_content(&grid)?;
+        island.bring_to_top()?;
+        island.show()?;
+        let overlay = Rc::new(Overlay {
+            island: RefCell::new(Some(island)),
+            root,
+            placed: Cell::new(None),
+            on_teardown: RefCell::new(None),
+        });
+        overlay.place(self.content.get(), self.scale.get());
+        self.overlays.borrow_mut().push(overlay.clone());
+        Ok(overlay)
+    }
+
+    /// Closes `overlay` and gives the keyboard back to GPUI.
+    pub(crate) fn close_overlay(&self, overlay: &Rc<Overlay>) {
+        if let Ok(mut overlays) = self.overlays.try_borrow_mut() {
+            overlays.retain(|open| !Rc::ptr_eq(open, overlay));
+        }
+        overlay.close();
+        if self.overlays.borrow().is_empty() {
+            self.focus_gpui();
+        }
+    }
+
+    /// Once per frame from `native_root`: where the content is, which overlays cover.
+    pub(crate) fn set_content(&self, content: Bounds<Pixels>) {
+        self.content.set(content);
+        let scale = self.scale.get();
+        for overlay in self.overlays.borrow().iter() {
+            overlay.place(content, scale);
+        }
+    }
+
+    pub(crate) fn appearance(&self) -> Option<Appearance> {
+        self.appearance.get()
     }
 
     fn new_island(&self, frame: Bounds<Pixels>) -> Result<Rc<IslandNode>> {
@@ -423,6 +530,9 @@ impl Shared {
                 }
             }
         }
+        for overlay in self.overlays.borrow().iter() {
+            report("overlay.theme", overlay.root.SetRequestedTheme(theme));
+        }
         window::apply_caption(self.hwnd(), appearance);
     }
 
@@ -434,6 +544,9 @@ impl Shared {
         let islands: Vec<_> = self.islands.borrow().values().cloned().collect();
         for island in islands {
             island.place(scale);
+        }
+        for overlay in self.overlays.borrow().iter() {
+            overlay.place(self.content.get(), scale);
         }
     }
 }
@@ -515,6 +628,8 @@ impl Surface for IslandSurface {
             gpui_focused: Cell::new(false),
             measuring: RefCell::new(None),
             anchor: RefCell::new(None),
+            content: Cell::new(Bounds::new(Point::default(), window.viewport_size())),
+            overlays: RefCell::new(Vec::new()),
             cx: window.to_async(cx),
             this: this.clone(),
         });

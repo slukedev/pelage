@@ -37,7 +37,7 @@
 //! and anything that can block goes through [`crate::core::exec`]. `unsafe` stays in here, each
 //! block with a `SAFETY` comment.
 
-// Until a platform has its own alerts, toasts and forms.
+// GPUI's prompt, where WinUI cannot show an alert.
 #[cfg(target_os = "windows")]
 pub(crate) mod interim;
 #[cfg(target_os = "linux")]
