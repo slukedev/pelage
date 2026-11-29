@@ -46,11 +46,11 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 60
     env:
-      # Where the Windows App SDK bootstrap DLL lives in the repository; the smoke copies it next
-      # to the example.
-      WINUI_BOOTSTRAP_DLL: crates/winui/Microsoft.WindowsAppRuntime.Bootstrap.dll
       WINDOWS_APP_RUNTIME_URL: https://aka.ms/windowsappsdk/2.7/latest/windowsappruntimeinstall-x64.exe
-      SMOKE_EXAMPLE: gallery
+      # The bootstrapper an unpackaged app ships next to its exe, from the pinned Foundation NuGet.
+      FOUNDATION_NUPKG_URL: https://api.nuget.org/v3-flatcontainer/microsoft.windowsappsdk.foundation/2.7.0/microsoft.windowsappsdk.foundation.2.7.0.nupkg
+      FOUNDATION_NUPKG_SHA256: 4131660bda7476eef751ce134c9847b5a79e4051809bffbf9dd171f4246afdf8
+      SMOKE_EXAMPLE: fluent_gallery
       SMOKE_SECONDS: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,21 +71,30 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
-      - name: Smoke prerequisites
-        id: smoke
+      - name: Windows App SDK bootstrapper
         shell: pwsh
         run: |
-          $exe = "target/release/examples/$env:SMOKE_EXAMPLE.exe"
-          $missing = @($exe, $env:WINUI_BOOTSTRAP_DLL) | Where-Object { -not (Test-Path $_) }
-          if ($missing) {
-            "::notice title=WinUI smoke skipped::not built or not in the tree yet: $($missing -join ', ')"
-            "run=false" >> $env:GITHUB_OUTPUT
-          } else {
-            "run=true" >> $env:GITHUB_OUTPUT
+          $nupkg = Join-Path $env:RUNNER_TEMP 'foundation.nupkg'
+          Invoke-WebRequest -Uri $env:FOUNDATION_NUPKG_URL -OutFile $nupkg
+          $hash = (Get-FileHash $nupkg -Algorithm SHA256).Hash
+          if ($hash -ne $env:FOUNDATION_NUPKG_SHA256) { throw "Foundation NuGet hash is $hash" }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($nupkg)
+          try {
+            $entry = $zip.GetEntry('runtimes/win-x64/native/Microsoft.WindowsAppRuntime.Bootstrap.dll')
+            if (-not $entry) { throw 'no x64 bootstrapper in the Foundation NuGet' }
+            $dll = Join-Path (Resolve-Path target/release/examples) $entry.Name
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $dll, $true)
+          } finally {
+            $zip.Dispose()
           }
+          $signature = Get-AuthenticodeSignature $dll
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+            throw "bootstrapper signature is $($signature.Status), signed by '$($signature.SignerCertificate.Subject)'"
+          }
+          "bootstrapper signed by $($signature.SignerCertificate.Subject)"
 
-      - name: Install the Windows App SDK runtime
-        if: steps.smoke.outputs.run == 'true'
+      - name: Windows App SDK runtime
         shell: pwsh
         run: |
           $installer = Join-Path $env:RUNNER_TEMP 'windowsappruntimeinstall-x64.exe'
@@ -96,53 +105,23 @@ jobs:
           }
           $install = Start-Process -FilePath $installer -ArgumentList '--quiet' -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "runtime installer exited with $($install.ExitCode)" }
-          $packages = Get-AppxPackage '*WindowsAppRuntime.2*'
-          if (-not $packages) { throw 'no WindowsAppRuntime 2.x package after install' }
+          $packages = Get-AppxPackage '*WindowsAppRuntime*'
           $packages | Format-Table Name, Version, Architecture -AutoSize
+          if (-not ($packages | Where-Object { $_.Name -eq 'Microsoft.WindowsAppRuntime.2' -and [version]$_.Version -ge [version]'2.7.0.0' })) {
+            throw 'no Windows App Runtime 2.7 framework package after install'
+          }
 
-      # Hosted Windows runners run jobs in an interactive desktop session, so the window is real
-      # and CopyFromScreen sees it. If that ever changes, the screenshot fails with an invalid
-      # handle; the launch check below still runs and the log is still uploaded.
+      # Hosted Windows runners run jobs in an interactive desktop session, so the window is real,
+      # CopyFromScreen sees it and SendInput reaches it.
       - name: Smoke the WinUI gallery
-        if: steps.smoke.outputs.run == 'true'
         shell: pwsh
-        run: |
-          $out = New-Item -ItemType Directory -Force -Path shots
-          $exe = Resolve-Path "target/release/examples/$env:SMOKE_EXAMPLE.exe"
-          Copy-Item $env:WINUI_BOOTSTRAP_DLL -Destination (Split-Path $exe)
-          $env:RUST_LOG = 'info'
-          $app = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru `
-            -RedirectStandardOutput "$out/windows.stdout.log" -RedirectStandardError "$out/windows.stderr.log"
-          $null = $app.Handle
-          Start-Sleep -Seconds ([int]$env:SMOKE_SECONDS)
-
-          try {
-            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-            $bounds = [System.Windows.Forms.SystemInformation]::VirtualScreen
-            $bitmap = [System.Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
-            $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-            $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
-            $bitmap.Save("$out/windows-screen.png", [System.Drawing.Imaging.ImageFormat]::Png)
-            $graphics.Dispose()
-            $bitmap.Dispose()
-          } catch {
-            "::warning title=No screenshot::$($_.Exception.Message) (no interactive desktop?)"
-          }
-
-          if ($app.HasExited) {
-            $code = $app.ExitCode
-            Get-Content "$out/windows.stderr.log" -Tail 40 -ErrorAction SilentlyContinue
-            if ($code -ne 0) { throw "$env:SMOKE_EXAMPLE exited early with code $code" }
-            "::warning title=Exited early::$env:SMOKE_EXAMPLE exited with 0 before the screenshot"
-          } else {
-            Stop-Process -Id $app.Id -Force
-          }
+        run: scripts/windows/smoke.ps1 -Exe "target/release/examples/$env:SMOKE_EXAMPLE.exe" -Out shots -Seconds $env:SMOKE_SECONDS
 
       - name: Upload the Windows smoke
-        if: always() && steps.smoke.outputs.run == 'true'
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: smoke-windows
+          name: windows-smoke
           path: shots/
           if-no-files-found: warn
           retention-days: 14

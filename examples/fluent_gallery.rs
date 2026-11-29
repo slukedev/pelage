@@ -1,6 +1,7 @@
 //! Every control on Windows: WinUI 3 in XAML islands, the menu bar and the navigation pane.
 //!
 //! `NG_QUIT_AFTER=<seconds>` quits on its own, for a CI run that screenshots the window first.
+//! `RUST_LOG=info` logs to stderr, each handler included, so a smoke test can see it fire.
 
 use std::time::Duration;
 
@@ -62,6 +63,7 @@ impl Gallery {
                 self.row("Buttons")
                     .child(native_button("save", "Save").default_button(true).on_click(
                         cx.listener(|this, _, _, cx| {
+                            log::info!("gallery: save clicked");
                             this.picked = None;
                             cx.notify();
                         }),
@@ -74,6 +76,7 @@ impl Gallery {
                 self.row("Toggles")
                     .child(native_switch("switch", self.switch).on_change(cx.listener(
                         |this, on: &bool, _, cx| {
+                            log::info!("gallery: switch {on}");
                             this.switch = *on;
                             cx.notify();
                         },
@@ -83,6 +86,7 @@ impl Gallery {
                             .state(self.checked)
                             .title("Mixed Allowed")
                             .on_change(cx.listener(|this, state: &CheckState, _, cx| {
+                                log::info!("gallery: check {state:?}");
                                 this.checked = *state;
                                 cx.notify();
                             })),
@@ -101,6 +105,7 @@ impl Gallery {
                     native_segmented("segments", self.segment)
                         .segments(["List", "Grid", "Columns"])
                         .on_change(cx.listener(|this, index: &usize, _, cx| {
+                            log::info!("gallery: segment {index}");
                             this.segment = *index;
                             cx.notify();
                         })),
@@ -112,6 +117,7 @@ impl Gallery {
                         native_slider("slider", self.slider)
                             .ticks(5)
                             .on_change(cx.listener(|this, value: &f64, _, cx| {
+                                log::info!("gallery: slider {value:.2}");
                                 this.slider = *value;
                                 cx.notify();
                             })),
@@ -186,6 +192,7 @@ impl Gallery {
                     native_text_field("text", &self.text)
                         .placeholder("Name")
                         .on_change(cx.listener(|this, text: &String, _, cx| {
+                            log::info!("gallery: text {text:?}");
                             this.text = text.clone();
                             cx.notify();
                         })),
@@ -297,7 +304,34 @@ impl Render for Gallery {
     }
 }
 
+struct Stderr(log::LevelFilter);
+
+impl log::Log for Stderr {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.level() <= self.0
+    }
+
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            eprintln!("{} {}: {}", record.level(), record.target(), record.args());
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+fn init_log() {
+    let level = std::env::var("RUST_LOG")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(log::LevelFilter::Warn);
+    if log::set_boxed_logger(Box::new(Stderr(level))).is_ok() {
+        log::set_max_level(level);
+    }
+}
+
 fn main() {
+    init_log();
     gpui_platform::application().run(|cx: &mut App| {
         install_menus(cx);
         add_menu(
@@ -363,7 +397,9 @@ fn main() {
                         picked: None,
                     });
                     let weak = gallery.downgrade();
+                    sidebar.on_settings(|_, _| log::info!("gallery: settings"));
                     sidebar.on_select(move |id, _, cx| {
+                        log::info!("gallery: page {id:?}");
                         if let (Some(id), Some(gallery)) = (id.clone(), weak.upgrade()) {
                             gallery.update(cx, |gallery, cx| {
                                 gallery.page = id;
