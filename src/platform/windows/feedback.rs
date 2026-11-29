@@ -7,7 +7,7 @@ use std::time::Instant;
 use futures::channel::oneshot;
 use gpui::{
     AnyElement, App, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Style, Styled, Task, Window, div,
+    Role, SharedString, StatefulInteractiveElement, Style, Styled, Task, Window, div,
     prelude::FluentBuilder, px,
 };
 use winui::bindings::{
@@ -516,6 +516,7 @@ struct Parts {
     trailing: Option<AnyElement>,
     activate: Option<Activate>,
     chevron: Option<&'static str>,
+    expanded: Option<bool>,
 }
 
 /// An expander nested in an expander's rows is drawn as a plain row: Settings nests one level.
@@ -524,6 +525,7 @@ fn parts(kind: RowKind, enabled: bool) -> Parts {
         trailing: None,
         activate: None,
         chevron: None,
+        expanded: None,
     };
     match kind {
         RowKind::Plain {
@@ -682,23 +684,35 @@ fn card(row: FormRow, ink: &Rc<Ink>, window: &mut Window, cx: &mut App) -> AnyEl
             .border_1()
             .border_color(ink.stroke)
             .bg(if enabled { ink.card } else { ink.card_disabled }),
-        header(title, subtitle, icon, color, ink),
+        header(title.clone(), subtitle, icon, color, ink),
+        title,
         parts,
         enabled,
         ink,
     )
 }
 
+/// A card's surface: hover and press where it is clickable, and its name and role for UI
+/// Automation. A switch card leaves the toggling to its `ToggleSwitch`, which UIA already sees.
 fn surface_row(
     base: gpui::Stateful<gpui::Div>,
     header: impl IntoElement,
+    label: SharedString,
     parts: Parts,
     enabled: bool,
     ink: &Ink,
 ) -> AnyElement {
     let activate = parts.activate.filter(|_| enabled);
     let (hover, pressed) = (ink.card_hover, ink.card_pressed);
-    base.flex()
+    let role = if parts.chevron.is_some() {
+        Role::Button
+    } else {
+        Role::ListItem
+    };
+    base.aria_label(label)
+        .role(role)
+        .when_some(parts.expanded, |this, open| this.aria_expanded(open))
+        .flex()
         .items_center()
         .gap(px(16.))
         .when_some(activate, |this, activate| {
@@ -796,6 +810,7 @@ fn expander(
         trailing: None,
         activate: Some(activate),
         chevron: Some(if open { CHEVRON_UP } else { CHEVRON_DOWN }),
+        expanded: Some(open),
     };
     let header_card = surface_row(
         div()
@@ -807,7 +822,8 @@ fn expander(
             .when(!shows, |this| this.rounded(px(RADIUS)))
             .when(shows, |this| this.rounded_t(px(RADIUS)))
             .bg(if enabled { ink.card } else { ink.card_disabled }),
-        header(title, subtitle, icon, color, ink),
+        header(title.clone(), subtitle, icon, color, ink),
+        title,
         parts,
         enabled,
         ink,
@@ -861,7 +877,8 @@ fn item(row: FormRow, ink: &Rc<Ink>, _: &mut Window, _: &mut App) -> AnyElement 
             .py(px(8.))
             .border_t_1()
             .border_color(ink.stroke),
-        header(title, subtitle, icon, color, ink),
+        header(title.clone(), subtitle, icon, color, ink),
+        title,
         parts,
         enabled,
         ink,
