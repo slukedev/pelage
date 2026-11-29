@@ -199,11 +199,12 @@ impl Motion {
         exit: Easing::Curve(Curve::new(1., 0., 1., 1.), Duration::from_millis(167)),
     };
 
-    /// libadwaita's ease-out-cubic timed animation, and its critically damped swipe spring.
+    /// libadwaita's ease-out-cubic timed animation, its critically damped swipe spring, and
+    /// `AdwToastOverlay`'s 300 ms `ease` hide.
     pub const ADWAITA: Motion = Motion {
         standard: Easing::Curve(Curve::new(0.33, 1., 0.68, 1.), Duration::from_millis(250)),
         quick: Easing::Spring(Spring::new(0.2, 1.)),
-        exit: Easing::Curve(Curve::new(0.32, 0., 0.67, 0.), Duration::from_millis(200)),
+        exit: Easing::Curve(Curve::new(0.25, 0.1, 0.25, 1.), Duration::from_millis(300)),
     };
 
     /// The vocabulary of the platform this was built for.
