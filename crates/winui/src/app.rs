@@ -10,6 +10,7 @@ use crate::bindings::{
     Application, IXamlMetadataProvider, IXamlMetadataProvider_Impl, IXamlType, ResourceDictionary,
     TypeName, XamlControlsResources, XamlControlsXamlMetaDataProvider, XmlnsDefinition,
 };
+use crate::bootstrap::step;
 use std::cell::RefCell;
 use windows_core::{Array, HSTRING, Interface, Result, implement};
 
@@ -44,16 +45,23 @@ impl IXamlMetadataProvider_Impl for HostApplication_Impl {
     }
 }
 
-/// Creates the composed application object and merges the Fluent control
-/// resources into it.
-pub(crate) fn create() -> Result<Application> {
-    let application = Application::compose(HostApplication {
+/// Creates the composed application object.
+pub(crate) fn create() -> crate::Result<Application> {
+    Application::compose(HostApplication {
         provider: RefCell::new(None),
-    })?;
-    let controls: ResourceDictionary = XamlControlsResources::new()?.cast()?;
-    application
-        .Resources()?
-        .MergedDictionaries()?
-        .Append(&controls)?;
-    Ok(application)
+    })
+    .map_err(step("Application"))
+}
+
+/// Merges the Fluent control resources into the application. XAML objects need the thread's
+/// XAML core, so this runs after `WindowsXamlManager` started it.
+pub(crate) fn merge_controls(application: &Application) -> crate::Result<()> {
+    let merge = || -> Result<()> {
+        let controls: ResourceDictionary = XamlControlsResources::new()?.cast()?;
+        application
+            .Resources()?
+            .MergedDictionaries()?
+            .Append(&controls)
+    };
+    merge().map_err(step("XamlControlsResources"))
 }

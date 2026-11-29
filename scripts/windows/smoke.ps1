@@ -33,6 +33,22 @@ public static class Smoke {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, UIntPtr wparam, string lparam,
         uint flags, uint timeout, out UIntPtr result);
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct DEVMODE {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string deviceName;
+        public short specVersion, driverVersion, size, driverExtra;
+        public int fields, positionX, positionY, orientation, fixedOutput;
+        public short color, duplex, yResolution, ttOption, collate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string formName;
+        public short logPixels;
+        public int bitsPerPel, pelsWidth, pelsHeight, displayFlags, displayFrequency;
+        public int icmMethod, icmIntent, mediaType, ditherType, reserved1, reserved2, panningWidth, panningHeight;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern bool EnumDisplaySettings(string device, int mode, ref DEVMODE devmode);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int ChangeDisplaySettings(ref DEVMODE devmode, int flags);
     [DllImport("dwmapi.dll")]
     static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out RECT value, int size);
 
@@ -42,6 +58,16 @@ public static class Smoke {
             GetWindowRect(hwnd, out rect);
         }
         return rect;
+    }
+
+    public static int Resize(int width, int height) {
+        var mode = new DEVMODE();
+        mode.size = (short)Marshal.SizeOf(typeof(DEVMODE));
+        if (!EnumDisplaySettings(null, -1, ref mode)) return -100;
+        mode.pelsWidth = width;
+        mode.pelsHeight = height;
+        mode.fields = 0x80000 | 0x100000;
+        return ChangeDisplaySettings(ref mode, 0);
     }
 
     public static void Click(int x, int y) {
@@ -64,7 +90,7 @@ $Out = (New-Item -ItemType Directory -Force -Path $Out).FullName
 $Exe = (Resolve-Path $Exe).Path
 $failures = [System.Collections.Generic.List[string]]::new()
 $report = Join-Path $Out "windows-report.txt"
-function Note([string]$line) { $line; Add-Content -Path $report -Value $line }
+function Note([string]$line) { Write-Host $line; Add-Content -Path $report -Value $line }
 
 function Set-AppsTheme([string]$appearance) {
     $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
@@ -148,7 +174,7 @@ function Dump-Tree($app, [string]$path) {
 function Find-Control($elements, [string]$class, [string]$name) {
     foreach ($element in $elements) {
         $info = $element.Current
-        if (($class -eq "" -or $info.ClassName -eq $class) -and ($name -eq "" -or $info.Name -eq $name)) {
+        if (($class -eq "" -or $info.ClassName -eq $class -or $info.ClassName -like "*.$class") -and ($name -eq "" -or $info.Name -eq $name)) {
             return $element
         }
     }
@@ -184,6 +210,10 @@ function Click-Control($app, $elements, [string]$log, [string]$label, [string]$c
 }
 
 Set-Content -Path $report -Value "smoke of $(Split-Path -Leaf $Exe)"
+# The runner's 1024x768 desktop is smaller than most app windows.
+foreach ($size in @(1920, 1080), @(1600, 900), @(1280, 1024)) {
+    if ([Smoke]::Resize($size[0], $size[1]) -eq 0) { break }
+}
 Note "screen $([System.Windows.Forms.SystemInformation]::VirtualScreen)"
 
 Set-AppsTheme light

@@ -1,26 +1,30 @@
 //! Feeds [`Theme`](crate::Theme) from `UISettings` and `AccessibilitySettings`.
 //!
 //! Their change events arrive on a worker thread. They only ring a channel; the UI thread reads
-//! the settings afresh and feeds the theme, so a burst of changes costs one read.
+//! the settings afresh and feeds the theme, so a burst of changes costs one read. An unpackaged
+//! app does not always get `ColorValuesChanged`, and then `UISettings` keeps reporting the old
+//! colours; light or dark is taken from GPUI's window appearance instead, which it reads from the
+//! registry on `WM_SETTINGCHANGE`.
+
+use std::cell::Cell;
 
 use ::windows::Foundation::TypedEventHandler;
 use ::windows::UI::ViewManagement::{
     AccessibilitySettings, UIColorType, UISettings, UISettingsAnimationsEnabledChangedEventArgs,
 };
 use ::windows::core::{IInspectable, RuntimeType};
-use std::cell::Cell;
-
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
-use gpui::{App, Global, Hsla};
+use gpui::{App, Global, Hsla, Window, WindowAppearance};
 
 use crate::core::theme::{Appearance, Theme, feed};
 use crate::platform::windows::palette::{self, Rgb8, SystemValues};
 
 /// Keeps the settings objects, and so their subscriptions, alive for the app's life.
 struct Watch {
-    _settings: UISettings,
-    _accessibility: Option<AccessibilitySettings>,
+    settings: UISettings,
+    accessibility: Option<AccessibilitySettings>,
+    window: Cell<Option<WindowAppearance>>,
 }
 
 impl Global for Watch {}
@@ -50,9 +54,27 @@ pub(crate) fn watch(cx: &mut App) {
     })
     .detach();
     cx.set_global(Watch {
-        _settings: settings,
-        _accessibility: accessibility,
+        settings,
+        accessibility,
+        window: Cell::new(None),
     });
+}
+
+/// Reads the settings again when GPUI saw the system turn light or dark.
+pub(crate) fn follow(window: &Window, cx: &mut App) {
+    let Some(watch) = cx.try_global::<Watch>() else {
+        return;
+    };
+    watch.window.set(Some(window.appearance()));
+    let (settings, accessibility) = (watch.settings.clone(), watch.accessibility.clone());
+    cx.defer(move |cx| publish(cx, &settings, accessibility.as_ref()));
+}
+
+fn is_dark(appearance: WindowAppearance) -> bool {
+    matches!(
+        appearance,
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    )
 }
 
 fn subscribe(
@@ -114,7 +136,19 @@ pub(crate) fn current() -> (Appearance, Hsla) {
 }
 
 fn publish(cx: &mut App, settings: &UISettings, accessibility: Option<&AccessibilitySettings>) {
-    let values = read(settings, accessibility);
+    let mut values = read(settings, accessibility);
+    let window = cx
+        .try_global::<Watch>()
+        .and_then(|watch| watch.window.get());
+    if let Some(appearance) = window {
+        if is_dark(appearance) != palette::is_dark(values.foreground) {
+            values.foreground = if is_dark(appearance) {
+                [255, 255, 255, 255]
+            } else {
+                [0, 0, 0, 255]
+            };
+        }
+    }
     let mut fed = None;
     feed(cx, |theme| {
         palette::apply(&values, theme);

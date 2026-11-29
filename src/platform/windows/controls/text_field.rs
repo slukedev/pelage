@@ -4,8 +4,8 @@ use std::rc::Rc;
 use gpui::{App, SharedString, Style, Window, relative};
 use winui::bindings::{
     AutoSuggestBox, AutoSuggestionBoxTextChangeReason, ComboBox, Control, FocusState,
-    KeyRoutedEventArgs, PasswordBox, Selector, Symbol, SymbolIcon, TextBox, Thickness, UIElement,
-    VirtualKey,
+    FrameworkElement, ItemsControl, KeyRoutedEventArgs, PasswordBox, Selector, Symbol, SymbolIcon,
+    TextBox, Thickness, UIElement, VirtualKey,
 };
 use winui::windows_core::{EventRevoker, IInspectable, Interface, Ref, Result};
 
@@ -34,6 +34,8 @@ impl Kind {
         }
     }
 }
+
+const FIELD_WIDTH: f64 = 160.;
 
 /// One field of any kind: the XAML object it is, and how to read and write its text.
 #[derive(Clone)]
@@ -103,7 +105,23 @@ impl Field {
             Self::Plain(x) => x.SetText(value),
             Self::Secure(x) => x.SetPassword(value),
             Self::Search(x) => x.SetText(value),
-            Self::Combo(x) => x.SetText(value),
+            Self::Combo(x) => {
+                // An item with that text is selected, so the box shows it as chosen.
+                let items = x.cast::<ItemsControl>()?.Items()?;
+                let row = (0..items.Size()?).find(|&row| {
+                    items
+                        .GetAt(row)
+                        .ok()
+                        .as_ref()
+                        .and_then(read_text)
+                        .as_deref()
+                        == Some(value)
+                });
+                if let Some(row) = row {
+                    x.cast::<Selector>()?.SetSelectedIndex(row as i32)?;
+                }
+                x.SetText(value)
+            }
         }
     }
 
@@ -302,10 +320,15 @@ impl NativeElement for NativeTextField {
             cx,
             kind.class(),
             font.to_bits(),
-            labelled("", font as f32, 160.),
+            labelled("", font as f32, FIELD_WIDTH as f32),
             || {
                 let field = Field::make(kind)?;
                 field.inspectable().cast::<Control>()?.SetFontSize(font)?;
+                // Room for a few words, as the field would have had without a measure.
+                field
+                    .inspectable()
+                    .cast::<FrameworkElement>()?
+                    .SetMinWidth(FIELD_WIDTH)?;
                 field.inspectable().cast()
             },
         );
@@ -320,7 +343,18 @@ impl NativeElement for NativeTextField {
                 let field = Field::make(kind)?;
                 let held = Held::default();
                 let commands = Rc::new(Commands::default());
-                let revokers = wire(&field, events, key, &held, &commands)?;
+                let mut revokers = wire(&field, events, key, &held, &commands)?;
+                if let Field::Combo(combo) = &field {
+                    // An editable ComboBox drops text written before its template applied.
+                    let shown: Held<String> = held.clone();
+                    let loaded = combo.cast::<FrameworkElement>()?.Loaded(move |sender, _| {
+                        let combo = sender.as_ref().and_then(|s| s.cast::<ComboBox>().ok());
+                        if let (Some(combo), Some(text)) = (combo, shown.shows(|t| t.cloned())) {
+                            report("combo.text", combo.SetText(&text));
+                        }
+                    })?;
+                    revokers.push(loaded);
+                }
                 let (live, element) = Live::new(field.inspectable(), revokers)?;
                 Ok((FieldLive(live, field, held, commands), element))
             })

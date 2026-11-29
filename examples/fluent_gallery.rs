@@ -59,7 +59,7 @@ impl Gallery {
             .flex_col()
             .gap_1()
             .p_6()
-            .max_w(px(720.))
+            .max_w(px(800.))
             .child(
                 self.row("Buttons")
                     .child(native_button("save", "Save").default_button(true).on_click(
@@ -356,6 +356,10 @@ fn main() {
         let window = cx
             .open_window(
                 gpui::WindowOptions {
+                    titlebar: Some(gpui::TitlebarOptions {
+                        title: Some("Gallery".into()),
+                        ..Default::default()
+                    }),
                     window_bounds: Some(WindowBounds::Windowed(Bounds {
                         origin: point(px(160.), px(120.)),
                         size: size(px(1100.), px(760.)),

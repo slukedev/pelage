@@ -46,6 +46,13 @@ pub enum Error {
     #[error("WinUI is not initialized on this thread; call WinUi::init first")]
     NotInitialized,
 
+    /// A step of [`WinUi::init`](crate::WinUi::init) failed.
+    #[error("{step} failed: {source}")]
+    Init {
+        step: &'static str,
+        source: windows_core::Error,
+    },
+
     #[error(transparent)]
     Windows(#[from] windows_core::Error),
 }
@@ -53,7 +60,7 @@ pub enum Error {
 impl From<Error> for windows_core::Error {
     fn from(error: Error) -> Self {
         match error {
-            Error::Windows(error) => error,
+            Error::Windows(error) | Error::Init { source: error, .. } => error,
             other => windows_core::Error::new(windows_core::HRESULT(E_FAIL), other.to_string()),
         }
     }
