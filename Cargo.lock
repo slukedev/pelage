@@ -3266,6 +3266,7 @@ dependencies = [
  "unicode-segmentation",
  "url",
  "windows 0.62.2",
+ "x11rb",
 ]
 
 [[package]]

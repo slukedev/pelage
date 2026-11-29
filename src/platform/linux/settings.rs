@@ -272,6 +272,7 @@ pub fn init(cx: &mut App) {
     if cx.has_global::<Feed>() {
         return;
     }
+    super::window_manager::init(cx);
     let initial = style::linux_default_theme();
     publish(initial, cx);
     let (tx, mut rx) = mpsc::unbounded::<(String, String, Value)>();

@@ -27,6 +27,8 @@ struct Menus {
     enabled: Option<Rc<dyn Fn(&dyn Action) -> bool>>,
     title: Option<Rc<dyn Fn(&dyn Action) -> Option<SharedString>>>,
     bound: Vec<String>,
+    /// Rows changed since their chords were last bound; `native_root` binds them next frame.
+    unbound: bool,
 }
 
 thread_local! {
@@ -112,19 +114,17 @@ pub fn add_menu(title: &str, commands: impl IntoIterator<Item = MenuCommand>) {
                 commands,
             },
         );
+        menus.unbound = true;
     });
 }
 
 pub fn set_menu(title: &str, commands: impl IntoIterator<Item = MenuCommand>) {
     let commands: Vec<MenuCommand> = commands.into_iter().collect();
     MENUS.with(|menus| {
-        if let Some(menu) = menus
-            .borrow_mut()
-            .menus
-            .iter_mut()
-            .find(|m| m.title == title)
-        {
+        let mut menus = menus.borrow_mut();
+        if let Some(menu) = menus.menus.iter_mut().find(|m| m.title == title) {
             menu.commands = commands;
+            menus.unbound = true;
         }
     });
 }
@@ -141,13 +141,14 @@ pub fn extend_menu(section: MenuSection, commands: impl IntoIterator<Item = Menu
 pub fn replace_edit_rows(commands: impl IntoIterator<Item = MenuCommand>) {
     let commands: Vec<MenuCommand> = commands.into_iter().collect();
     MENUS.with(|menus| {
+        let mut menus = menus.borrow_mut();
         if let Some(menu) = menus
-            .borrow_mut()
             .menus
             .iter_mut()
             .find(|m| m.section == Some(MenuSection::Edit))
         {
             menu.commands = commands;
+            menus.unbound = true;
         }
     });
 }
@@ -183,6 +184,7 @@ fn rows_into(section: MenuSection, commands: impl IntoIterator<Item = MenuComman
         } else {
             menu.commands.extend(commands);
         }
+        menus.unbound = true;
     });
 }
 
@@ -209,10 +211,26 @@ pub(crate) fn linux_chord(chord: &str) -> String {
         .join(" ")
 }
 
-/// Binds every row's chord once; rebinding the same chord to the same action is skipped.
+/// Binds the chords of rows added since the last call; `native_root` calls it every frame, as
+/// the menu setters have no `App` to bind with.
+pub(crate) fn bind_pending(cx: &mut App) {
+    if MENUS.with(|menus| menus.borrow().unbound) {
+        bind_all(cx);
+    }
+}
+
 fn bind_all(cx: &mut App) {
-    let bindings = MENUS.with(|menus| {
+    let bindings = unbound_bindings();
+    if !bindings.is_empty() {
+        cx.bind_keys(bindings);
+    }
+}
+
+/// Every row's chord not bound yet; the same chord for the same action binds once.
+fn unbound_bindings() -> Vec<KeyBinding> {
+    MENUS.with(|menus| {
         let mut menus = menus.borrow_mut();
+        menus.unbound = false;
         let mut fresh = Vec::new();
         let mut seen = std::mem::take(&mut menus.bound);
         for menu in &menus.menus {
@@ -220,10 +238,7 @@ fn bind_all(cx: &mut App) {
         }
         menus.bound = seen;
         fresh
-    });
-    if !bindings.is_empty() {
-        cx.bind_keys(bindings);
-    }
+    })
 }
 
 fn collect_bindings(commands: &[MenuCommand], seen: &mut Vec<String>, out: &mut Vec<KeyBinding>) {
@@ -445,6 +460,43 @@ mod tests {
         assert_eq!(linux_chord("cmd-ctrl-f"), "super-ctrl-f");
         assert_eq!(linux_chord("cmd-k cmd-s"), "ctrl-k ctrl-s");
         assert_eq!(linux_chord("alt-f4"), "alt-f4");
+    }
+
+    #[test]
+    fn rows_added_after_install_bind_on_the_next_frame_once() {
+        MENUS.with(|menus| {
+            menus.borrow_mut().menus = SECTIONS
+                .iter()
+                .map(|&section| Menu {
+                    title: section_title(section).into(),
+                    section: Some(section),
+                    commands: Vec::new(),
+                })
+                .collect();
+        });
+        assert!(unbound_bindings().is_empty());
+        extend_menu(
+            MenuSection::File,
+            [
+                MenuCommand::new("Open", ToggleSidebar).key("cmd-o"),
+                MenuCommand::new("Save", Quit).key("cmd-s"),
+            ],
+        );
+        assert!(MENUS.with(|menus| menus.borrow().unbound));
+        let chords: Vec<String> = unbound_bindings()
+            .iter()
+            .map(|b| b.keystrokes().iter().map(|k| k.unparse()).collect())
+            .collect();
+        assert_eq!(chords, ["ctrl-o", "ctrl-s"]);
+        assert!(!MENUS.with(|menus| menus.borrow().unbound));
+        add_menu(
+            "Tools",
+            [MenuCommand::new("Open", ToggleSidebar).key("cmd-o")],
+        );
+        assert!(
+            unbound_bindings().is_empty(),
+            "a chord already bound is not bound again"
+        );
     }
 
     #[test]

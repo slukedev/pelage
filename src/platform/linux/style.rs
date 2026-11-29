@@ -85,7 +85,14 @@ pub(crate) struct Palette {
     pub sidebar_bg: Hsla,
     pub sidebar_backdrop: Hsla,
     pub sidebar_border: Hsla,
+    /// What content scrolled under a flat header bar casts, in the window and in the sidebar.
+    pub shade: Hsla,
+    pub sidebar_shade: Hsla,
     pub card_bg: Hsla,
+    pub card_shade: Hsla,
+    pub dialog_bg: Hsla,
+    pub dialog_fg: Hsla,
+    pub window_outline: Hsla,
     pub popover_bg: Hsla,
     pub popover_fg: Hsla,
     pub popover_border: Hsla,
@@ -95,6 +102,7 @@ pub(crate) struct Palette {
     pub accent: Hsla,
     pub destructive: Hsla,
     pub destructive_bg: Hsla,
+    pub destructive_fg: Hsla,
     pub success: Hsla,
     pub warning: Hsla,
     pub error: Hsla,
@@ -136,7 +144,17 @@ impl Palette {
             sidebar_bg: hsla(scheme.sidebar_bg),
             sidebar_backdrop: hsla(scheme.sidebar_backdrop),
             sidebar_border: hsla(scheme.sidebar_border),
+            shade: hsla(scheme.shade),
+            sidebar_shade: hsla(scheme.sidebar_shade),
             card_bg: hsla(scheme.card_bg),
+            card_shade: if hc {
+                hsla(scheme.window_fg).opacity(alpha.border)
+            } else {
+                hsla(scheme.card_shade)
+            },
+            dialog_bg: hsla(scheme.dialog_bg),
+            dialog_fg: hsla(scheme.dialog_fg),
+            window_outline: hsla(adwaita::fixed::WINDOW_OUTLINE),
             popover_bg: hsla(scheme.popover_bg),
             popover_fg: hsla(scheme.popover_fg),
             popover_border: if hc {
@@ -149,6 +167,7 @@ impl Palette {
             accent: hsla(adwaita::standalone(accent_bg, dark)),
             destructive: hsla(scheme.destructive_standalone),
             destructive_bg: hsla(scheme.destructive_bg),
+            destructive_fg: hsla(scheme.destructive_fg),
             success: hsla(scheme.success_standalone),
             warning: hsla(scheme.warning_standalone),
             error: hsla(scheme.error_standalone),
@@ -203,9 +222,15 @@ impl Palette {
         self.sidebar_bg = hsla(scheme.view.background_normal);
         self.sidebar_backdrop = hsla(scheme.view.background_normal);
         self.sidebar_border = hsla(breeze::derive::frame_outline(window_bg, window_fg));
+        self.shade = self.sidebar_border;
+        self.sidebar_shade = self.sidebar_border;
         self.popover_bg = hsla(scheme.view.background_normal);
         self.popover_fg = hsla(scheme.view.foreground_normal);
         self.popover_border = hsla(breeze::derive::frame_outline(window_bg, window_fg));
+        self.card_bg = hsla(scheme.view.background_normal);
+        self.card_shade = self.popover_border;
+        self.dialog_bg = hsla(window_bg);
+        self.dialog_fg = hsla(window_fg);
         self.accent = hsla(highlight);
         self.focus_ring = hsla(highlight);
         self.destructive = hsla(scheme.window.foreground_negative);

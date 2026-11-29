@@ -32,6 +32,9 @@ backends without naming them.
 | Menus | One primary menu at the header bar's end; About last; chords bound with Ctrl for ⌘; Show Sidebar (F9) in a window with a sidebar |
 | Sidebar | `AdwNavigationSplitView`-style pane: neutral selection, sections, badges, disclosure, drag to resize, overlay below 400 px |
 | Dialogs | `native_gpui::dialogs`: FileChooser, OpenURI (`http`, `https`, `mailto` only), Screenshot `PickColor` |
+| Alerts | `AdwAlertDialog`: a floating sheet over the dimmed window, 300 to 372 px wide (600 when the window is 360 px tall or less), responses side by side or stacked when they do not fit. Cancel reads first and the default response last, as suggested; destructive responses are red. Focus starts on the default response and stays in the dialog; Escape answers Cancel, arrows and Tab move between responses |
+| Toasts | `AdwToast` in an `AdwToastOverlay`: a 46 px pill 24 px above the bottom, at least 426 px wide with a button, always with Dismiss. The shared queue times it and pauses while hovered |
+| Forms | `AdwPreferencesPage` of `AdwPreferencesGroup` boxed lists in an `AdwClamp` (600, easing from 400): action, switch, combo (popover with a check), entry and password entry (floating title), expander (revealer and turning arrow) and button rows. Rows are 50 px plus `list > row` padding, separated by `card_shade`; Up and Down move between a list's rows, Space and Enter activate |
 | Icons | Symbolic icons from the user's icon theme by freedesktop name; SF Symbol names used by the API are mapped. The controls' own glyphs (check, arrows, window controls, search, clear) are drawn in code |
 
 ## Desktop detection
@@ -61,7 +64,10 @@ accent", as the portal spec says.
 
 Time-based, at the display's rate, nothing ticks while idle: the switch slides in 100 ms
 (ease-out-cubic), focus rings ease in over 200 ms, the sidebar overlay springs like
-`AdwOverlaySplitView`, popovers open instantly as GTK 4's do. With reduced motion every
+`AdwOverlaySplitView`, popovers open instantly as GTK 4's do. Alerts open on the dialog spring
+(damping 0.62, stiffness 500) from 80% scale and close on it clamped; toasts rise over 300 ms
+(500 ms when replacing one) and leave over 300 ms, fading and shrinking to 95%; expander rows
+reveal over 250 ms and turn their arrow over 200 ms; entry row titles float over 150 ms. With reduced motion every
 transition lands at once; the spinner keeps turning, as `AdwSpinner` does. The pulsing bar and
 spinner ask for frames only while on screen.
 
@@ -75,7 +81,13 @@ spinner ask for frames only while on screen.
 - The scale knob stays round when marks show (libadwaita turns it into a pointer).
 - `MenuView` rows and macOS-only setters are ignored.
 - Accessibility: roles, labels and states are set through GPUI's AccessKit tree; it is only as
-  complete as GPUI's Linux AccessKit bridge.
+  complete as GPUI's Linux AccessKit bridge. GPUI has no announcement call, so a toast is a
+  polite live region with the alert role, as `AdwToastWidget` is; whether a screen reader speaks
+  it depends on that bridge.
+- A toast's clock pauses while it is hovered, not while one of its buttons has keyboard focus.
+- Entry rows report every change as typed; there is no apply button. Their subtitle is not shown,
+  as `AdwEntryRow` has none.
+- `AlertStyle` changes nothing: libadwaita alerts have no tone.
 
 ## Testing
 

@@ -34,8 +34,8 @@ gets one from GPUI's default `windows-manifest` feature; this crate's examples e
 
 ## Regenerating
 
-`./regen.sh` downloads the three NuGet packages (cached under `~/.cache`), then
-`tools/regen` writes `src/bindings.rs` from `tools/regen/filter.txt`. The output is
+`./regen.sh` downloads the three NuGet packages (cached under `~/.cache`), checks each against
+the SHA-256 pinned in the script, unpacks it fresh, then `tools/regen` writes `src/bindings.rs` from `tools/regen/filter.txt`. The output is
 deterministic: the same filter and packages give the same bytes. A filter entry names a type,
 or members by ABI name (`get_X`, `put_X`, `add_X`/`remove_X`); `windows-bindgen` refuses names that
 do not exist. Members of a class's non-default interface (`INavigationView2`) are reached with

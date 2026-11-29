@@ -29,7 +29,7 @@ use objc2_foundation::{
 use crate::controls::button::{ButtonBezel, CheckState};
 use crate::controls::menu::*;
 use crate::core::element::NativeElement;
-use crate::platform::macos::appkit::Container;
+use crate::platform::macos::appkit::{Container, guarded};
 use crate::platform::macos::controls::{
     hash_of, measured, nsstring_is, place_control, symbol_image, sync_control_size, sync_enabled,
     sync_font_size, with_width,
@@ -241,7 +241,7 @@ impl MenuView {
     }
 
     pub(crate) fn make_view(&self, mtm: MainThreadMarker) -> Retained<NSView> {
-        let built = (self.build)(mtm);
+        let built = guarded(|| NSView::new(mtm), || (self.build)(mtm));
         built.setFrameSize(NSSize::new(
             self.size.width.to_f64(),
             self.size.height.to_f64(),

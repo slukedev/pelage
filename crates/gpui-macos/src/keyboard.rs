@@ -1,5 +1,5 @@
 use collections::HashMap;
-use std::ffi::{CStr, c_void};
+use std::ffi::c_void;
 
 use objc::{msg_send, runtime::Object, sel, sel_impl};
 
@@ -59,15 +59,13 @@ impl MacKeyboardLayout {
                 current_keyboard,
                 kTISPropertyInputSourceID as *const c_void,
             );
-            let id: *const std::os::raw::c_char = msg_send![id, UTF8String];
-            let id = CStr::from_ptr(id).to_str().unwrap().to_string();
+            let id = crate::string_from_ns(id).unwrap_or_default();
 
             let name: *mut Object = TISGetInputSourceProperty(
                 current_keyboard,
                 kTISPropertyLocalizedName as *const c_void,
             );
-            let name: *const std::os::raw::c_char = msg_send![name, UTF8String];
-            let name = CStr::from_ptr(name).to_str().unwrap().to_string();
+            let name = crate::string_from_ns(name).unwrap_or_default();
 
             let _: () = msg_send![current_keyboard, release];
 

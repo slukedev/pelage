@@ -14,7 +14,7 @@ use objc2_quick_look_ui::{
     QLPreviewItem, QLPreviewPanel, QLPreviewPanelDataSource, QLPreviewPanelDelegate,
 };
 
-use crate::platform::macos::appkit::gpui_window;
+use crate::platform::macos::appkit::{gpui_window, guarded};
 use crate::platform::macos::system::thumbnails;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -179,7 +179,7 @@ fn handle_key(panel: Option<&QLPreviewPanel>, event: Option<&NSEvent>) -> bool {
         return false;
     }
     if let Some(handler) = STATE.with_borrow_mut(|state| state.on_key.take()) {
-        handler(key);
+        guarded(|| (), || handler(key));
         STATE.with_borrow_mut(|state| {
             state.on_key.get_or_insert(handler);
         });

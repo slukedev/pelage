@@ -14,6 +14,7 @@ use objc2_quick_look_thumbnailing::{
     QLThumbnailGenerator, QLThumbnailRepresentation,
 };
 
+use crate::platform::macos::appkit::guarded;
 use crate::platform::macos::system::tokens;
 
 const MAX_CACHE: usize = 4096;
@@ -155,7 +156,7 @@ pub fn cancel_thumbnails_outside(paths: &[PathBuf]) {
         });
     }
     for callback in stranded {
-        callback(None);
+        guarded(|| (), || callback(None));
     }
 }
 
@@ -230,7 +231,8 @@ fn complete(key: Key, result: Option<Arc<RenderImage>>) {
         (callbacks, next)
     };
     for callback in callbacks {
-        callback(result.clone());
+        let result = result.clone();
+        guarded(|| (), || callback(result));
     }
     if let Some(key) = next {
         generate(key);

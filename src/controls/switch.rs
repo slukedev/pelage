@@ -9,6 +9,7 @@ pub fn native_switch(id: impl Into<ElementId>, on: bool) -> NativeSwitch {
         enabled: true,
         control_size: ControlSize::default(),
         on_change: None,
+        focusable: true,
     }
 }
 
@@ -18,6 +19,9 @@ pub struct NativeSwitch {
     pub(crate) enabled: bool,
     pub(crate) control_size: ControlSize,
     pub(crate) on_change: Option<NativeHandler>,
+    /// Off inside a row that takes the focus for it, as `AdwSwitchRow` does.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) focusable: bool,
 }
 
 impl NativeSwitch {

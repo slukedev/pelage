@@ -18,6 +18,8 @@ pub(crate) mod pathbar;
 #[cfg(target_os = "windows")]
 pub(crate) mod controls;
 #[cfg(target_os = "windows")]
+pub(crate) mod feedback;
+#[cfg(target_os = "windows")]
 pub(crate) mod menus;
 #[cfg(target_os = "windows")]
 pub(crate) mod root;

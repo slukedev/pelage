@@ -13,6 +13,7 @@ use gpui::{
 use super::{keyed, pointer_capture};
 use crate::controls::NativeScrollBars;
 use crate::core::element::{ComposedElement, composed_element};
+use crate::platform::linux::chrome::undershoot::{self, Pane};
 use crate::platform::linux::style::palette;
 
 const LINGER: Duration = Duration::from_millis(1000);
@@ -141,13 +142,17 @@ impl ComposedElement for NativeScrollBars {
         }
 
         let watch = state.clone();
+        let under = self.vertical.clone();
         let move_state = state.clone();
         let up_state = state.clone();
         let drag_handle = handle.clone();
         root.child(
             canvas(
-                move |bounds, _, cx| {
+                move |bounds, window, cx| {
                     watch.update(cx, |state, _| state.bounds = bounds);
+                    if let Some(handle) = under.filter(|h| h.offset().y < px(-0.5)) {
+                        undershoot::scrolled(window, handle.bounds(), Pane::Content);
+                    }
                     bounds
                 },
                 {

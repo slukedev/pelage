@@ -146,7 +146,7 @@ impl ComposedElement for NativeSwitch {
             .group("ng-switch")
             .role(Role::Switch)
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
-            .focus_stop(&focus, enabled)
+            .focus_stop(&focus, enabled && self.focusable)
             .relative()
             .flex_none()
             .w(px(width))

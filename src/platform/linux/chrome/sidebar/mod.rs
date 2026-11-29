@@ -18,6 +18,7 @@ use gpui::{
 };
 
 use self::nav::{Line, Nav, Typeahead};
+use super::undershoot::{self, Pane};
 use crate::core::menu::MenuEntry;
 use crate::core::motion::{Animation, Motion, animate};
 use crate::core::sidebar::model::Model;
@@ -37,8 +38,14 @@ use crate::platform::linux::tokens::adwaita::metrics as m;
 /// Below this window width the sidebar overlays the content instead of sitting beside it.
 pub(crate) const BREAKPOINT: Pixels = px(400.);
 
+/// `AdwNavigationSplitView`'s defaults: a quarter of the window, from 180 to 280 sp.
+const WIDTH_FRACTION: f32 = 0.25;
+const DEFAULT_THICKNESS: Pixels = px(240.);
+
 #[derive(Clone, Debug)]
 pub struct SidebarOptions {
+    /// Left at the default, the sidebar takes a quarter of the window within the limits, as
+    /// GNOME's split view does, until the app sets a width or the user drags the edge.
     pub thickness: Pixels,
     pub min_thickness: Pixels,
     /// Ignored unless above `min_thickness`.
@@ -62,9 +69,9 @@ pub struct SidebarOptions {
 impl Default for SidebarOptions {
     fn default() -> Self {
         Self {
-            thickness: px(240.),
+            thickness: DEFAULT_THICKNESS,
             min_thickness: px(180.),
-            max_thickness: px(360.),
+            max_thickness: px(280.),
             toolbar: true,
             collapsed: false,
             expand_groups: true,
@@ -104,6 +111,8 @@ pub(crate) struct SidebarState {
     selected: Cell<Option<u64>>,
     expand_groups: Cell<bool>,
     width: Cell<Pixels>,
+    /// The width follows the window's until the app or the user picks one.
+    adaptive: Cell<bool>,
     limits: Cell<(Pixels, Pixels)>,
     resized: Cell<Option<Pixels>>,
     collapsed: Cell<bool>,
@@ -168,6 +177,7 @@ impl NativeSidebar {
             selected: Cell::new(None),
             expand_groups: Cell::new(options.expand_groups),
             width: Cell::new(options.thickness.clamp(min, max)),
+            adaptive: Cell::new(options.thickness == DEFAULT_THICKNESS),
             limits: Cell::new((min, max)),
             resized: Cell::new(None),
             collapsed: Cell::new(options.collapsed),
@@ -369,6 +379,7 @@ impl NativeSidebar {
 
     pub fn set_thickness(&self, thickness: Pixels) {
         let (min, max) = self.0.limits.get();
+        self.0.adaptive.set(false);
         self.0.width.set(thickness.clamp(min, max));
         self.0.refresh.request();
     }
@@ -620,6 +631,10 @@ fn limits(min: Pixels, max: Pixels) -> (Pixels, Pixels) {
     (min, if max > min { max } else { min })
 }
 
+fn adaptive_width(viewport: Pixels, min: Pixels, max: Pixels) -> Pixels {
+    (viewport * WIDTH_FRACTION).clamp(min, max)
+}
+
 pub(crate) fn narrow(window: &Window) -> bool {
     window.viewport_size().width < BREAKPOINT
 }
@@ -656,12 +671,13 @@ pub(crate) fn layout(sidebar: &NativeSidebar, window: &Window, palette: &Palette
         state.collapsed.set(true);
         state.shown.set((0., 0., None));
     }
+    let viewport = window.viewport_size().width;
+    if state.adaptive.get() {
+        let (min, max) = state.limits.get();
+        state.width.set(adaptive_width(viewport, min, max));
+    }
     Layout {
-        width: state
-            .width
-            .get()
-            .min(window.viewport_size().width - px(48.))
-            .max(px(0.)),
+        width: state.width.get().min(viewport - px(48.)).max(px(0.)),
         overlay,
         visible: shown(sidebar, window, palette),
         toolbar: state.toolbar.get(),
@@ -740,8 +756,25 @@ pub(crate) fn pane(
             }
         })
         .child(list)
+        .child(scrolled_watch(&state.scroll))
         .children(open_menu)
         .into_any_element()
+}
+
+/// Tells a flat header bar above when the rows are scrolled under it.
+fn scrolled_watch(scroll: &ScrollHandle) -> AnyElement {
+    let scroll = scroll.clone();
+    canvas(
+        move |_, window, _| {
+            if scroll.offset().y < px(-0.5) {
+                undershoot::scrolled(window, scroll.bounds(), Pane::Sidebar);
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0()
+    .into_any_element()
 }
 
 fn row(
@@ -800,7 +833,7 @@ fn row(
         .min_h(height)
         .mx(px(m::SIDEBAR_ROW_MARGIN_X))
         .mb(px(m::SIDEBAR_ROW_MARGIN_BOTTOM))
-        .pl(px(m::ADW_SIDEBAR_ROW_PAD_X - 4. + 20. * line.depth as f32))
+        .pl(px(row_indent(line.depth, line.expandable)))
         .pr(px(m::ADW_SIDEBAR_ROW_PAD_X))
         .py(px(m::ADW_SIDEBAR_ROW_PAD_Y))
         .rounded(p.radius.button)
@@ -821,16 +854,16 @@ fn row(
                 },
             )
         })
-        .child(
-            div()
-                .id(("ng-sidebar-disclosure", key))
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(16.))
-                .when(line.expandable, |this| {
-                    this.on_click(move |_: &ClickEvent, window, cx| {
+        .when(line.expandable, |this| {
+            this.child(
+                div()
+                    .id(("ng-sidebar-disclosure", key))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(DISCLOSURE))
+                    .on_click(move |_: &ClickEvent, window, cx| {
                         cx.stop_propagation();
                         disclosure_sidebar.expand(key, !expanded, window, cx);
                     })
@@ -840,11 +873,11 @@ fn row(
                         } else {
                             Glyph::PanEnd
                         },
-                        px(16.),
+                        px(DISCLOSURE),
                         p.fg(p.alpha.dim),
-                    ))
-                }),
-        )
+                    )),
+            )
+        })
         .children(icon)
         .child(
             div()
@@ -876,6 +909,21 @@ fn row(
         })
         .children(ring)
         .into_any_element()
+}
+
+const DISCLOSURE: f32 = 16.;
+/// A level in: past a parent's disclosure and the gap after it, so a child's icon lines up
+/// under its parent's.
+const LEVEL: f32 = DISCLOSURE - 4. + m::ADW_SIDEBAR_ROW_SPACING;
+
+/// `AdwSidebar`'s 14 px start padding; a disclosure, where there is one, sits 4 px into it.
+fn row_indent(depth: usize, expandable: bool) -> f32 {
+    let start = if expandable {
+        m::ADW_SIDEBAR_ROW_PAD_X - 4.
+    } else {
+        m::ADW_SIDEBAR_ROW_PAD_X
+    };
+    start + LEVEL * depth as f32
 }
 
 fn badge_text(badge: i64) -> SharedString {
@@ -972,7 +1020,8 @@ fn render_menu(sidebar: &NativeSidebar, p: &Palette, cx: &App) -> Option<AnyElem
     ))
 }
 
-/// The pane's draggable trailing edge, 6 px wide, centred on the 1 px border.
+/// The pane's draggable trailing edge, 6 px wide around the 1 px border, which is the pane's
+/// last column (`inset -1px 0`).
 pub(crate) fn edge(sidebar: &NativeSidebar, palette: &Palette) -> AnyElement {
     let start = sidebar.clone();
     let moving = sidebar.clone();
@@ -1001,9 +1050,13 @@ pub(crate) fn edge(sidebar: &NativeSidebar, palette: &Palette) -> AnyElement {
                 .absolute()
                 .top_0()
                 .bottom_0()
-                .left(px(3.))
+                .left(px(2.))
                 .w(px(1.))
-                .bg(palette.sidebar_border),
+                .bg(if palette.high_contrast {
+                    palette.border()
+                } else {
+                    palette.sidebar_border
+                }),
         )
         .when(dragging, |this| {
             this.child(canvas(
@@ -1019,6 +1072,7 @@ pub(crate) fn edge(sidebar: &NativeSidebar, palette: &Palette) -> AnyElement {
                         let width =
                             (resize.from_width + event.position.x - resize.from_x).clamp(min, max);
                         if sidebar.0.width.replace(width) != width {
+                            sidebar.0.adaptive.set(false);
                             sidebar.0.resized.set(Some(width));
                             window.refresh();
                         }
@@ -1033,4 +1087,34 @@ pub(crate) fn edge(sidebar: &NativeSidebar, palette: &Palette) -> AnyElement {
             ))
         })
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_width_is_a_quarter_of_the_window_within_the_limits() {
+        assert_eq!(adaptive_width(px(1000.), px(180.), px(280.)), px(250.));
+        assert_eq!(adaptive_width(px(640.), px(180.), px(280.)), px(180.));
+        assert_eq!(adaptive_width(px(1920.), px(180.), px(280.)), px(280.));
+        let options = SidebarOptions::default();
+        assert_eq!(
+            (options.min_thickness, options.max_thickness),
+            (px(180.), px(280.))
+        );
+    }
+
+    #[test]
+    fn only_expandable_rows_make_room_for_a_disclosure() {
+        assert_eq!(row_indent(0, false), 14.);
+        assert_eq!(row_indent(0, true), 10.);
+        let parent_icon = row_indent(0, true) + DISCLOSURE + m::ADW_SIDEBAR_ROW_SPACING;
+        assert_eq!(
+            row_indent(1, false),
+            parent_icon,
+            "a child's icon sits under its parent's"
+        );
+        assert_eq!(row_indent(2, false), row_indent(1, true) + DISCLOSURE + 12.);
+    }
 }

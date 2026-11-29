@@ -1,5 +1,5 @@
 use core::slice;
-use std::ffi::{CStr, c_void};
+use std::ffi::c_void;
 use std::path::PathBuf;
 
 use cocoa::{
@@ -8,7 +8,7 @@ use cocoa::{
         NSPasteboardTypeTIFF,
     },
     base::{id, nil},
-    foundation::{NSArray, NSData, NSFastEnumeration, NSString},
+    foundation::{NSArray, NSData, NSFastEnumeration},
 };
 use objc::{msg_send, rc::StrongPtr, runtime::Object, sel, sel_impl};
 use smallvec::SmallVec;
@@ -56,9 +56,7 @@ impl Pasteboard {
             if filenames != nil && NSArray::count(filenames) > 0 {
                 let mut paths = SmallVec::new();
                 for file in filenames.iter() {
-                    let f = NSString::UTF8String(file);
-                    let path = CStr::from_ptr(f).to_string_lossy().into_owned();
-                    paths.push(PathBuf::from(path));
+                    paths.extend(crate::string_from_ns(file).map(PathBuf::from));
                 }
                 if !paths.is_empty() {
                     let mut entries = vec![ClipboardEntry::ExternalPaths(ExternalPaths(paths))];
@@ -334,9 +332,9 @@ mod tests {
     use cocoa::{
         appkit::{NSFilenamesPboardType, NSPasteboard, NSPasteboardTypeString},
         base::{id, nil},
-        foundation::{NSArray, NSData},
+        foundation::{NSArray, NSData, NSString},
     };
-    use std::ffi::c_void;
+    use std::ffi::{CStr, c_void};
 
     use gpui::{ClipboardEntry, ClipboardItem, ClipboardString, ImageFormat};
     use objc::rc::autoreleasepool;

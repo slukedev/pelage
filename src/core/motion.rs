@@ -8,6 +8,12 @@ use gpui::Window;
 /// Within this of the target, a spring is at rest.
 const REST: f32 = 0.001;
 
+/// Below this a spring would ring for minutes, or forever at zero.
+const MIN_DAMPING: f32 = 0.05;
+
+/// No spring keeps a window ticking longer than this, whatever it was given.
+const MAX_SETTLING: Duration = Duration::from_secs(10);
+
 /// A unit step response, as SwiftUI describes springs: `response` is the period in seconds of the
 /// undamped oscillation, and a `damping_fraction` of 1 is critically damped.
 #[derive(Copy, Clone, PartialEq, Debug)]
@@ -29,8 +35,7 @@ impl Spring {
         if t <= 0. {
             return 0.;
         }
-        let omega = TAU / self.response.max(f32::EPSILON);
-        let zeta = self.damping_fraction.max(0.);
+        let (omega, zeta) = self.terms();
         if (zeta - 1.).abs() < 1e-4 {
             return 1. - (-omega * t).exp() * (1. + omega * t);
         }
@@ -46,8 +51,7 @@ impl Spring {
 
     /// How long until the spring stays within 0.1% of its target.
     pub fn settling_time(&self) -> Duration {
-        let omega = TAU / self.response.max(f32::EPSILON);
-        let zeta = self.damping_fraction.max(0.);
+        let (omega, zeta) = self.terms();
         // The slowest decaying term bounds the distance left from then on.
         let (rate, scale) = if zeta < 1. {
             let damped = (1. - zeta * zeta).sqrt();
@@ -60,10 +64,26 @@ impl Spring {
             let slow = omega * (zeta - root);
             (slow, (zeta + root) / (2. * root))
         };
-        if rate <= 0. {
-            return Duration::MAX;
+        let seconds = (scale / REST).ln().max(0.) / rate;
+        if !seconds.is_finite() {
+            return MAX_SETTLING;
         }
-        Duration::from_secs_f32((scale / REST).ln().max(0.) / rate)
+        Duration::from_secs_f32(seconds.max(0.)).min(MAX_SETTLING)
+    }
+
+    /// Angular frequency and damping ratio, both clamped to a spring that comes to rest.
+    fn terms(&self) -> (f32, f32) {
+        let response = if self.response.is_finite() {
+            self.response.max(f32::EPSILON)
+        } else {
+            1.
+        };
+        let zeta = if self.damping_fraction.is_finite() {
+            self.damping_fraction.max(MIN_DAMPING)
+        } else {
+            1.
+        };
+        (TAU / response, zeta)
     }
 }
 
@@ -179,11 +199,12 @@ impl Motion {
         exit: Easing::Curve(Curve::new(1., 0., 1., 1.), Duration::from_millis(167)),
     };
 
-    /// libadwaita's ease-out-cubic timed animation, and its critically damped swipe spring.
+    /// libadwaita's ease-out-cubic timed animation, its critically damped swipe spring, and
+    /// `AdwToastOverlay`'s 300 ms `ease` hide.
     pub const ADWAITA: Motion = Motion {
         standard: Easing::Curve(Curve::new(0.33, 1., 0.68, 1.), Duration::from_millis(250)),
         quick: Easing::Spring(Spring::new(0.2, 1.)),
-        exit: Easing::Curve(Curve::new(0.32, 0., 0.67, 0.), Duration::from_millis(200)),
+        exit: Easing::Curve(Curve::new(0.25, 0.1, 0.25, 1.), Duration::from_millis(300)),
     };
 
     /// The vocabulary of the platform this was built for.
@@ -273,6 +294,33 @@ mod tests {
                 spring.settling_time() < Duration::from_secs(3),
                 "{spring:?}"
             );
+        }
+    }
+
+    #[test]
+    fn an_undamped_or_broken_spring_still_stops() {
+        for spring in [
+            Spring::new(0.5, 0.),
+            Spring::new(0.5, -3.),
+            Spring::new(0.5, f32::NAN),
+            Spring::new(f32::INFINITY, 0.5),
+            Spring::new(-1., 0.5),
+            Spring::new(1e9, 0.01),
+        ] {
+            let settling = spring.settling_time();
+            assert!(
+                settling <= MAX_SETTLING,
+                "{spring:?} settles in {settling:?}"
+            );
+            let animation = Animation {
+                easing: Easing::Spring(spring),
+                started: Instant::now(),
+                reduced: false,
+            };
+            let later = animation.started + MAX_SETTLING;
+            assert!(animation.is_done(later), "{spring:?}");
+            assert_eq!(animation.progress(later), 1.);
+            assert!(spring.sample(0.3).is_finite(), "{spring:?}");
         }
     }
 

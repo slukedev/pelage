@@ -54,7 +54,9 @@ src/
     exec.rs           Latest/Ticket, spawn_background, Debounce/debounce
     menu.rs           MenuEntry, MenuView, MenuCommand, MenuSection, TextCommand
     sidebar/          SidebarItem and events, model.rs (tree), plan.rs (plan_diff)
-  controls/           builders: props and setters, shared by every platform
+    alert.rs          AlertStyle, AlertRole, AlertKeys: the buttons Return and Escape pick
+    toast.rs          ToastQueue: one toast shown, the rest queued, timed while not hovered
+  controls/           builders: props and setters, shared by every platform; alerts, toasts, forms
   platform/
     mod.rs            the realizer contract
     macos/            AppKitSurface, NativeHost = Host<AppKitSurface>, controls/, chrome/, materials/,

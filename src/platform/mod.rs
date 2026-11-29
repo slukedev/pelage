@@ -21,11 +21,25 @@
 //! - **Sidebar.** Apply [`plan_diff`](crate::core::sidebar::plan::plan_diff) to the platform's
 //!   navigation view.
 //! - **Window chrome.** Title bar, backdrop material and window flags in the platform's idiom.
+//! - **Alerts, toasts and forms.** A `feedback` module with:
+//!   - `present_alert(Alert, &mut Window, &mut App) -> Task<Option<usize>>`: the platform's alert,
+//!     resolving to the chosen button's index in [`Alert`](crate::Alert)'s order. Return picks
+//!     `AlertKeys::default`, Escape `AlertKeys::cancel`.
+//!   - `toast(ToastView, &mut Window, &mut App) -> AnyElement`: one toast, bottom center, with its
+//!     own entrance and exit motion; it calls the view's hooks for its action, close and hover.
+//!     The shared layer queues, times and positions toasts; `native_root` must draw
+//!     `controls::toast::toast_layer()` last over the content.
+//!   - `announce(&SharedString, &mut Window, &mut App)`: speak a toast's title to assistive tech.
+//!   - `impl ComposedElement for NativeForm`: sections and rows drawn with GPUI, the platform's own
+//!     controls inside them.
 //!
 //! Everything a realizer does on the UI thread is diffing props and applying them. I/O, decoding
 //! and anything that can block goes through [`crate::core::exec`]. `unsafe` stays in here, each
 //! block with a `SAFETY` comment.
 
+// Until a platform has its own alerts, toasts and forms.
+#[cfg(target_os = "windows")]
+pub(crate) mod interim;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
 #[cfg(target_os = "macos")]
@@ -35,6 +49,13 @@ pub(crate) mod shell_dialogs;
 // The Windows realizer's pure parts compile everywhere so their tests run on any host.
 #[cfg(any(target_os = "windows", test))]
 pub(crate) mod windows;
+
+#[cfg(target_os = "linux")]
+pub(crate) use linux::feedback;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::feedback;
+#[cfg(target_os = "windows")]
+pub(crate) use windows::feedback;
 
 /// What a [`MenuView`](crate::core::menu::MenuView) row holds to build its view.
 #[cfg(target_os = "macos")]

@@ -4,6 +4,7 @@ use gpui::{
     Pixels, SharedString, StyleRefinement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
+use crate::controls::toast::toast_layer;
 use crate::core::element::wrapper_element;
 use crate::core::theme::Theme;
 use crate::platform::windows::palette::chrome;
@@ -162,7 +163,8 @@ impl NativeRoot {
                     .flex_1()
                     .min_h_0()
                     .children(layer)
-                    .child(div().size_full().child(content)),
+                    .child(div().size_full().child(content))
+                    .child(toast_layer()),
             )
             .into_any_element()
     }

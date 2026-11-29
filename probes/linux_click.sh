@@ -24,8 +24,15 @@ xdotool type --window "$WID" --delay 20 "hello"; xdotool key --window "$WID" Ret
 click 50 237                     # checkbox
 xdotool mousemove --window "$WID" 52 297 mousedown 1 mousemove --window "$WID" 150 297 mouseup 1
 sleep 0.5
+click 60 357                     # stepper's value: select it, type a new one, commit
+xdotool key --window "$WID" ctrl+a; xdotool type --window "$WID" --delay 40 "427"
+xdotool key --window "$WID" Return; sleep 0.3
+xdotool key --window "$WID" Escape; sleep 0.2
+xdotool key --window "$WID" ctrl+o; sleep 0.2
+xdotool key --window "$WID" ctrl+s; sleep 0.3
+xdotool keyup ctrl
 fail=0
-for want in "clicked" "switch true" "submit hello" "check On" "slider"; do
+for want in "clicked" "switch true" "submit hello" "check On" "slider" "stepper 427" "open" "save"; do
   grep -q "^$want" "$OUT" && echo "ok   $want" || { echo "FAIL $want"; fail=1; }
 done
 exit $fail

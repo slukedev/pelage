@@ -16,15 +16,23 @@ use crate::platform::linux::glyph::Glyph;
 use crate::platform::linux::style::palette;
 use crate::platform::linux::tokens::adwaita::{high_contrast, metrics as m};
 
+/// The app's range made safe to clamp to: a NaN end leaves that side open, and the ends order.
+pub(crate) fn range(min: f64, max: f64) -> (f64, f64) {
+    let min = if min.is_nan() { f64::NEG_INFINITY } else { min };
+    let max = if max.is_nan() { f64::INFINITY } else { max };
+    if max >= min { (min, max) } else { (max, min) }
+}
+
 /// `value` moved by `delta`: clamped to the range, or around to the far end when it wraps.
 pub(crate) fn stepped(value: f64, delta: f64, min: f64, max: f64, wraps: bool) -> f64 {
-    let (min, max) = if max >= min { (min, max) } else { (max, min) };
+    let (min, max) = range(min, max);
     let value = if value.is_finite() {
         value
     } else {
         min.max(0.).min(max)
     };
     let next = value + delta;
+    let wraps = wraps && min.is_finite() && max.is_finite();
     let next = if wraps && next > max + 1e-9 {
         min
     } else if wraps && next < min - 1e-9 {
@@ -57,7 +65,30 @@ pub(crate) fn parse(text: &str) -> Option<f64> {
 
 struct SpinState {
     value: f64,
+    /// The app's value as last rendered; a different one replaces whatever is being typed.
+    applied: f64,
+    /// What is typed but not yet committed with Enter.
+    draft: Option<String>,
     repeat: Option<Task<()>>,
+}
+
+impl SpinState {
+    /// Takes the app's `value` unless a held button is mid-repeat; a new one drops the draft.
+    fn sync(&mut self, value: f64) {
+        if self.applied.to_bits() != value.to_bits() {
+            self.applied = value;
+            self.draft = None;
+        }
+        if self.repeat.is_none() {
+            self.value = value;
+        }
+    }
+
+    fn text(&self, increment: f64) -> String {
+        self.draft
+            .clone()
+            .unwrap_or_else(|| format(self.value, increment))
+    }
 }
 
 fn step(state: &Entity<SpinState>, spec: Spec, sign: f64, window: &mut Window, cx: &mut App) {
@@ -68,6 +99,7 @@ fn step(state: &Entity<SpinState>, spec: Spec, sign: f64, window: &mut Window, c
     }
     state.update(cx, |state, cx| {
         state.value = next;
+        state.draft = None;
         cx.notify();
     });
     if let Some(handler) = &spec.handler {
@@ -119,13 +151,11 @@ impl ComposedElement for NativeStepper {
         let value = self.value;
         let state = keyed(window, cx, |_| SpinState {
             value,
+            applied: value,
+            draft: None,
             repeat: None,
         });
-        state.update(cx, |state, _| {
-            if state.repeat.is_none() {
-                state.value = value;
-            }
-        });
+        state.update(cx, |state, _| state.sync(value));
         let increment = if self.increment.is_finite() && self.increment != 0. {
             self.increment.abs()
         } else {
@@ -141,7 +171,7 @@ impl ComposedElement for NativeStepper {
         let enabled = self.enabled;
         let autorepeat = self.autorepeat;
         let shown = state.read(cx).value;
-        let text = format(shown, increment);
+        let text = state.read(cx).text(increment);
         let divider = p.fg(if p.high_contrast {
             high_contrast::SPIN_BUTTON_DIVIDER
         } else {
@@ -185,23 +215,41 @@ impl ComposedElement for NativeStepper {
                 })
                 .child(shape(glyph, px(m::ICON_SIZE), p.fg))
         };
-        let (min, max) = (self.min.min(self.max), self.max.max(self.min));
+        let (min, max) = range(self.min, self.max);
         let can_down = self.wraps || shown > min;
         let can_up = self.wraps || shown < max;
 
         let commit_state = state.clone();
         let commit_spec = spec.clone();
+        let draft_state = state.clone();
+        let cancel_state = state.clone();
         let field = native_text_field(("ng-spin-text", 0usize), &text)
             .borderless()
             .enabled(enabled)
+            .on_change(move |typed, _, cx| {
+                draft_state.update(cx, |state, cx| {
+                    state.draft = Some(typed.clone());
+                    cx.notify();
+                });
+            })
+            .on_cancel(move |_, _, cx| {
+                cancel_state.update(cx, |state, cx| {
+                    state.draft = None;
+                    cx.notify();
+                });
+            })
             .on_submit(move |typed, window, cx| {
                 let Some(typed) = parse(typed) else {
-                    cx.notify(commit_state.entity_id());
+                    commit_state.update(cx, |state, cx| {
+                        state.draft = None;
+                        cx.notify();
+                    });
                     return;
                 };
                 let next = stepped(typed, 0., commit_spec.min, commit_spec.max, false);
                 commit_state.update(cx, |state, cx| {
                     state.value = next;
+                    state.draft = None;
                     cx.notify();
                 });
                 if let Some(handler) = &commit_spec.handler {
@@ -269,6 +317,52 @@ mod tests {
         assert_eq!(stepped(0.1, 0.2, 0., 1., false), 0.3);
         assert_eq!(stepped(f64::NAN, 1., 0., 10., false), 1.);
         assert_eq!(stepped(5., 1., 10., 0., false), 6.);
+    }
+
+    #[test]
+    fn a_nan_end_leaves_that_side_open_instead_of_panicking() {
+        assert_eq!(stepped(5., 1., f64::NAN, 10., false), 6.);
+        assert_eq!(stepped(10., 1., f64::NAN, 10., false), 10.);
+        assert_eq!(stepped(5., -100., 0., f64::NAN, false), 0.);
+        assert_eq!(stepped(5., 1., f64::NAN, f64::NAN, true), 6.);
+        assert_eq!(
+            range(f64::NAN, f64::NAN),
+            (f64::NEG_INFINITY, f64::INFINITY)
+        );
+        assert_eq!(range(3., 1.), (1., 3.));
+    }
+
+    fn spin(value: f64) -> SpinState {
+        SpinState {
+            value,
+            applied: value,
+            draft: None,
+            repeat: None,
+        }
+    }
+
+    #[test]
+    fn a_typed_draft_survives_rerenders_until_the_value_changes() {
+        let mut state = spin(1.);
+        state.draft = Some("12".into());
+        state.sync(1.);
+        assert_eq!(
+            state.text(1.),
+            "12",
+            "a rerender with the same value keeps typing"
+        );
+        state.sync(5.);
+        assert_eq!(
+            state.text(1.),
+            "5",
+            "a new value from the app replaces the draft"
+        );
+        state.draft = Some("".into());
+        assert_eq!(
+            state.text(1.),
+            "",
+            "an emptied field stays empty while typing"
+        );
     }
 
     #[test]

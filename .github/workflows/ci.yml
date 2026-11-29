@@ -46,7 +46,9 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 60
     env:
-      WINDOWS_APP_RUNTIME_URL: https://aka.ms/windowsappsdk/2.7/latest/windowsappruntimeinstall-x64.exe
+      # Windows App Runtime 2.7, the file aka.ms/windowsappsdk/2.7/latest pointed to on 2026-11-29.
+      WINDOWS_APP_RUNTIME_URL: https://download.microsoft.com/download/b79f2091-5e42-4955-91b2-44d1b3f2f845/WindowsAppRuntimeInstall-x64.exe
+      WINDOWS_APP_RUNTIME_SHA256: ed1ac8aa9497473389a288017c7fc352c382ba8df6c08f36ddb5815bff283b2a
       # The bootstrapper an unpackaged app ships next to its exe, from the pinned Foundation NuGet.
       FOUNDATION_NUPKG_URL: https://api.nuget.org/v3-flatcontainer/microsoft.windowsappsdk.foundation/2.7.0/microsoft.windowsappsdk.foundation.2.7.0.nupkg
       FOUNDATION_NUPKG_SHA256: 4131660bda7476eef751ce134c9847b5a79e4051809bffbf9dd171f4246afdf8
@@ -100,6 +102,8 @@ jobs:
         run: |
           $installer = Join-Path $env:RUNNER_TEMP 'windowsappruntimeinstall-x64.exe'
           Invoke-WebRequest -Uri $env:WINDOWS_APP_RUNTIME_URL -OutFile $installer
+          $hash = (Get-FileHash $installer -Algorithm SHA256).Hash
+          if ($hash -ne $env:WINDOWS_APP_RUNTIME_SHA256) { throw "runtime installer hash is $hash" }
           $signature = Get-AuthenticodeSignature $installer
           if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
             throw "installer signature is $($signature.Status), signed by '$($signature.SignerCertificate.Subject)'"

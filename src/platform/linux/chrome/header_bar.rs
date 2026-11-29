@@ -54,7 +54,8 @@ pub(crate) fn bar(
     cx: &App,
 ) -> AnyElement {
     let layout = button_layout(cx);
-    let controls = window.window_decorations() != gpui::Decorations::Server;
+    let controls = window.window_decorations() != gpui::Decorations::Server
+        || crate::platform::linux::window_manager::unmanaged(cx);
     let maximized = window.is_maximized();
     let side = |buttons: &[Option<WindowButton>; 3], show: bool| {
         (show && controls && buttons.iter().any(Option::is_some)).then(|| {

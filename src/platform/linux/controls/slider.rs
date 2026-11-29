@@ -106,6 +106,14 @@ struct SliderState {
     focus: Focus,
     bounds: Bounds<Pixels>,
     dragging: Option<f64>,
+    /// Where keys have moved the knob since the last render, so repeats faster than frames
+    /// each take a step.
+    keyed: Option<f64>,
+}
+
+/// `key` from wherever the keys left the knob, else from the rendered value.
+fn key_step(scale: &Scale, keyed: Option<f64>, rendered: f64, key: &str) -> Option<f64> {
+    scale.key(keyed.unwrap_or(rendered), key)
 }
 
 const KNOB: f32 = m::SCALE_KNOB;
@@ -148,7 +156,9 @@ impl ComposedElement for NativeSlider {
             focus: Focus::new(cx),
             bounds: Bounds::default(),
             dragging: None,
+            keyed: None,
         });
+        state.update(cx, |state, _| state.keyed = None);
         let read = state.read(cx);
         let value = read.dragging.unwrap_or_else(|| scale.clamp(self.value));
         let fraction = scale.fraction(value);
@@ -205,6 +215,7 @@ impl ComposedElement for NativeSlider {
             }
         });
         let key_handler = handler.clone();
+        let key_state = state.clone();
         let store = state.clone();
 
         let mut root = div()
@@ -335,11 +346,17 @@ impl ComposedElement for NativeSlider {
                 },
             )
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                let Some(next) = scale.key(value, &event.keystroke.key) else {
+                let keyed = key_state.read(cx).keyed;
+                let from = keyed.unwrap_or(value);
+                let Some(next) = key_step(&scale, keyed, value, &event.keystroke.key) else {
                     return;
                 };
                 cx.stop_propagation();
-                if next != value {
+                key_state.update(cx, |state, cx| {
+                    state.keyed = Some(next);
+                    cx.notify();
+                });
+                if next != from {
                     if let Some(handler) = &key_handler {
                         handler(NativeValue::Number(next), window, cx);
                     }
@@ -410,6 +427,15 @@ mod tests {
         let ticks = Scale::new(0., 100., 11, true);
         assert_eq!(ticks.key(50., "up"), Some(60.));
         assert_eq!(ticks.key(50., "pageup"), Some(60.));
+    }
+
+    #[test]
+    fn key_repeats_between_frames_each_take_a_step() {
+        let scale = Scale::new(0., 100., 11, true);
+        let first = key_step(&scale, None, 50., "up");
+        assert_eq!(first, Some(60.));
+        assert_eq!(key_step(&scale, first, 50., "up"), Some(70.));
+        assert_eq!(key_step(&scale, None, 50., "x"), None);
     }
 
     #[test]

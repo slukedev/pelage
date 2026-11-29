@@ -1,7 +1,7 @@
 //! The window's root: decorations, the header bar, the sidebar beside (or over) the content,
 //! the system font, and Return for the default button.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
@@ -13,14 +13,17 @@ use gpui::{
 use super::chrome::frame::{self, corners};
 use super::chrome::header_bar::{self, Bar};
 use super::chrome::sidebar::{self, NativeSidebar};
+use super::chrome::undershoot;
 use super::controls::button::flat_symbol_button;
 use super::controls::keyed;
 use super::controls::menu::{Hooks, OpenMenu, Pick, Row, panel};
 use super::controls::shape;
+use super::feedback;
 use super::glyph::Glyph;
 use super::menus;
 use super::popover::{self, Placement};
 use super::style::palette;
+use crate::controls::toast::toast_layer;
 use crate::core::element::{ComposedElement, composed_element};
 use crate::core::value::{NativeHandler, NativeValue};
 
@@ -49,13 +52,16 @@ pub struct NativeRoot {
 }
 
 impl NativeRoot {
-    /// The window's title, centred in the header bar. Linux only; elsewhere set the window's.
+    /// The window's title, centred in the header bar; with a sidebar beside the content it heads
+    /// the sidebar instead, as `AdwNavigationSplitView` does. Linux only; elsewhere set the
+    /// window's.
     pub fn title(mut self, title: impl Into<SharedString>) -> Self {
         self.title = Some(title.into());
         self
     }
 
-    /// Linux only; ignored elsewhere.
+    /// Under the title; with a sidebar it is the content's own title (the page shown), alone in
+    /// the content's header bar. Linux only; ignored elsewhere.
     pub fn subtitle(mut self, subtitle: impl Into<SharedString>) -> Self {
         self.subtitle = Some(subtitle.into());
         self
@@ -67,7 +73,8 @@ impl NativeRoot {
         self
     }
 
-    /// A control at the header bar's end, before the primary menu. Linux only.
+    /// A control at the content's header bar end, before the primary menu, which moves to the
+    /// sidebar's header bar while that shows. Linux only.
     pub fn header_end(mut self, element: impl IntoElement) -> Self {
         self.end.push(element.into_any_element());
         self
@@ -92,41 +99,62 @@ fn menu_open(state: &mut RootState) -> &mut Option<OpenMenu> {
     &mut state.menu
 }
 
-/// The window's default button, re-registered every frame it is drawn enabled.
-#[derive(Default)]
-struct DefaultActions(HashMap<WindowId, NativeHandler>);
+/// Each window's default button, as drawn this frame: the root clears its window's slot before
+/// its children render, and an enabled default button fills it as it renders.
+struct Defaults<K, H>(Vec<(K, H)>);
 
-impl Global for DefaultActions {}
+impl<K: PartialEq, H: Clone> Defaults<K, H> {
+    fn begin_frame(&mut self, window: &K) {
+        self.0.retain(|(k, _)| k != window);
+    }
 
-pub(crate) fn set_default_action(window: &Window, handler: NativeHandler) {
-    let id = window.window_handle().window_id();
-    PENDING.with(|pending| pending.borrow_mut().push((id, handler)));
+    fn register(&mut self, window: K, handler: H) {
+        self.begin_frame(&window);
+        self.0.push((window, handler));
+    }
+
+    fn get(&self, window: &K) -> Option<H> {
+        self.0
+            .iter()
+            .find(|(k, _)| k == window)
+            .map(|(_, h)| h.clone())
+    }
 }
 
 thread_local! {
-    static PENDING: std::cell::RefCell<Vec<(WindowId, NativeHandler)>> = Default::default();
+    static DEFAULTS: RefCell<Defaults<WindowId, NativeHandler>> =
+        const { RefCell::new(Defaults(Vec::new())) };
 }
+
+pub(crate) fn set_default_action(window: &Window, handler: NativeHandler) {
+    let id = window.window_handle().window_id();
+    DEFAULTS.with(|d| d.borrow_mut().register(id, handler));
+}
+
+fn default_action(window: WindowId) -> Option<NativeHandler> {
+    DEFAULTS.with(|d| d.borrow().get(&window))
+}
+
+/// Forgets a closed window's default button.
+#[derive(Default)]
+struct DefaultsHooked;
+
+impl Global for DefaultsHooked {}
 
 impl ComposedElement for NativeRoot {
     fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
         let p = palette();
         let window_id = window.window_handle().window_id();
-        let drawn = PENDING.with(|pending| {
-            let mut pending = pending.borrow_mut();
-            let mine = pending.iter().rposition(|(id, _)| *id == window_id);
-            let handler = mine.map(|i| pending.swap_remove(i).1);
-            pending.retain(|(id, _)| *id != window_id);
-            handler
-        });
-        let actions = &mut cx.default_global::<DefaultActions>().0;
-        match drawn {
-            Some(handler) => {
-                actions.insert(window_id, handler);
-            }
-            None => {
-                actions.remove(&window_id);
-            }
+        DEFAULTS.with(|d| d.borrow_mut().begin_frame(&window_id));
+        undershoot::begin_frame(window_id);
+        if !cx.has_global::<DefaultsHooked>() {
+            cx.set_global(DefaultsHooked);
+            cx.on_window_closed(|_, closed| {
+                DEFAULTS.with(|d| d.borrow_mut().begin_frame(&closed));
+            })
+            .detach();
         }
+        menus::bind_pending(cx);
         let state = keyed(window, cx, |cx| RootState {
             focus: cx.focus_handle(),
             title: None,
@@ -160,10 +188,14 @@ impl ComposedElement for NativeRoot {
             .as_ref()
             .filter(|l| !l.overlay && l.visible > 0.)
             .map(|l| l.width * l.visible);
-        let header_bg = if active {
-            p.headerbar_bg
-        } else {
-            p.headerbar_backdrop
+        let sidebar_header = side_by_side.filter(|_| layout.as_ref().is_some_and(|l| l.toolbar));
+        // Adwaita's bars are flat over their pane (`AdwToolbarView`); Breeze's take the header
+        // colour and a rule under them.
+        let raised = p.breeze.is_some();
+        let header_bg = match (raised, active) {
+            (false, _) => gpui::transparent_black(),
+            (true, true) => p.headerbar_bg,
+            (true, false) => p.headerbar_backdrop,
         };
         let primary = menus::has_primary_menu(window, cx)
             .then(|| primary_menu_button(&state, &p, window, cx));
@@ -210,16 +242,26 @@ impl ComposedElement for NativeRoot {
             });
 
         let mut end = std::mem::take(&mut self.end);
-        end.extend(primary);
         let mut start = overlay_toggle.into_iter().collect::<Vec<_>>();
         start.append(&mut self.start);
+        let (sidebar_end, content_title, content_subtitle) = match (&sidebar, sidebar_header) {
+            (None, _) => {
+                end.extend(primary);
+                (None, self.title.clone(), self.subtitle.clone())
+            }
+            (Some(_), Some(_)) => (primary, self.subtitle.clone(), None),
+            (Some(_), None) => {
+                end.extend(primary);
+                (None, self.subtitle.clone().or(self.title.clone()), None)
+            }
+        };
 
         let header = self.header.then(|| {
             let content = header_bar::bar(
                 "ng-header",
                 Bar {
-                    title: self.title.clone(),
-                    subtitle: self.subtitle.clone(),
+                    title: content_title,
+                    subtitle: content_subtitle,
                     start,
                     end,
                     start_controls: side_by_side.is_none(),
@@ -231,7 +273,7 @@ impl ComposedElement for NativeRoot {
                 window,
                 cx,
             );
-            match side_by_side.filter(|_| layout.as_ref().is_some_and(|l| l.toolbar)) {
+            match sidebar_header {
                 Some(width) => div()
                     .flex()
                     .flex_none()
@@ -242,25 +284,28 @@ impl ComposedElement for NativeRoot {
                             .w(width)
                             .overflow_hidden()
                             .rounded_tl(corner.top_left)
-                            .child(header_bar::bar(
-                                "ng-sidebar-header",
-                                Bar {
-                                    title: None,
-                                    subtitle: None,
-                                    start: Vec::new(),
-                                    end: Vec::new(),
-                                    start_controls: true,
-                                    end_controls: false,
-                                    bg: if active {
-                                        p.sidebar_bg
-                                    } else {
-                                        p.sidebar_backdrop
+                            .bg(if active {
+                                p.sidebar_bg
+                            } else {
+                                p.sidebar_backdrop
+                            })
+                            .child(div().w(layout.as_ref().map_or(width, |l| l.width)).child(
+                                header_bar::bar(
+                                    "ng-sidebar-header",
+                                    Bar {
+                                        title: self.title.clone(),
+                                        subtitle: None,
+                                        start: Vec::new(),
+                                        end: sidebar_end.into_iter().collect(),
+                                        start_controls: true,
+                                        end_controls: false,
+                                        bg: gpui::transparent_black(),
+                                        active,
                                     },
-                                    active,
-                                },
-                                &p,
-                                window,
-                                cx,
+                                    &p,
+                                    window,
+                                    cx,
+                                ),
                             ))
                             .child(
                                 div()
@@ -278,6 +323,7 @@ impl ComposedElement for NativeRoot {
                             .min_w_0()
                             .rounded_tr(corner.top_right)
                             .overflow_hidden()
+                            .bg(header_bg)
                             .child(content),
                     )
                     .into_any_element(),
@@ -285,16 +331,18 @@ impl ComposedElement for NativeRoot {
                     .rounded_tl(corner.top_left)
                     .rounded_tr(corner.top_right)
                     .overflow_hidden()
+                    .bg(header_bg)
                     .child(content)
                     .into_any_element(),
             }
         });
-        let header_line = self
-            .header
-            .then(|| div().h(px(1.)).flex_none().bg(p.headerbar_shade));
+        let header_line =
+            (self.header && raised).then(|| div().h(px(1.)).flex_none().bg(p.headerbar_shade));
+        let undershoot = (self.header && !raised).then(|| undershoot::undershoot(&p));
 
         let body = match (&sidebar, &layout) {
             (Some(sidebar), Some(layout)) if !layout.overlay => div()
+                .relative()
                 .flex()
                 .flex_1()
                 .min_h_0()
@@ -315,7 +363,8 @@ impl ComposedElement for NativeRoot {
                             .child(sidebar::edge(sidebar, &p)),
                     )
                 })
-                .child(div().relative().flex_1().min_w_0().h_full().child(child)),
+                .child(div().relative().flex_1().min_w_0().h_full().child(child))
+                .children(undershoot),
             (Some(sidebar), Some(layout)) => {
                 let width = layout.width;
                 let offset = width * (layout.visible - 1.);
@@ -325,6 +374,7 @@ impl ComposedElement for NativeRoot {
                     .flex_1()
                     .min_h_0()
                     .child(div().size_full().child(child))
+                    .children(undershoot)
                     .when(layout.visible > 0., |this| {
                         this.child(div().id("ng-sidebar-scrim").absolute().inset_0().on_click(
                             move |_, window, _| {
@@ -344,7 +394,13 @@ impl ComposedElement for NativeRoot {
                         )
                     })
             }
-            _ => div().relative().flex().flex_1().min_h_0().child(child),
+            _ => div()
+                .relative()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .child(child)
+                .children(undershoot),
         };
 
         let default_window = window_id;
@@ -353,6 +409,7 @@ impl ComposedElement for NativeRoot {
             .id(self.id.clone())
             .key_context("NativeRoot")
             .track_focus(&root_focus)
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -380,10 +437,7 @@ impl ComposedElement for NativeRoot {
                 if keystroke.key != "enter" || mods.modified() {
                     return;
                 }
-                let handler = cx
-                    .try_global::<DefaultActions>()
-                    .and_then(|actions| actions.0.get(&default_window).cloned());
-                if let Some(handler) = handler {
+                if let Some(handler) = default_action(default_window) {
                     cx.stop_propagation();
                     handler(NativeValue::None, window, cx);
                 }
@@ -398,6 +452,8 @@ impl ComposedElement for NativeRoot {
             .children(header_line)
             .child(body)
             .children(menu_panel)
+            .child(toast_layer())
+            .children(feedback::alert_layer(window, cx))
             .into_any_element();
         frame::frame(content, &p, window)
     }
@@ -464,3 +520,23 @@ pub fn native_opacity(opacity: f32, child: impl Styled + IntoElement) -> AnyElem
 
 pub type NativeCached = AnyElement;
 pub type NativeOpacity = AnyElement;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_button_is_the_one_drawn_this_frame() {
+        let mut d: Defaults<u8, &str> = Defaults(Vec::new());
+        d.begin_frame(&1);
+        d.register(1, "save");
+        assert_eq!(d.get(&1), Some("save"), "usable in the frame that drew it");
+        d.register(2, "other");
+        d.begin_frame(&1);
+        assert_eq!(d.get(&1), None, "gone once a frame draws no default button");
+        assert_eq!(d.get(&2), Some("other"), "other windows keep theirs");
+        d.register(2, "newer");
+        assert_eq!(d.get(&2), Some("newer"));
+        assert_eq!(d.0.len(), 1);
+    }
+}

@@ -1,18 +1,23 @@
 //! A fixed layout for `probes/linux_click.sh`: each handler prints what it saw, one line each.
 //! Button at (40, 40), switch at (40, 100), field at (40, 160), checkbox at (40, 220), slider
-//! from (40, 280), all 34 px tall, in window coordinates without decorations.
+//! from (40, 280), stepper at (40, 340), all 34 px tall, in window coordinates without
+//! decorations. File menu rows Open (Ctrl+O) and Save (Ctrl+S) are added after `install_menus`.
 
 use gpui::{App, Bounds, Context, Render, Window, WindowBounds, div, point, prelude::*, px, size};
 use native_gpui::{
-    CheckState, native_button, native_checkbox, native_slider, native_switch, native_text_field,
+    CheckState, MenuCommand, MenuSection, extend_menu, install_menus, native_button,
+    native_checkbox, native_root, native_slider, native_stepper, native_switch, native_text_field,
     tokens,
 };
+
+gpui::actions!(probe, [Open, Save]);
 
 struct Probe {
     on: bool,
     text: String,
     check: CheckState,
     value: f64,
+    count: f64,
 }
 
 fn at(y: f32) -> gpui::Div {
@@ -21,7 +26,7 @@ fn at(y: f32) -> gpui::Div {
 
 impl Render for Probe {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        let page = div()
             .size_full()
             .bg(tokens::window_background())
             .child(
@@ -73,13 +78,35 @@ impl Render for Probe {
                         },
                     ))),
             )
+            .child(
+                at(340.).child(
+                    native_stepper("stepper", self.count)
+                        .range(0., 1000.)
+                        .on_change(cx.listener(|this, value: &f64, _, cx| {
+                            println!("stepper {value}");
+                            this.count = *value;
+                            cx.notify();
+                        })),
+                ),
+            );
+        native_root(page).header_bar(false)
     }
 }
 
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
         tokens::init(cx);
-        let bounds = Bounds::new(point(px(0.), px(0.)), size(px(400.), px(360.)));
+        install_menus(cx);
+        extend_menu(
+            MenuSection::File,
+            [
+                MenuCommand::new("Open…", Open).key("cmd-o"),
+                MenuCommand::new("Save…", Save).key("cmd-s"),
+            ],
+        );
+        cx.on_action(|_: &Open, _| println!("open"));
+        cx.on_action(|_: &Save, _| println!("save"));
+        let bounds = Bounds::new(point(px(0.), px(0.)), size(px(400.), px(420.)));
         cx.open_window(
             gpui::WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -91,6 +118,7 @@ fn main() {
                     text: String::new(),
                     check: CheckState::Off,
                     value: 0.,
+                    count: 3.,
                 })
             },
         )

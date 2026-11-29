@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, Element, ElementId, ElementInputHandler,
-    Entity, EntityInputHandler, FocusHandle, GlobalElementId, InspectorElementId,
+    Entity, EntityInputHandler, FocusHandle, GlobalElementId, Hsla, InspectorElementId,
     InteractiveElement, IntoElement, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent,
     ParentElement, Pixels, Point, Role, ShapedLine, SharedString, StatefulInteractiveElement,
     Style, Styled, Task, TextRun, UTF16Selection, UnderlineStyle, Window, div, fill, point,
@@ -149,7 +149,7 @@ impl EntryState {
         self.edits += 1;
         self.restart_blink(window, cx);
         cx.notify();
-        if text_changed && self.model.marked().is_none() {
+        if text_changed && self.model.marked().is_none() && self.unreported() {
             let text = self.model.text().to_owned();
             self.applied = Some(SharedString::from(text.clone()));
             if let Some(change) = self.handlers.change.clone() {
@@ -158,6 +158,11 @@ impl EntryState {
                 });
             }
         }
+    }
+
+    /// Whether the text differs from what the app last set or was last told.
+    fn unreported(&self) -> bool {
+        self.applied.as_deref() != Some(self.model.text())
     }
 
     fn restart_blink(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -294,14 +299,14 @@ impl EntryState {
             ("home", _, _) => self.model.move_to(0, shift),
             ("end", _, _) => self.model.move_to(self.model.text().len(), shift),
             ("backspace", _, _) => {
-                self.model.backspace(ctrl, now);
-                self.changed(true, window, cx);
+                let gone = self.model.backspace(ctrl, now);
+                self.changed(gone, window, cx);
                 return true;
             }
             ("delete", false, true) => return edit(self, TextCommand::Cut, window, cx),
             ("delete", _, _) => {
-                self.model.delete(ctrl, now);
-                self.changed(true, window, cx);
+                let gone = self.model.delete(ctrl, now);
+                self.changed(gone, window, cx);
                 return true;
             }
             ("insert", false, true) => return edit(self, TextCommand::Paste, window, cx),
@@ -396,7 +401,9 @@ impl EntityInputHandler for EntryState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.enabled {
+        // GPUI cannot tell the input method this is a password, so a secure field shows no
+        // preedit: only the committed text arrives, through `replace_text_in_range`.
+        if !self.enabled || self.secure {
             return;
         }
         let range = range.map(|r| self.model.range_of_utf16(&r));
@@ -453,6 +460,9 @@ struct Line {
     placeholder: SharedString,
     font_size: Pixels,
     palette: Rc<Palette>,
+    /// The text and caret: the foreground, or the error colour under `.error`.
+    ink: Hsla,
+    selection: Hsla,
 }
 
 impl IntoElement for Line {
@@ -531,7 +541,7 @@ impl Element for Line {
                 state.model.text().is_empty(),
             )
         });
-        let ink = p.fg;
+        let ink = self.ink;
         let shaped = if empty {
             None
         } else {
@@ -586,7 +596,7 @@ impl Element for Line {
             if let Some(line) = &shaped {
                 if !selection.is_empty() {
                     let fill_color = if focused {
-                        p.accent_bg.opacity(0.3)
+                        self.selection
                     } else {
                         p.view_fg.opacity(0.1)
                     };
@@ -766,6 +776,8 @@ impl ComposedElement for NativeTextField {
             placeholder: self.placeholder.clone(),
             font_size,
             palette: p.clone(),
+            ink: if self.error { p.error } else { p.fg },
+            selection: if self.error { p.error } else { p.accent_bg }.opacity(0.3),
         };
 
         let leading =
@@ -845,7 +857,13 @@ impl ComposedElement for NativeTextField {
         let up_state = state.clone();
         let store = state.clone();
         let items = self.items.clone();
-        let ring = focused.then(|| super::ring(radius, m::FOCUS_OFFSET_INSET, p.focus_ring));
+        let ring_color = if self.error {
+            p.error.opacity(p.focus_ring.a)
+        } else {
+            p.focus_ring
+        };
+        let ring = (focused && self.focus_ring)
+            .then(|| super::ring(radius, m::FOCUS_OFFSET_INSET, ring_color));
         let hc_border = (p.high_contrast && !flat).then(|| p.border());
         let breeze = p.breeze.clone().filter(|_| !flat);
 

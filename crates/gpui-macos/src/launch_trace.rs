@@ -6,10 +6,18 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+/// The variable names a file to append to, so a release build ignores it unless the app opts in
+/// with the `launch-trace` feature: a shipped app must not write wherever its environment says.
 fn sink() -> Option<&'static std::ffi::OsStr> {
     static SINK: OnceLock<Option<std::ffi::OsString>> = OnceLock::new();
-    SINK.get_or_init(|| std::env::var_os("GPUI_LAUNCH_TRACE"))
-        .as_deref()
+    SINK.get_or_init(|| {
+        if cfg!(any(debug_assertions, feature = "launch-trace")) {
+            std::env::var_os("GPUI_LAUNCH_TRACE")
+        } else {
+            None
+        }
+    })
+    .as_deref()
 }
 
 pub(crate) fn emit(fields: &str) {

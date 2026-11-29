@@ -48,6 +48,11 @@ pub struct NativeTextField {
     pub(crate) on_cancel: Option<NativeHandler>,
     pub(crate) commands: &'static [&'static str],
     pub(crate) on_command: Option<NativeDispatch>,
+    /// Off inside a row that draws the ring for it, as `AdwEntryRow` does.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) focus_ring: bool,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) error: bool,
 }
 
 impl NativeTextField {
@@ -69,6 +74,8 @@ impl NativeTextField {
             on_cancel: None,
             commands: &[],
             on_command: None,
+            focus_ring: true,
+            error: false,
         }
     }
 }
@@ -124,6 +131,14 @@ impl NativeTextField {
 
     pub fn stretch(mut self) -> Self {
         self.stretch = true;
+        self
+    }
+
+    /// Marks the text as wrong, such as a link that cannot open. Linux: Adwaita's `.error`
+    /// style, the text and focus ring in the error colour. Ignored on macOS and Windows, where
+    /// the app says what is wrong beside the field.
+    pub fn error(mut self, error: bool) -> Self {
+        self.error = error;
         self
     }
 
