@@ -39,7 +39,8 @@ pub(crate) struct Model {
 
 impl Model {
     pub fn new(text: &str) -> Self {
-        let text = single_line(text);
+        let mut text = single_line(text);
+        fit(&mut text, MAX_LEN);
         let end = text.len();
         Self {
             text,
@@ -90,7 +91,8 @@ impl Model {
 
     /// The app replaced the text: keep the caret where it was, as far as the new text allows.
     pub fn set_text(&mut self, text: &str) {
-        let text = single_line(text);
+        let mut text = single_line(text);
+        fit(&mut text, MAX_LEN);
         if text == self.text {
             return;
         }
@@ -214,14 +216,7 @@ impl Model {
             .unwrap_or_else(|| self.selection.clone());
         let range = self.floor(range.start)..self.floor(range.end).max(self.floor(range.start));
         let mut text = single_line(text);
-        let room = MAX_LEN.saturating_sub(self.text.len() - range.len());
-        if text.len() > room {
-            let mut cut = room;
-            while !text.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            text.truncate(cut);
-        }
+        fit(&mut text, self.room(&range));
         let kind = if text.is_empty() {
             EditKind::Delete
         } else if range.is_empty() && text.graphemes(true).count() == 1 {
@@ -255,7 +250,8 @@ impl Model {
         if self.marked.is_none() {
             self.checkpoint(EditKind::Other, range.start, now);
         }
-        let text = single_line(text);
+        let mut text = single_line(text);
+        fit(&mut text, self.room(&range));
         self.text.replace_range(range.clone(), &text);
         self.marked = (!text.is_empty()).then(|| range.start..range.start + text.len());
         let inside = selected.unwrap_or(text.len()..text.len());
@@ -270,7 +266,13 @@ impl Model {
         self.marked = None;
     }
 
-    pub fn backspace(&mut self, word: bool, now: Instant) {
+    /// How many bytes `range` may grow to before the field holds `MAX_LEN`.
+    fn room(&self, range: &Range<usize>) -> usize {
+        MAX_LEN.saturating_sub(self.text.len() - range.len())
+    }
+
+    /// Whether anything went; at either edge there may be nothing to take.
+    pub fn backspace(&mut self, word: bool, now: Instant) -> bool {
         if self.selection.is_empty() {
             let to = self.cursor();
             let from = if word {
@@ -279,15 +281,16 @@ impl Model {
                 self.prev_grapheme(to)
             };
             if from == to {
-                return;
+                return false;
             }
             self.replace(Some(from..to), "", now);
         } else {
             self.replace(None, "", now);
         }
+        true
     }
 
-    pub fn delete(&mut self, word: bool, now: Instant) {
+    pub fn delete(&mut self, word: bool, now: Instant) -> bool {
         if self.selection.is_empty() {
             let from = self.cursor();
             let to = if word {
@@ -296,12 +299,13 @@ impl Model {
                 self.next_grapheme(from)
             };
             if from == to {
-                return;
+                return false;
             }
             self.replace(Some(from..to), "", now);
         } else {
             self.replace(None, "", now);
         }
+        true
     }
 
     fn checkpoint(&mut self, kind: EditKind, at: usize, now: Instant) {
@@ -377,6 +381,17 @@ impl Model {
 
     pub fn range_of_utf16(&self, range: &Range<usize>) -> Range<usize> {
         self.offset_of_utf16(range.start)..self.offset_of_utf16(range.end)
+    }
+}
+
+/// Cuts `text` to at most `room` bytes, on a char boundary.
+fn fit(text: &mut String, room: usize) {
+    if text.len() > room {
+        let mut cut = room;
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        text.truncate(cut);
     }
 }
 
@@ -490,6 +505,31 @@ mod tests {
         m.replace(None, &"é".repeat(MAX_LEN), now);
         assert!(m.text().len() <= MAX_LEN);
         assert!(m.text().is_char_boundary(m.text().len()));
+    }
+
+    #[test]
+    fn composition_and_app_text_are_held_to_the_limit_too() {
+        let now = Instant::now();
+        let mut m = Model::new(&"a".repeat(MAX_LEN - 1));
+        m.compose(None, "かな", None, now);
+        assert!(m.text().len() <= MAX_LEN);
+        assert!(m.text().is_char_boundary(m.text().len()));
+        m.set_text(&"é".repeat(MAX_LEN));
+        assert!(m.text().len() <= MAX_LEN);
+        assert!(m.text().is_char_boundary(m.text().len()));
+    }
+
+    #[test]
+    fn deleting_at_an_edge_reports_nothing_went() {
+        let now = Instant::now();
+        let mut m = Model::new("ab");
+        m.move_to(0, false);
+        assert!(!m.backspace(false, now));
+        assert!(!m.backspace(true, now));
+        m.move_to(2, false);
+        assert!(!m.delete(false, now));
+        assert!(m.backspace(false, now));
+        assert_eq!(m.text(), "a");
     }
 
     #[test]

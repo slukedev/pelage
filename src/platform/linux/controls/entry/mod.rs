@@ -149,7 +149,7 @@ impl EntryState {
         self.edits += 1;
         self.restart_blink(window, cx);
         cx.notify();
-        if text_changed && self.model.marked().is_none() {
+        if text_changed && self.model.marked().is_none() && self.unreported() {
             let text = self.model.text().to_owned();
             self.applied = Some(SharedString::from(text.clone()));
             if let Some(change) = self.handlers.change.clone() {
@@ -158,6 +158,11 @@ impl EntryState {
                 });
             }
         }
+    }
+
+    /// Whether the text differs from what the app last set or was last told.
+    fn unreported(&self) -> bool {
+        self.applied.as_deref() != Some(self.model.text())
     }
 
     fn restart_blink(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -294,14 +299,14 @@ impl EntryState {
             ("home", _, _) => self.model.move_to(0, shift),
             ("end", _, _) => self.model.move_to(self.model.text().len(), shift),
             ("backspace", _, _) => {
-                self.model.backspace(ctrl, now);
-                self.changed(true, window, cx);
+                let gone = self.model.backspace(ctrl, now);
+                self.changed(gone, window, cx);
                 return true;
             }
             ("delete", false, true) => return edit(self, TextCommand::Cut, window, cx),
             ("delete", _, _) => {
-                self.model.delete(ctrl, now);
-                self.changed(true, window, cx);
+                let gone = self.model.delete(ctrl, now);
+                self.changed(gone, window, cx);
                 return true;
             }
             ("insert", false, true) => return edit(self, TextCommand::Paste, window, cx),
@@ -396,7 +401,9 @@ impl EntityInputHandler for EntryState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.enabled {
+        // GPUI cannot tell the input method this is a password, so a secure field shows no
+        // preedit: only the committed text arrives, through `replace_text_in_range`.
+        if !self.enabled || self.secure {
             return;
         }
         let range = range.map(|r| self.model.range_of_utf16(&r));
