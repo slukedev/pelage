@@ -5,7 +5,7 @@ use gpui::{App, ElementId, SharedString, Window};
 
 use crate::core::value::{ControlSize, NativeDispatch, NativeHandler, text_handler};
 
-/// `text` must be the state `on_change` writes; edit chords need [`crate::install_menus`].
+/// `text` must be the state `on_change` writes; edit chords need `install_menus` on macOS.
 pub fn native_text_field(id: impl Into<ElementId>, text: &str) -> NativeTextField {
     NativeTextField::new(id.into(), Kind::Plain, text)
 }

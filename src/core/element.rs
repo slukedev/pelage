@@ -1,9 +1,9 @@
 //! The two ways a control becomes a GPUI element.
 //!
-//! - Hosted ([`NativeElement`], [`hosted_element!`]): macOS and Windows. Layout asks the platform
+//! - Hosted ([`NativeElement`], `hosted_element!`): macOS and Windows. Layout asks the platform
 //!   for the control's fitting size; paint claims a [`Slot`] in the window's host, which keeps the
 //!   platform view in place over GPUI's.
-//! - Composed ([`ComposedElement`], [`composed_element!`]): Linux. The control renders GPUI
+//! - Composed ([`ComposedElement`], `composed_element!`): Linux. The control renders GPUI
 //!   elements drawn to the platform's spec, and layout and paint go to them.
 
 use gpui::{AnyElement, App, Bounds, GlobalElementId, Pixels, Style, Window};

@@ -1,5 +1,9 @@
-//! Real AppKit controls, window chrome, sidebars, menus and macOS 26 liquid glass hosted inside a GPUI window.
-//! GPUI owns layout; macOS owns the pixels Apple redraws between releases.
+//! One GPUI app that looks and behaves native on macOS, Windows and Linux. GPUI owns layout and
+//! state. On macOS real AppKit views, chrome and liquid glass sit over the window; Windows hosts
+//! WinUI 3 controls the same way; Linux draws libadwaita-spec controls with GPUI.
+//!
+//! `core` and `controls` are shared; `platform` holds one realizer per OS. macOS-only modules
+//! (materials, Quick Look, Services, window tabs, share sheets) exist only on macOS.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -7,14 +11,21 @@
 pub mod core;
 mod platform;
 
-pub use crate::core::exec::{Debounce, Latest, Ticket, debounce, spawn_background};
-pub use crate::core::motion::{Animation, Curve, Easing, Motion, Spring, animate};
-pub use crate::core::theme::Theme;
-
 pub mod controls;
 
-#[cfg(target_os = "macos")]
+pub use crate::core::exec::{Debounce, Latest, Ticket, debounce, spawn_background};
+pub use crate::core::menu::{MenuCommand, MenuSection, TextCommand};
+pub use crate::core::motion::{Animation, Curve, Easing, Motion, Spring, animate};
+pub use crate::core::sidebar::{
+    SidebarDiff, SidebarDrop, SidebarExpand, SidebarIcon, SidebarItem, SidebarMove, sidebar_group,
+    sidebar_item,
+};
+pub use crate::core::theme::Theme;
+pub use crate::core::value::{
+    ControlSize, Layer, NativeDispatch, NativeHandler, NativeValue, ValueKind, element_key,
+};
 pub use controls::*;
+
 #[cfg(target_os = "macos")]
 pub use platform::macos::appkit::{fitting_size, fitting_size_keyed, focus_gpui};
 #[cfg(target_os = "macos")]
@@ -26,16 +37,13 @@ pub use platform::macos::chrome::window_chrome::*;
 #[cfg(target_os = "macos")]
 pub use platform::macos::chrome::{sidebar, window_chrome};
 #[cfg(target_os = "macos")]
-pub use platform::macos::host::{
-    ControlSize, Layer, NativeDispatch, NativeHandler, NativeHost, NativeRead, NativeValue, Slot,
-    Target, ValueKind, element_key, wire,
-};
+pub use platform::macos::host::{NativeHost, NativeRead, Slot, Target, wire};
 #[cfg(target_os = "macos")]
 pub use platform::macos::materials::{self, *};
 #[cfg(target_os = "macos")]
 pub use platform::macos::menus::{
-    MenuCommand, MenuSection, TextCommand, add_menu, extend_menu, install_menus, on_menu_enabled,
-    on_menu_state, on_menu_title, prepend_menu, replace_about_row, replace_edit_rows, set_menu,
+    add_menu, extend_menu, install_menus, on_menu_enabled, on_menu_state, on_menu_title,
+    prepend_menu, replace_about_row, replace_edit_rows, set_menu,
 };
 #[cfg(target_os = "macos")]
 pub use platform::macos::quicklook::{self, *};

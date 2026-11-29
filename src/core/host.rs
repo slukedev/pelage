@@ -154,6 +154,10 @@ impl<S: Surface> Slots<'_, S> {
         self.0.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     pub fn by_clip(&self, view: &S::View) -> Option<u64> {
         self.find(|slot| S::same(&slot.clip, view))
     }

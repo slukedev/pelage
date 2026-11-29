@@ -44,7 +44,7 @@ impl Spring {
         1. - (fast * (slow * t).exp() - slow * (fast * t).exp()) / (fast - slow)
     }
 
-    /// How long until the spring stays within [`REST`] of its target.
+    /// How long until the spring stays within 0.1% of its target.
     pub fn settling_time(&self) -> Duration {
         let omega = TAU / self.response.max(f32::EPSILON);
         let zeta = self.damping_fraction.max(0.);
