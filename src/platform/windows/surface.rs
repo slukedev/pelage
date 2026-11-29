@@ -16,9 +16,12 @@ use std::rc::{Rc, Weak};
 
 use ::windows::Win32::Foundation::HWND;
 use ::windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, SetFocus, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB,
+    GetFocus, GetKeyState, SetFocus, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_MENU, VK_RETURN,
+    VK_SHIFT, VK_TAB,
 };
-use ::windows::Win32::UI::WindowsAndMessaging::{MSG, WM_KEYDOWN};
+use ::windows::Win32::UI::WindowsAndMessaging::{
+    GA_ROOT, GetAncestor, IsChild, MSG, WM_CHAR, WM_KEYDOWN, WM_KEYUP,
+};
 use gpui::{App, AsyncWindowContext, Bounds, Pixels, Point, Style, Window, px, size};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winui::bindings::{
@@ -152,9 +155,24 @@ pub(crate) struct Overlay {
     pub(crate) root: FrameworkElement,
     placed: Cell<Option<PhysicalRect>>,
     on_teardown: RefCell<Option<Box<dyn FnOnce()>>>,
+    on_key: RefCell<Option<Rc<dyn Fn(VIRTUAL_KEY)>>>,
 }
 
 impl Overlay {
+    /// Escape and Return pressed while the keyboard is outside the overlay, which keeps them from
+    /// the window behind it.
+    pub(crate) fn on_key(&self, run: impl Fn(VIRTUAL_KEY) + 'static) {
+        *self.on_key.borrow_mut() = Some(Rc::new(run));
+    }
+
+    fn holds(&self, hwnd: HWND) -> bool {
+        self.island.borrow().as_ref().is_some_and(|island| {
+            let own = HWND(island.hwnd());
+            // SAFETY: IsChild only reads the window tree; a stale handle answers false.
+            own == hwnd || unsafe { IsChild(own, hwnd) }.as_bool()
+        })
+    }
+
     fn place(&self, content: Bounds<Pixels>, scale: f32) {
         let rect = to_physical(content, scale);
         if self.placed.replace(Some(rect)) == Some(rect) {
@@ -171,6 +189,9 @@ impl Overlay {
     /// Moves the keyboard into the overlay, so its dialog sees Escape, Return and Tab.
     pub(crate) fn take_focus(&self) {
         if let Some(island) = self.island.borrow().as_ref() {
+            if island.has_focus().unwrap_or(false) {
+                return;
+            }
             // SAFETY: a focus call on the overlay's own child window, on its UI thread.
             unsafe {
                 let _ = SetFocus(Some(HWND(island.hwnd())));
@@ -309,6 +330,7 @@ impl Shared {
             root,
             placed: Cell::new(None),
             on_teardown: RefCell::new(None),
+            on_key: RefCell::new(None),
         });
         overlay.place(self.content.get(), self.scale.get());
         self.overlays.borrow_mut().push(overlay.clone());
@@ -855,6 +877,36 @@ pub(crate) fn tab_into_islands(msg: &MSG) -> bool {
         Direction::Forward
     };
     shared.move_focus(TERMINUS, direction)
+}
+
+/// While an overlay is open, the keyboard belongs to it: keys meant for the window behind are
+/// held back, Escape and Return go to the overlay's dialog, and the keyboard moves into it.
+pub(crate) fn modal_keys(msg: &MSG) -> bool {
+    if !matches!(msg.message, WM_KEYDOWN | WM_KEYUP | WM_CHAR) {
+        return false;
+    }
+    // SAFETY: GetAncestor only reads the window tree; a stale handle yields null.
+    let root = unsafe { GetAncestor(msg.hwnd, GA_ROOT) };
+    let Some(shared) = surface_for(root.0 as isize) else {
+        return false;
+    };
+    let Some(top) = shared.overlays.borrow().last().cloned() else {
+        return false;
+    };
+    if top.holds(msg.hwnd) {
+        return false;
+    }
+    if msg.message == WM_KEYDOWN {
+        let key = VIRTUAL_KEY(msg.wParam.0 as u16);
+        let on_key = top.on_key.borrow().clone();
+        top.take_focus();
+        if let Some(on_key) = on_key {
+            if key == VK_ESCAPE || key == VK_RETURN {
+                on_key(key);
+            }
+        }
+    }
+    true
 }
 
 pub(crate) fn surface_for(hwnd: isize) -> Option<Rc<Shared>> {

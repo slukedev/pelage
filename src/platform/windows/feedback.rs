@@ -2,8 +2,9 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use ::windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
 use futures::channel::oneshot;
 use gpui::{
     AnyElement, App, BoxShadow, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement,
@@ -106,6 +107,19 @@ pub(crate) fn present_alert(
             return interim::present_alert(alert, window, cx);
         }
     };
+    let forced = Rc::new(Cell::new(None::<DialogResult>));
+    overlay.on_key({
+        let (forced, dialog, accent) = (forced.clone(), dialog.clone(), slots.accent);
+        move |key| {
+            if key == VK_RETURN {
+                if !accent {
+                    return;
+                }
+                forced.set(Some(DialogResult::Primary));
+            }
+            report("alert.key", dialog.Hide());
+        }
+    });
     let closed = Rc::new(Cell::new(false));
     overlay.on_teardown({
         let (closed, dialog) = (closed.clone(), dialog.clone());
@@ -116,7 +130,7 @@ pub(crate) fn present_alert(
         }
     });
 
-    cx.spawn(async move |_| {
+    cx.spawn(async move |cx| {
         let _on_loaded = on_loaded;
         let shown = async {
             ready.await.ok()?;
@@ -132,7 +146,14 @@ pub(crate) fn present_alert(
             let operation = shown
                 .map_err(|error| report("alert.show", Err(error)))
                 .ok()?;
+            // The dialog opens a tick after ShowAsync, and focuses its first button then.
             overlay.take_focus();
+            for wait in [50, 250] {
+                cx.background_executor()
+                    .timer(Duration::from_millis(wait))
+                    .await;
+                overlay.take_focus();
+            }
             operation.await.ok()
         };
         let result = shown.await;
@@ -140,9 +161,10 @@ pub(crate) fn present_alert(
         if closed.get() {
             return None;
         }
-        let result = match result? {
-            ContentDialogResult::Primary => DialogResult::Primary,
-            ContentDialogResult::Secondary => DialogResult::Secondary,
+        let result = match (forced.get(), result?) {
+            (Some(forced), _) => forced,
+            (None, ContentDialogResult::Primary) => DialogResult::Primary,
+            (None, ContentDialogResult::Secondary) => DialogResult::Secondary,
             _ => DialogResult::None,
         };
         slots.answer(result)

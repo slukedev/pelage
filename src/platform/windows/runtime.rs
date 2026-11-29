@@ -55,14 +55,17 @@ pub(crate) fn ready(cx: &App) -> bool {
         .is_some_and(|runtime| runtime.winui.is_some())
 }
 
-/// Menu chords first, while an island holds focus; then Tab from GPUI into the islands; then XAML's
-/// own keyboard handling, which must see every message before it is translated.
+/// An open dialog's keys first; menu chords, while an island holds focus; then Tab from GPUI into
+/// the islands; then XAML's own keyboard handling, which must see every message before it is
+/// translated.
 fn install_message_filter(cx: &App) {
     let app = cx.to_async();
     let mut previous = gpui_windows::clear_message_filter();
     gpui_windows::set_message_filter(Box::new(move |msg: &MSG| {
         let ours = contain("message filter", || {
-            menus::intercept(msg, &app) || surface::tab_into_islands(msg)
+            surface::modal_keys(msg)
+                || menus::intercept(msg, &app)
+                || surface::tab_into_islands(msg)
         });
         // SAFETY: `msg` is a live MSG, and windows 0.62's MSG has the layout winui's has.
         if ours || unsafe { winui::pre_translate_raw((msg as *const MSG).cast()) } {

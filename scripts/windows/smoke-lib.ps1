@@ -89,6 +89,12 @@ public static class Smoke {
         SendInput(2, new[] { down, up }, Marshal.SizeOf(typeof(INPUT)));
     }
 
+    public static void Wheel(int x, int y, int delta) {
+        SetCursorPos(x, y);
+        var wheel = new INPUT { type = 0, mi = new MOUSEINPUT { flags = 0x0800, data = (uint)delta } };
+        SendInput(1, new[] { wheel }, Marshal.SizeOf(typeof(INPUT)));
+    }
+
     public static void BroadcastThemeChange() {
         UIntPtr result;
         SendMessageTimeout((IntPtr)0xffff, 0x001A, UIntPtr.Zero, "ImmersiveColorSet", 0x0002, 3000, out result);
@@ -232,6 +238,21 @@ function Wait-Log([string]$log, [string]$line, [int]$milliseconds = 3000) {
     $false
 }
 
+# Scrolls the content under the pointer until `element` is inside the window, and answers its box.
+function Scroll-Into-View($app, $element) {
+    $frame = [Smoke]::Frame($app.MainWindowHandle)
+    $x = [int](($frame.Left + $frame.Right) / 2)
+    $y = [int](($frame.Top + $frame.Bottom) / 2)
+    for ($i = 0; $i -lt 12; $i++) {
+        $box = $element.Current.BoundingRectangle
+        if ($box.Bottom -gt $frame.Bottom - 8) { [Smoke]::Wheel($x, $y, -240) }
+        elseif ($box.Top -lt $frame.Top + 90) { [Smoke]::Wheel($x, $y, 240) }
+        else { return $box }
+        Start-Sleep -Milliseconds 250
+    }
+    $element.Current.BoundingRectangle
+}
+
 function Click-Control($app, $elements, [string]$log, [string]$label, [string]$class, [string]$name, [string]$expect) {
     $element = Find-Control $elements $class $name
     if (-not $element) {
@@ -239,7 +260,7 @@ function Click-Control($app, $elements, [string]$log, [string]$label, [string]$c
         Note "FAIL  $label not found"
         return
     }
-    $box = $element.Current.BoundingRectangle
+    $box = Scroll-Into-View $app $element
     $null = [Smoke]::SetForegroundWindow($app.MainWindowHandle)
     $clicked = Get-Date
     [Smoke]::Click([int]($box.X + $box.Width / 2), [int]($box.Y + $box.Height / 2))
