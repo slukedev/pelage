@@ -17,7 +17,7 @@ use crate::platform::windows::controls::{
 };
 use crate::platform::windows::fallback::{labelled, text_width};
 use crate::platform::windows::surface::Slot;
-use crate::platform::windows::xaml::{changed, report, symbol_icon, weight};
+use crate::platform::windows::xaml::{changed, contain, report, symbol_icon, weight};
 
 /// The text, the icon or both a button shows: an icon-only face keeps its title as the
 /// accessible name and tooltip.
@@ -158,7 +158,9 @@ impl NativeElement for NativeButton {
                     let button = Button::new()?;
                     let events = events.clone();
                     let click = button.cast::<ButtonBase>()?.Click(move |_, _| {
-                        fire(&events, key, NativeValue::None);
+                        contain("button.Click", || {
+                            fire(&events, key, NativeValue::None);
+                        })
                     })?;
                     let (live, element) = Live::new(button, vec![click])?;
                     Ok((Push(live), element))
@@ -175,13 +177,15 @@ impl NativeElement for NativeButton {
                     let events = events.clone();
                     let user = held.clone();
                     let click = button.cast::<ButtonBase>()?.Click(move |sender, _| {
-                        let now = sender
-                            .as_ref()
-                            .and_then(|sender| sender.cast::<ToggleButton>().ok())
-                            .and_then(|toggle| toggle.IsChecked().ok())
-                            .unwrap_or(false);
-                        user.user(now);
-                        user.sent(fire(&events, key, NativeValue::None));
+                        contain("button.Click", || {
+                            let now = sender
+                                .as_ref()
+                                .and_then(|sender| sender.cast::<ToggleButton>().ok())
+                                .and_then(|toggle| toggle.IsChecked().ok())
+                                .unwrap_or(false);
+                            user.user(now);
+                            user.sent(fire(&events, key, NativeValue::None));
+                        })
                     })?;
                     let (live, element) = Live::new(button, vec![click])?;
                     Ok((Toggle(live, held), element))
@@ -237,6 +241,14 @@ fn sync_title(live_control: &winui::bindings::Control, shadow: &mut Option<Strin
     }
 }
 
+/// Fluent's check box and radio button keep 120 epx however short their title; a row of them
+/// sits as tight as its gap, as on macOS.
+fn unpadded(control: &winui::bindings::Control) -> Result<()> {
+    control
+        .cast::<winui::bindings::FrameworkElement>()?
+        .SetMinWidth(0.)
+}
+
 fn titled_layout(
     window: &mut Window,
     cx: &mut App,
@@ -254,6 +266,7 @@ fn titled_layout(
         labelled(title, font as f32, 28.),
         || {
             let control = make()?;
+            unpadded(&control)?;
             control.SetFontSize(font)?;
             control
                 .cast::<ContentControl>()?
@@ -284,6 +297,7 @@ impl NativeElement for NativeCheckbox {
         let slot = super::snapped(slot, window);
         let Some(Check(live, held)) = place(&slot, cx, "CheckBox", |events, key| {
             let checkbox = CheckBox::new()?;
+            unpadded(&checkbox.cast()?)?;
             let held = Held::default();
             let toggle: ToggleButton = checkbox.cast()?;
             let changed_handler = |held: &Held<CheckState>| {
@@ -291,14 +305,17 @@ impl NativeElement for NativeCheckbox {
                 let held = held.clone();
                 move |sender: winui::windows_core::Ref<IInspectable>,
                       _: winui::windows_core::Ref<winui::bindings::RoutedEventArgs>| {
-                    let Some(checkbox) = sender.as_ref().and_then(|s| s.cast::<CheckBox>().ok())
-                    else {
-                        return;
-                    };
-                    let state = read_check(&checkbox);
-                    if held.user(state) {
-                        held.sent(fire(&events, key, NativeValue::Int(raw(state))));
-                    }
+                    contain("checkbox.changed", || {
+                        let Some(checkbox) =
+                            sender.as_ref().and_then(|s| s.cast::<CheckBox>().ok())
+                        else {
+                            return;
+                        };
+                        let state = read_check(&checkbox);
+                        if held.user(state) {
+                            held.sent(fire(&events, key, NativeValue::Int(raw(state))));
+                        }
+                    })
                 }
             };
             let revokers = vec![
@@ -369,15 +386,18 @@ impl NativeElement for NativeRadio {
         let slot = super::snapped(slot, window);
         let Some(Radio(live, held)) = place(&slot, cx, "RadioButton", |events, key| {
             let radio = RadioButton::new()?;
+            unpadded(&radio.cast()?)?;
             // Islands share no group; the app holds the selection, so keep each radio alone.
             radio.SetGroupName(&format!("ng-{key:x}"))?;
             let held = Held::default();
             let user = held.clone();
             let events = events.clone();
             let checked = radio.cast::<ToggleButton>()?.Checked(move |_, _| {
-                if user.user(true) {
-                    user.sent(fire(&events, key, NativeValue::Bool(true)));
-                }
+                contain("button.Checked", || {
+                    if user.user(true) {
+                        user.sent(fire(&events, key, NativeValue::Bool(true)));
+                    }
+                })
             })?;
             let (live, element) = Live::new(radio, vec![checked])?;
             Ok((Radio(live, held), element))
@@ -484,21 +504,23 @@ impl NativeElement for NativeSegmented {
                 let tracking = Rc::new(std::cell::Cell::new(TrackingMode::SelectOne));
                 let (user, mode, events) = (held.clone(), tracking.clone(), events.clone());
                 let changed = bar.SelectionChanged(move |sender, _| {
-                    let Some(bar) = sender.as_ref() else {
-                        return;
-                    };
-                    let picked = selected_index(bar);
-                    if !user.user(picked) {
-                        return;
-                    }
-                    if let Some(index) = picked {
-                        user.sent(fire(&events, key, NativeValue::Int(index as i64)));
-                    }
-                    // A momentary segment shows no selection once it reported.
-                    if mode.get() == TrackingMode::Momentary && picked.is_some() {
-                        user.record(None);
-                        report("segments.clear", user.quiet(|| bar.SetSelectedItem(None)));
-                    }
+                    contain("button.SelectionChanged", || {
+                        let Some(bar) = sender.as_ref() else {
+                            return;
+                        };
+                        let picked = selected_index(bar);
+                        if !user.user(picked) {
+                            return;
+                        }
+                        if let Some(index) = picked {
+                            user.sent(fire(&events, key, NativeValue::Int(index as i64)));
+                        }
+                        // A momentary segment shows no selection once it reported.
+                        if mode.get() == TrackingMode::Momentary && picked.is_some() {
+                            user.record(None);
+                            report("segments.clear", user.quiet(|| bar.SetSelectedItem(None)));
+                        }
+                    })
                 })?;
                 let (live, element) = Live::new(bar, vec![changed])?;
                 Ok((Segments(live, held, tracking), element))
