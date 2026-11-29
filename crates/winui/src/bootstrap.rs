@@ -125,6 +125,7 @@ impl WinUi {
             WindowsXamlManager::InitializeForCurrentThread()
                 .map_err(step("WindowsXamlManager.InitializeForCurrentThread"))?,
         );
+        app::merge_controls(&application)?;
         let exports = Exports::load()?;
         INITIALIZED.set(true);
         Ok(Self {
