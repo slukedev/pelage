@@ -12,13 +12,14 @@ use gpui::{
 use native_gpui::dialogs;
 use native_gpui::sidebar::{NativeSidebar, SidebarMetrics, SidebarOptions};
 use native_gpui::{
-    CheckState, ControlSize, DateElements, LevelStyle, MenuCommand, MenuEntry, MenuSection, Theme,
-    add_menu, extend_menu, install_menus, native_button, native_checkbox, native_color_well,
-    native_combo_box, native_context_menu, native_date_picker, native_label, native_level,
-    native_path_control, native_popup, native_progress, native_radio, native_root, native_rule,
-    native_search_field, native_secure_field, native_segmented, native_slider, native_spinner,
-    native_stepper, native_switch, native_symbol, native_text_field, on_menu_state,
-    replace_about_row, sidebar_group, sidebar_item, window_options,
+    Alert, AlertRole, AlertStyle, CheckState, ControlSize, DateElements, LevelStyle, MenuCommand,
+    MenuEntry, MenuSection, Theme, Toast, add_menu, extend_menu, form_button_row, form_row,
+    form_section, install_menus, native_button, native_checkbox, native_color_well,
+    native_combo_box, native_context_menu, native_date_picker, native_form, native_label,
+    native_level, native_path_control, native_popup, native_progress, native_radio, native_root,
+    native_rule, native_search_field, native_secure_field, native_segmented, native_slider,
+    native_spinner, native_stepper, native_switch, native_symbol, native_text_field, on_menu_state,
+    present_alert, replace_about_row, show_toast, sidebar_group, sidebar_item, window_options,
 };
 
 actions!(gallery, [Reset, ToggleCompact, OpenFile, About]);
@@ -42,9 +43,116 @@ struct Gallery {
     combo: String,
     compact: bool,
     picked: Option<usize>,
+    asked: usize,
+    wifi: bool,
+    band: usize,
+    proxy: String,
+    dns: bool,
+    name: String,
 }
 
 impl Gallery {
+    fn ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.asked += 1;
+        let asked = self.asked;
+        let answer = present_alert(
+            Alert::new("Delete Report?")
+                .message("This can’t be undone.")
+                .button("Delete", AlertRole::Destructive)
+                .button("Cancel", AlertRole::Cancel)
+                .style(AlertStyle::Critical),
+            window,
+            cx,
+        );
+        cx.spawn(async move |_, _| {
+            log::info!("gallery: alert {asked} -> {:?}", answer.await);
+        })
+        .detach();
+    }
+
+    fn forms(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        div().p_6().child(
+            native_form("settings")
+                .section(
+                    form_section()
+                        .title("Network")
+                        .row(
+                            form_row("wifi", "Wi-Fi")
+                                .subtitle("Connect to nearby networks")
+                                .icon("wifi")
+                                .switch(
+                                    self.wifi,
+                                    cx.listener(|this, on: &bool, _, cx| {
+                                        log::info!("gallery: form wifi {on}");
+                                        this.wifi = *on;
+                                        cx.notify();
+                                    }),
+                                ),
+                        )
+                        .row(
+                            form_row("band", "Band")
+                                .icon("antenna.radiowaves.left.and.right")
+                                .popup(
+                                    ["Automatic", "2.4 GHz", "5 GHz"],
+                                    self.band,
+                                    cx.listener(|this, index: &usize, _, cx| {
+                                        this.band = *index;
+                                        cx.notify();
+                                    }),
+                                ),
+                        )
+                        .row(
+                            form_row("advanced", "Advanced")
+                                .subtitle("Proxy and DNS")
+                                .icon("gearshape")
+                                .expander(
+                                    vec![
+                                        form_row("proxy", "Proxy").entry(
+                                            self.proxy.clone(),
+                                            cx.listener(|this, text: &String, _, cx| {
+                                                this.proxy.clone_from(text);
+                                                cx.notify();
+                                            }),
+                                        ),
+                                        form_row("dns", "Encrypted DNS").switch(
+                                            self.dns,
+                                            cx.listener(|this, on: &bool, _, cx| {
+                                                this.dns = *on;
+                                                cx.notify();
+                                            }),
+                                        ),
+                                    ],
+                                    true,
+                                ),
+                        ),
+                )
+                .section(
+                    form_section()
+                        .title("Account")
+                        .description("Signed in on this device")
+                        .row(form_row("name", "Name").icon("person").entry(
+                            self.name.clone(),
+                            cx.listener(|this, text: &String, _, cx| {
+                                this.name.clone_from(text);
+                                cx.notify();
+                            }),
+                        ))
+                        .row(
+                            form_row("devices", "Devices")
+                                .subtitle("3 signed in")
+                                .icon("laptopcomputer")
+                                .on_activate(|_, _, _| log::info!("gallery: form devices")),
+                        )
+                        .row(
+                            form_button_row("sign-out", "Sign Out", |_, _, _| {
+                                log::info!("gallery: form sign out")
+                            })
+                            .destructive(),
+                        ),
+                ),
+        )
+    }
+
     fn row(&self, name: &'static str) -> gpui::Div {
         div()
             .flex()
@@ -71,8 +179,24 @@ impl Gallery {
                         }),
                     ))
                     .child(native_button("cancel", "Cancel"))
-                    .child(native_button("trash", "Delete").symbol("trash"))
+                    .child(native_button("trash", "Trash").symbol("trash"))
                     .child(native_button("archive", "Archive").enabled(false)),
+            )
+            .child(
+                self.row("Feedback")
+                    .child(
+                        native_button("ask", "Delete…")
+                            .on_click(cx.listener(|this, _, window, cx| this.ask(window, cx))),
+                    )
+                    .child(native_button("notify", "Notify").on_click(|_, window, cx| {
+                        show_toast(
+                            Toast::new("Report Moved to Archive").action("Undo", |_, _| {
+                                log::info!("gallery: toast undo");
+                            }),
+                            window,
+                            cx,
+                        );
+                    })),
             )
             .child(
                 self.row("Toggles")
@@ -315,7 +439,13 @@ impl Render for Gallery {
                         .id("scroll")
                         .size_full()
                         .overflow_y_scroll()
-                        .child(self.controls(cx)),
+                        .map(|scroll| {
+                            if self.page == "forms" {
+                                scroll.child(self.forms(cx).into_any_element())
+                            } else {
+                                scroll.child(self.controls(cx).into_any_element())
+                            }
+                        }),
                 ),
         )
     }
@@ -445,6 +575,7 @@ fn main() {
                         sidebar_group("more", "More").children([
                             sidebar_item("pickers", "Pickers").symbol("calendar"),
                             sidebar_item("text", "Text").symbol("textformat"),
+                            sidebar_item("forms", "Forms").symbol("list.bullet"),
                         ]),
                     ]);
                     sidebar.set_selected(Some("buttons"));
@@ -467,6 +598,12 @@ fn main() {
                         combo: "Medium".into(),
                         compact: false,
                         picked: None,
+                        asked: 0,
+                        wifi: true,
+                        band: 0,
+                        proxy: String::new(),
+                        dns: true,
+                        name: "Alex".into(),
                     });
                     let weak = gallery.downgrade();
                     sidebar.on_settings(|_, _| log::info!("gallery: settings"));
