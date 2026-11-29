@@ -358,14 +358,6 @@ impl Shared {
             .ok();
         report("measure.clear", children.Clear());
         let size = size?;
-        log::info!(
-            "NGDIAG measured {}x{} at scale {:?}",
-            size.width,
-            size.height,
-            root.cast::<UIElement>()
-                .and_then(|root| root.XamlRoot())
-                .and_then(|root| root.RasterizationScale())
-        );
         // Every hosted control has an extent; an empty one means XAML did not lay it out yet.
         (size.width.is_finite() && size.height.is_finite() && size.width >= 1. && size.height >= 1.)
             .then_some((size.width, size.height))
@@ -482,12 +474,10 @@ impl Surface for IslandSurface {
             cx: window.to_async(cx),
             this: this.clone(),
         });
-        log::info!("NGDIAG surface apply_frame");
         window::apply_frame(shared.hwnd(), Theme::global(cx).appearance);
         window
             .observe_window_appearance(|window, cx| theme::follow(window, cx))
             .detach();
-        log::info!("NGDIAG surface apply_frame done");
         SURFACES.with_borrow_mut(|surfaces| {
             surfaces.retain(|_, surface| surface.strong_count() > 0);
             surfaces.insert(hwnd, Rc::downgrade(&shared));
@@ -737,7 +727,6 @@ pub(crate) fn measured(
                 return None;
             }
             let element = build().map_err(|error| report(class, Err(error))).ok()?;
-            log::info!("NGDIAG measuring {class}");
             let Some(size) = host.inspect(|surface, _| surface.shared.measure(&element)) else {
                 // A template can land a frame late; measure again next frame, a few times at most.
                 MISSES.with_borrow_mut(|misses| *misses.entry(key).or_default() += 1);

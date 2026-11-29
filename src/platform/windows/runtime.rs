@@ -27,16 +27,13 @@ pub(crate) fn ensure(cx: &mut App) -> bool {
     if let Some(runtime) = cx.try_global::<Runtime>() {
         return runtime.winui.is_some();
     }
-    log::info!("NGDIAG ensure");
     theme::watch(cx);
-    log::info!("NGDIAG theme watched");
     let options = winui::Options {
         deployment: DEPLOYMENT,
         show_install_prompt: false,
     };
     let winui = match winui::WinUi::init(options) {
         Ok(winui) => {
-            log::info!("NGDIAG winui ready");
             install_message_filter(cx);
             Some(ManuallyDrop::new(winui))
         }

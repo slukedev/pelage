@@ -58,7 +58,7 @@ impl Gallery {
             .flex_col()
             .gap_1()
             .p_6()
-            .max_w(px(720.))
+            .max_w(px(800.))
             .child(
                 self.row("Buttons")
                     .child(native_button("save", "Save").default_button(true).on_click(
@@ -366,7 +366,6 @@ fn main() {
                     ..window_options()
                 },
                 |window, cx| {
-                    log::info!("NGDIAG window built");
                     let sidebar = NativeSidebar::install(window, cx, SidebarOptions::default());
                     sidebar.update(&[
                         sidebar_group("controls", "Controls").children([

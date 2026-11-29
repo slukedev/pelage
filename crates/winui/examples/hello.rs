@@ -96,7 +96,6 @@ mod app {
             }
         })?;
         island.set_content(&button)?;
-        island.fill_parent()?;
         island.move_and_resize(client_rect(hwnd))?;
         island.show()?;
         ISLAND.with_borrow_mut(|slot| *slot = Some(island));
