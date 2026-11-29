@@ -4,7 +4,7 @@ WinUI 3 bindings for hosting XAML controls in a foreign Win32 window, generated 
 Windows App SDK 2.7.0 with `windows-bindgen` 0.100. `lib` is `winui`; it compiles to nothing off
 Windows.
 
-- `WinUi::init` starts the runtime on the UI thread: COM (STA), the bootstrapper, a
+- `WinUi::init` starts the runtime on the UI thread: OLE (STA), the bootstrapper, a
   `DispatcherQueue`, the XAML `Application` with `XamlControlsResources`, and XAML itself.
 - `Island` is one `DesktopWindowXamlSource` in a parent HWND: place, show, hide, z-order and focus.
 - `pre_translate` must see every message of the UI thread before it is translated.
@@ -22,6 +22,15 @@ A missing runtime or bootstrapper is an `Error` naming what to install; nothing 
 with `LoadLibraryExW`: the bootstrapper from the application directory only, the runtime's own
 exports from the application directory, System32 and the framework package directory the
 bootstrapper registered, never the current directory or `PATH`.
+
+## Application manifest
+
+An island host's executable needs an application manifest declaring Windows 10 and later in
+`supportedOS`, per-monitor v2 DPI awareness and Common Controls 6. Without one Windows runs it in
+Windows 8 compatibility mode and XAML fails fast (`0xC0000409`) as the island starts. A GPUI app
+gets one from GPUI's default `windows-manifest` feature; this crate's examples embed
+`resources/host.manifest` through `build.rs`. Any other host embeds the same at link time
+(`/MANIFEST:EMBED /MANIFESTINPUT:host.manifest` with MSVC's linker).
 
 ## Regenerating
 

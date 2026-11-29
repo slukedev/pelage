@@ -1,12 +1,11 @@
 //! Windows App SDK initialization and teardown for an unpackaged host.
 
 use crate::bindings::{
-    APPMODEL_ERROR_NO_PACKAGE, Application, COINIT_APARTMENTTHREADED, CoInitializeEx,
-    CoUninitialize, DispatcherQueueController, FreeLibrary, GetCurrentPackageFullName,
-    GetProcAddress, HMODULE, HWND, IClosable, IDispatcherQueueController2,
-    LOAD_LIBRARY_SEARCH_APPLICATION_DIR, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LoadLibraryExW, MSG,
-    PACKAGE_VERSION, PACKAGE_VERSION_0, RPC_E_CHANGED_MODE,
-    STATEREPOSITORY_E_DEPENDENCY_NOT_RESOLVED, WindowId, WindowsXamlManager,
+    APPMODEL_ERROR_NO_PACKAGE, Application, DispatcherQueueController, FreeLibrary,
+    GetCurrentPackageFullName, GetProcAddress, HMODULE, HWND, IClosable,
+    IDispatcherQueueController2, LOAD_LIBRARY_SEARCH_APPLICATION_DIR,
+    LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LoadLibraryExW, MSG, PACKAGE_VERSION, PACKAGE_VERSION_0,
+    RPC_E_CHANGED_MODE, STATEREPOSITORY_E_DEPENDENCY_NOT_RESOLVED, WindowId, WindowsXamlManager,
 };
 use crate::{Error, Result, app};
 use core::ffi::CStr;
@@ -257,14 +256,21 @@ impl Drop for Library {
     }
 }
 
+const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x800;
+
+windows_core::link!("ole32.dll" "system" fn OleInitialize(pvreserved : *const c_void) -> HRESULT);
+windows_core::link!("ole32.dll" "system" fn OleUninitialize());
+
+/// OLE in a single-threaded apartment, as GPUI starts it: XAML's clipboard and drag and drop need
+/// OLE, not only COM.
 struct Com {
     uninitialize: bool,
 }
 
 impl Com {
     fn init() -> Result<Self> {
-        // SAFETY: plain COM initialization of the calling thread.
-        let hr = unsafe { CoInitializeEx(core::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
+        // SAFETY: plain OLE initialization of the calling thread; it enters an STA.
+        let hr = unsafe { OleInitialize(core::ptr::null()) };
         if hr == RPC_E_CHANGED_MODE {
             return Err(Error::NotSta);
         }
@@ -277,8 +283,8 @@ impl Com {
 impl Drop for Com {
     fn drop(&mut self) {
         if self.uninitialize {
-            // SAFETY: balances the successful CoInitializeEx in `init`.
-            unsafe { CoUninitialize() };
+            // SAFETY: balances the successful OleInitialize in `init`.
+            unsafe { OleUninitialize() };
         }
     }
 }
@@ -291,9 +297,10 @@ struct Bootstrap {
 impl Bootstrap {
     fn init(show_install_prompt: bool) -> Result<Self> {
         const DLL: &str = "Microsoft.WindowsAppRuntime.Bootstrap.dll";
+        // The bootstrapper comes from the application directory; its own imports from System32.
         let library = Library::load(
             w!("Microsoft.WindowsAppRuntime.Bootstrap.dll"),
-            LOAD_LIBRARY_SEARCH_APPLICATION_DIR as u32,
+            (LOAD_LIBRARY_SEARCH_APPLICATION_DIR as u32) | LOAD_LIBRARY_SEARCH_SYSTEM32,
         )
         .map_err(Error::BootstrapDllMissing)?;
         let initialize = library.symbol(DLL, c"MddBootstrapInitialize2")?;

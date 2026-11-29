@@ -24,10 +24,10 @@ mod app {
         DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DispatchMessageW,
-        GetClientRect, GetMessageW, IDC_ARROW, LoadCursorW, MSG, PostQuitMessage, RegisterClassW,
-        SW_SHOW, ShowWindow, TranslateMessage, WM_DESTROY, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN,
-        WS_OVERLAPPEDWINDOW,
+        CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
+        DispatchMessageW, GetClientRect, GetMessageW, IDC_ARROW, LoadCursorW, MSG, PostQuitMessage,
+        RegisterClassW, SW_SHOW, ShowWindow, TranslateMessage, WM_CLOSE, WM_DESTROY, WM_SIZE,
+        WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
     };
     use windows::core::w;
     use windows_core::{EventRevoker, Interface};
@@ -153,6 +153,17 @@ mod app {
                         let _ = island.move_and_resize(client_rect(hwnd));
                     }
                 });
+                LRESULT(0)
+            }
+            WM_CLOSE => {
+                // An island closes while its parent window still exists.
+                if let Some(island) = ISLAND.with_borrow_mut(Option::take)
+                    && let Err(error) = island.close()
+                {
+                    eprintln!("hello: closing the island: {error}");
+                }
+                // SAFETY: `hwnd` is this window, destroyed once on its own thread.
+                let _ = unsafe { DestroyWindow(hwnd) };
                 LRESULT(0)
             }
             WM_DESTROY => {
