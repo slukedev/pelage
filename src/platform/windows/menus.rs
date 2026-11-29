@@ -29,6 +29,7 @@ use crate::core::menu::{Fill, MenuCommand, MenuSection, TextCommand};
 use crate::core::value::CheckState;
 use crate::platform::windows::accel::Accelerator;
 use crate::platform::windows::controls::{Live, NativeElement, Shared, place};
+use crate::platform::windows::sidebar::NativeSidebar;
 use crate::platform::windows::surface::{Slot, WinHost, key_held, measured, surface_for};
 use crate::platform::windows::xaml::{changed, report};
 
@@ -178,12 +179,15 @@ fn stock_edit() -> Vec<Rc<Row>> {
     ]
 }
 
-/// File, Edit, View and Help, with Exit and the text editing rows. Call it once at startup.
-pub fn install_menus(_: &mut App) {
+/// File, Edit, View and Help, with Exit, the text editing rows and Show Sidebar. Call it once at
+/// startup.
+pub fn install_menus(cx: &mut App) {
+    let mut first = false;
     changed_bar(|bar| {
         if bar.menus.iter().any(|menu| menu.section.is_some()) {
             return;
         }
+        first = true;
         let menu = |section: MenuSection, rows| Menu {
             title: section_title(section).into(),
             section: Some(section),
@@ -193,13 +197,31 @@ pub fn install_menus(_: &mut App) {
         let mut stock = vec![
             menu(MenuSection::File, vec![exit]),
             menu(MenuSection::Edit, stock_edit()),
-            menu(MenuSection::View, Vec::new()),
+            menu(
+                MenuSection::View,
+                rows([MenuCommand::new("Show Sidebar", ToggleSidebar)]),
+            ),
             menu(MenuSection::Help, Vec::new()),
         ];
         stock.append(&mut bar.menus);
         bar.menus = stock;
     });
+    if first {
+        cx.on_action(|_: &ToggleSidebar, cx| {
+            if let Some(window) = cx.active_window() {
+                window
+                    .update(cx, |_, window, cx| {
+                        if let Some(sidebar) = NativeSidebar::get(window, cx) {
+                            sidebar.toggle();
+                        }
+                    })
+                    .ok();
+            }
+        });
+    }
 }
+
+gpui::actions!(native_gpui, [ToggleSidebar]);
 
 pub fn add_menu(title: &str, commands: impl IntoIterator<Item = MenuCommand>) {
     let rows = rows(commands);

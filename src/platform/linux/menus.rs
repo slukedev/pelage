@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use gpui::{Action, App, KeyBinding, SharedString, Window};
 
+use super::chrome::sidebar::NativeSidebar;
 use super::controls::menu::Row;
 use crate::core::menu::{MenuCommand, MenuSection};
 use crate::core::value::CheckState;
@@ -52,7 +53,8 @@ fn section_title(section: MenuSection) -> &'static str {
     }
 }
 
-/// Sets up the stock sections and the bindings every GNOME app has: Ctrl+Q quits, Ctrl+W closes.
+/// Sets up the stock sections and the bindings every GNOME app has: Ctrl+Q quits, Ctrl+W closes,
+/// and F9 shows or hides the sidebar, as View's Show Sidebar row does; `native_root` handles it.
 pub fn install_menus(cx: &mut App) {
     let first = MENUS.with(|menus| {
         let mut menus = menus.borrow_mut();
@@ -64,7 +66,11 @@ pub fn install_menus(cx: &mut App) {
                 .map(|&section| Menu {
                     title: section_title(section).into(),
                     section: Some(section),
-                    commands: Vec::new(),
+                    commands: if section == MenuSection::View {
+                        vec![MenuCommand::new("Show Sidebar", ToggleSidebar).key("f9")]
+                    } else {
+                        Vec::new()
+                    },
                 })
                 .collect();
         }
@@ -87,7 +93,7 @@ pub fn install_menus(cx: &mut App) {
     bind_all(cx);
 }
 
-gpui::actions!(native_gpui, [Quit, CloseWindow]);
+gpui::actions!(native_gpui, [Quit, CloseWindow, ToggleSidebar]);
 
 pub fn add_menu(title: &str, commands: impl IntoIterator<Item = MenuCommand>) {
     let commands = commands.into_iter().collect();
@@ -249,14 +255,23 @@ fn collect_bindings(commands: &[MenuCommand], seen: &mut Vec<String>, out: &mut 
 }
 
 /// Whether the primary menu has anything to show.
-pub(crate) fn has_primary_menu() -> bool {
+pub(crate) fn has_primary_menu(window: &Window, cx: &App) -> bool {
+    let sidebar = NativeSidebar::get(window, cx).is_some();
     MENUS.with(|menus| {
         let menus = menus.borrow();
         menus.about.is_some()
             || menus
                 .menus
                 .iter()
-                .any(|m| m.section != Some(MenuSection::Edit) && !m.commands.is_empty())
+                .filter(|m| m.section != Some(MenuSection::Edit))
+                .flat_map(|m| &m.commands)
+                .any(|c| {
+                    sidebar
+                        || !c
+                            .action
+                            .as_ref()
+                            .is_some_and(|a| a.as_any().is::<ToggleSidebar>())
+                })
     })
 }
 
@@ -327,8 +342,19 @@ fn command_rows(
             }
             continue;
         }
+        let sidebar = command
+            .action
+            .as_ref()
+            .filter(|action| action.as_any().is::<ToggleSidebar>())
+            .map(|_| NativeSidebar::get(window, cx));
+        if let Some(None) = sidebar {
+            continue;
+        }
         let mut row = Row {
-            title: command.title.clone().into(),
+            title: match &sidebar {
+                Some(Some(sidebar)) if !sidebar.is_collapsed() => "Hide Sidebar".into(),
+                _ => command.title.clone().into(),
+            },
             enabled: true,
             checked: command.checked,
             accel: command

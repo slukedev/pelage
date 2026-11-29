@@ -165,8 +165,8 @@ impl ComposedElement for NativeRoot {
         } else {
             p.headerbar_backdrop
         };
-        let primary =
-            menus::has_primary_menu().then(|| primary_menu_button(&state, &p, window, cx));
+        let primary = menus::has_primary_menu(window, cx)
+            .then(|| primary_menu_button(&state, &p, window, cx));
         let menu_panel = state.read(cx).menu.as_ref().map(|menu| {
             let entity = state.clone();
             let pick: Pick = Rc::new(move |row: &Row, window, cx| {
@@ -348,6 +348,7 @@ impl ComposedElement for NativeRoot {
         };
 
         let default_window = window_id;
+        let toggle = NativeSidebar::get(window, cx);
         let content = div()
             .id(self.id.clone())
             .key_context("NativeRoot")
@@ -386,6 +387,12 @@ impl ComposedElement for NativeRoot {
                     cx.stop_propagation();
                     handler(NativeValue::None, window, cx);
                 }
+            })
+            .when_some(toggle, |this, sidebar| {
+                this.on_action(move |_: &menus::ToggleSidebar, window, _| {
+                    sidebar.toggle();
+                    window.refresh();
+                })
             })
             .children(header)
             .children(header_line)

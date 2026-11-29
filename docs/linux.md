@@ -10,7 +10,7 @@ reaches the desktop through xdg-desktop-portal. Values and sources are in
 ```rust
 gpui_platform::application().run(|cx| {
     native_gpui::tokens::init(cx);     // theme feed: portal settings into `Theme`
-    native_gpui::install_menus(cx);    // primary menu, Ctrl+Q, Ctrl+W
+    native_gpui::install_menus(cx);    // primary menu, Ctrl+Q, Ctrl+W, F9
     cx.open_window(native_gpui::window_options(), |window, cx| { /* ... */ });
 });
 ```
@@ -29,7 +29,7 @@ backends without naming them.
 | Controls | GPUI-drawn `GtkButton`, check and radio, `AdwToggleGroup`, `GtkSwitch`, `GtkScale`, `GtkSpinButton`, `GtkEntry` (password, search, combo), dropdown, popover menus, `GtkProgressBar`, `AdwSpinner`, `GtkLevelBar`, overlay scroll bars, Nautilus path bar, `GtkCalendar` popover, colour palette |
 | Text | Real editing on GPUI's input handler: IME composition, clipboard and primary selection, word movement, undo, password peek |
 | Window | Client-side decorations with an Adwaita header bar on GNOME (`button-layout` decides the controls); server-side on KDE |
-| Menus | One primary menu at the header bar's end; About last; chords bound with Ctrl for ⌘ |
+| Menus | One primary menu at the header bar's end; About last; chords bound with Ctrl for ⌘; Show Sidebar (F9) in a window with a sidebar |
 | Sidebar | `AdwNavigationSplitView`-style pane: neutral selection, sections, badges, disclosure, drag to resize, overlay below 400 px |
 | Dialogs | `native_gpui::dialogs`: FileChooser, OpenURI (`http`, `https`, `mailto` only), Screenshot `PickColor` |
 | Icons | Symbolic icons from the user's icon theme by freedesktop name; SF Symbol names used by the API are mapped. The controls' own glyphs (check, arrows, window controls, search, clear) are drawn in code |

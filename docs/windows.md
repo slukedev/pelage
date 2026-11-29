@@ -36,7 +36,7 @@ nothing, and the log says once what to install.
 | `native_context_menu` | `MenuFlyout` at the pointer, with accelerator text |
 | `native_color_well`, `native_date_picker`, `native_path_control` | a swatch `Button` opening a `ColorPicker`, `CalendarDatePicker` and `TimePicker`, `BreadcrumbBar` |
 | `native_label`, `native_rule`, `native_image` | drawn by GPUI with DirectWrite, Fluent colours and Segoe Fluent Icons; an island each would cost a child window for text GPUI already draws the same |
-| menus | a `MenuBar` atop the window content; chords are GPUI key bindings, `cmd` read as Ctrl |
+| menus | a `MenuBar` atop the window content; chords are GPUI key bindings, `cmd` read as Ctrl; View has Show Sidebar |
 | `NativeSidebar` | `NavigationView` on the left; collapsing leaves the compact icon rail |
 | `window_options()` | Mica on build 22621+, opaque below; caption colour follows `Theme`; rounded corners |
 | `dialogs` | `IFileOpenDialog` / `IFileSaveDialog` on a dedicated STA thread owned by the window |
