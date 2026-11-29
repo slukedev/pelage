@@ -1,5 +1,6 @@
-# Runs the cross-platform gallery on each page in light and dark, screenshots its window, and
-# clicks the targets every platform's gallery keeps, checking the app's log that each handler fired.
+# Runs the cross-platform gallery on each page in light and dark, screenshots its window, clicks
+# the targets every platform's gallery keeps, checking the app's log that each handler fired, and
+# opens an alert and a toast.
 # usage: scripts/windows/gallery.ps1 -Exe <path to gallery.exe> [-Out shots] [-Seconds 6]
 param(
     [Parameter(Mandatory)][string]$Exe,
@@ -16,6 +17,33 @@ $report = Join-Path $Out "gallery-report.txt"
 Set-Content -Path $report -Value "smoke of $(Split-Path -Leaf $Exe)"
 Grow-Screen
 
+# Show Alert opens "Delete Draft?", whose Cancel answers 0; Show Toast shows "Backup finished".
+function Check-Feedback($app, [string]$name, [string]$log, [bool]$strict) {
+    $elements = Dump-Tree $app (Join-Path $Out "$name.uia.txt")
+    $ask = Find-Control $elements "" "Show Alert…"
+    if (-not $ask) { $failures.Add("$name has no Show Alert row"); return }
+    Click-Element $ask
+    $dialog = Find-Anywhere $app.Id "Delete Draft?"
+    if (-not $dialog) { $failures.Add("$name showed no alert"); return }
+    Start-Sleep -Milliseconds 700
+    Save-Shots $app "gallery-$name-alert"
+    $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, "Cancel")
+    $cancel = $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+    if ($cancel) { Click-Element $cancel } else { [Smoke]::Key(0x1B) }
+    if (Wait-Log $log "gallery: alert Delete Draft -> Some(0)" 4000) {
+        Note "ok    $name alert answered Cancel"
+    } elseif ($strict) {
+        $failures.Add("$name alert's Cancel did not answer 0")
+    }
+    Start-Sleep -Milliseconds 600
+    $toast = Find-Control $elements "" "Show Toast"
+    if (-not $toast) { $failures.Add("$name has no Show Toast row"); return }
+    Click-Element $toast
+    Start-Sleep -Milliseconds 800
+    Save-Shots $app "gallery-$name-toast"
+    if (Find-Anywhere $app.Id "Backup finished") { Note "ok    $name toast shown" } elseif ($strict) { $failures.Add("$name toast not in the UIA tree") }
+}
+
 $pages = "Controls", "Text", "Pickers", "Menus", "Lists", "Dialogs", "Motion", "Theme"
 $runs = [System.Collections.Generic.List[string]]::new()
 foreach ($appearance in "light", "dark") {
@@ -27,21 +55,19 @@ foreach ($appearance in "light", "dark") {
         $runs.Add($name)
         if ($app -and $app.MainWindowHandle -ne [IntPtr]::Zero) {
             Save-Shots $app "gallery-$name"
+            $log = Join-Path $Out "$name.stderr.log"
             if ($page -eq "Controls" -and $appearance -eq "light") {
-                $log = Join-Path $Out "$name.stderr.log"
                 $elements = Dump-Tree $app (Join-Path $Out "$name.uia.txt")
-                # Each target is in the reworked gallery; until then a missing one is noted, not failed.
-                foreach ($target in @(
-                        @("Back Up button", "Button", "Back Up", "gallery: backup started"),
-                        @("Notifications switch", "ToggleSwitch", "Notifications", "gallery: switch Notifications ->"),
-                        @("Reminders check", "CheckBox", "Reminders", "gallery: check Reminders ->"),
-                        @("Text page", "NavigationViewItem", "Text", "gallery: page Text"))) {
-                    if (Find-Control $elements $target[1] $target[2]) {
-                        Click-Control $app $elements $log $target[0] $target[1] $target[2] $target[3]
-                    } else {
-                        Note "skip  $($target[0]): not in this gallery yet"
-                    }
-                }
+                # Reminders first: turning Notifications off disables it.
+                Click-Control $app $elements $log "Reminders row" "" "Reminders" "gallery: check Reminders ->"
+                Click-Control $app $elements $log "Notifications row" "" "Notifications" "gallery: switch Notifications ->"
+                Click-Control $app $elements $log "Back Up row" "" "Back Up" "gallery: backup started"
+                Start-Sleep -Milliseconds 400
+                Save-Shots $app "gallery-$name-clicked"
+                Click-Control $app $elements $log "Text page" "NavigationViewItem" "Text" "gallery: page Text"
+            }
+            if ($page -eq "Motion") {
+                Check-Feedback $app $name $log ($appearance -eq "light")
             }
         }
         Stop-App $app $name
