@@ -147,6 +147,7 @@ pub(crate) fn present_alert(
                 .map_err(|error| report("alert.show", Err(error)))
                 .ok()?;
             // The dialog opens a tick after ShowAsync, and focuses its first button then.
+            log::info!("ngdiag: dialog shown");
             overlay.take_focus();
             for wait in [50, 250] {
                 cx.background_executor()
@@ -479,7 +480,7 @@ const CHEVRON_DOWN: &str = "\u{E70D}";
 const CHEVRON_UP: &str = "\u{E70E}";
 
 /// The Windows 11 Settings page, as the Community Toolkit's `SettingsCard` and `SettingsExpander`
-/// draw it, up to 1000 epx wide.
+/// draw it, up to 1000 epx wide inside a NavigationView page's 36 epx margins.
 impl ComposedElement for NativeForm {
     fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
         let ink = Rc::new(ink(cx));
@@ -489,11 +490,17 @@ impl ComposedElement for NativeForm {
             .flex()
             .justify_center()
             .child(
-                div().w_full().max_w(px(1000.)).flex().flex_col().children(
-                    sections.into_iter().enumerate().map(|(index, section)| {
+                div()
+                    .w_full()
+                    .max_w(px(1000.))
+                    .px(px(36.))
+                    .pt(px(24.))
+                    .pb(px(36.))
+                    .flex()
+                    .flex_col()
+                    .children(sections.into_iter().enumerate().map(|(index, section)| {
                         render_section(section, index == 0, &ink, window, cx)
-                    }),
-                ),
+                    })),
             )
             .into_any_element()
     }

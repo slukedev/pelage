@@ -164,7 +164,15 @@ impl NativeRoot {
                     .min_h_0()
                     .children(layer)
                     .child(div().size_full().child(content))
-                    .child(toast_layer()),
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .right_0()
+                            .left(left.unwrap_or_default())
+                            .child(toast_layer()),
+                    ),
             )
             .into_any_element()
     }

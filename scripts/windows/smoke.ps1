@@ -112,7 +112,14 @@ function Check-Alert($app, [string]$log) {
     if (Wait-Log $log "gallery: alert 1 -> Some(1)" 4000) { Note "ok    the alert's Cancel answered its index" } else { $failures.Add("Cancel did not answer 1") }
 
     Start-Sleep -Milliseconds 600
-    if (Open-Alert $app $delete) { [Smoke]::Key(0x1B) }
+    if (Open-Alert $app $delete) {
+        $null = [Smoke]::Activate($app.MainWindowHandle)
+        Start-Sleep -Milliseconds 300
+        Save-Shots $app "windows-alert-2"
+        [Smoke]::Key(0x1B)
+        Start-Sleep -Milliseconds 500
+        Save-Shots $app "windows-alert-escaped"
+    } else { Note "the second alert did not show" }
     if (Wait-Log $log "gallery: alert 2 -> Some(1)" 4000) { Note "ok    Escape answered Cancel" } else { $failures.Add("Escape did not answer Cancel") }
 
     Start-Sleep -Milliseconds 600

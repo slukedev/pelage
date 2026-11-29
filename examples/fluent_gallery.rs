@@ -71,7 +71,7 @@ impl Gallery {
     }
 
     fn forms(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        div().p_6().child(
+        div().child(
             native_form("settings")
                 .section(
                     form_section()

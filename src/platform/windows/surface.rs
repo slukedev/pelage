@@ -885,6 +885,9 @@ pub(crate) fn modal_keys(msg: &MSG) -> bool {
     if !matches!(msg.message, WM_KEYDOWN | WM_KEYUP | WM_CHAR) {
         return false;
     }
+    if msg.message == WM_KEYDOWN && msg.wParam.0 == usize::from(VK_ESCAPE.0) {
+        log::info!("ngdiag: escape to {:?}", msg.hwnd);
+    }
     // SAFETY: GetAncestor only reads the window tree; a stale handle yields null.
     let root = unsafe { GetAncestor(msg.hwnd, GA_ROOT) };
     let Some(shared) = surface_for(root.0 as isize) else {
@@ -894,8 +897,10 @@ pub(crate) fn modal_keys(msg: &MSG) -> bool {
         return false;
     };
     if top.holds(msg.hwnd) {
+        log::info!("ngdiag: key in overlay");
         return false;
     }
+    log::info!("ngdiag: key held from {:?}", msg.hwnd);
     if msg.message == WM_KEYDOWN {
         let key = VIRTUAL_KEY(msg.wParam.0 as u16);
         let on_key = top.on_key.borrow().clone();
