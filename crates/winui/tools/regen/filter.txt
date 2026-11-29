@@ -298,3 +298,8 @@ Microsoft::UI::Xaml::Controls::Primitives::TickPlacement
 Microsoft::UI::Xaml::Controls::SelectorBar::{CreateInstance}
 Microsoft::UI::Xaml::Controls::SelectorBarItem::{CreateInstance}
 Microsoft::UI::Xaml::IUIElement::{add_PreviewKeyDown, remove_PreviewKeyDown}
+Microsoft::UI::Xaml::Automation::Peers::AutomationPeer::{}
+Microsoft::UI::Xaml::Automation::Peers::IAutomationPeer::{RaiseNotificationEvent}
+Microsoft::UI::Xaml::Automation::Peers::FrameworkElementAutomationPeer::{CreatePeerForElement}
+Microsoft::UI::Xaml::Controls::IInfoBar::{put_ActionButton, put_IsIconVisible, add_CloseButtonClick, remove_CloseButtonClick}
+Microsoft::UI::Xaml::IUIElement::{add_PointerEntered, remove_PointerEntered, add_PointerExited, remove_PointerExited}
