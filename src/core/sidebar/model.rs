@@ -4,12 +4,12 @@ use std::hash::{Hash, Hasher};
 
 use gpui::SharedString;
 
+use crate::core::value::hash_of;
+
 use super::{SidebarIcon, SidebarItem};
 
 fn key_of(id: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    id.hash(&mut hasher);
-    hasher.finish()
+    hash_of(id)
 }
 
 pub(crate) struct Node {

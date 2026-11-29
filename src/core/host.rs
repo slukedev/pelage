@@ -252,10 +252,9 @@ impl<S: Surface> Host<S> {
         new: impl FnOnce(&S) -> (T, S::View),
     ) -> T {
         let state = &mut *self.0.borrow_mut();
-        let visible = bounds.intersect(&mask);
-        let clip_frame = visible;
-        let view_frame = bounds - visible.origin;
-        let hidden = visible.is_empty();
+        let clip_frame = bounds.intersect(&mask);
+        let view_frame = bounds - clip_frame.origin;
+        let hidden = clip_frame.is_empty();
 
         let rebuild = state.slots.get(&key).is_some_and(|slot| {
             slot.layer != layer

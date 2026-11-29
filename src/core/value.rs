@@ -7,10 +7,7 @@ use std::sync::Arc;
 use gpui::{App, GlobalElementId, Img, Pixels, RenderImage, Size, Styled, Window, img};
 
 pub fn element_key(id: Option<&GlobalElementId>) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    id.expect("native components always return an ElementId")
-        .hash(&mut hasher);
-    hasher.finish()
+    hash_of(id.expect("native components always return an ElementId"))
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
