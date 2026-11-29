@@ -1,8 +1,20 @@
 #!/usr/bin/env bash
-# The gate: both feature configs build, formatting, unit tests, the in-process probes, docs, the
-# public surface, and zero warnings. Opens a few small unfocused windows; needs an unlocked session.
+# shellcheck disable=SC2317 # step runs these functions indirectly
+# The gate, per host OS. Every OS: examples build, formatting, unit tests, docs and zero warnings.
+#   macOS:   both feature configs, the in-process probes and the public surface. Opens a few small
+#            unfocused windows; needs an unlocked session.
+#   Linux:   clippy, and the showcase example screenshotted under Xvfb (scripts/linux/smoke.sh).
+#   Windows: clippy (run from Git Bash). The WinUI smoke runs in CI, where the runtime is installed.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
+
+case $(uname -s) in
+  Darwin) os=macos ;;
+  Linux) os=linux ;;
+  MINGW* | MSYS* | CYGWIN*) os=windows ;;
+  *) printf 'check: unsupported host %s\n' "$(uname -s)" >&2; exit 2 ;;
+esac
+printf 'host: %s\n' "$os"
 
 fail=0
 step() {
@@ -18,9 +30,6 @@ step() {
   fi
 }
 
-step 'build (default features)'     cargo build --release --examples
-step 'build (private-api)'          cargo build --release --examples --features private-api
-
 # `cargo fmt --check` exits 0 when rustfmt rejects an option and only warns on stderr.
 formatting() {
   local err status
@@ -29,12 +38,6 @@ formatting() {
   [[ -n $err ]] && { printf '%s\n' "$err"; return 1; }
   return "$status"
 }
-step 'formatting'                   formatting
-step 'unit tests'                   cargo test --release --lib
-step 'z-order holds paint order'    cargo run --release --example z_order
-step 'glass container declines'     cargo run --release --example glass_hit
-step 'decorations decline'          cargo run --release --example decoration_hit
-step 'tabular figures apply'        cargo run --release --example tabular_figures
 
 own_docs() {
   touch src/lib.rs
@@ -42,7 +45,19 @@ own_docs() {
     grep -vE '^\s*(Documenting|Finished|Generated|Compiling|Checking)|future version of Rust|future-incompat'
   return "${PIPESTATUS[0]}"
 }
-step 'docs resolve'                 own_docs
+
+# Cargo does not replay diagnostics for units it did not rebuild, so touch our sources first.
+own_warnings() {
+  local out status
+  find src examples probes -name '*.rs' -exec touch {} + || return 1
+  out=$(cargo build --release --lib --examples "$@" --message-format=short 2>&1)
+  status=$?
+  (( status )) && { printf 'build failed; warning state unknown\n'; return 1; }
+  out=$(printf '%s\n' "$out" | grep -E '^(src|examples|probes)[/\\].*: warning:' || true)
+  [[ -z $out ]] && return 0
+  printf '%s\n' "$out"
+  return 1
+}
 
 # All three arms: the pass arm's verdict is an absence, and `noclear` proves the click lands.
 dispatch_arms() {
@@ -54,22 +69,39 @@ dispatch_arms() {
   NGD_SABOTAGE=noclear "$bin" >/dev/null 2>&1; code=$?
   printf '  noclear arm   exit %-3s want 1  (FAIL)\n' "$code"; [[ $code -eq 1 ]] || return 1
 }
-step 'hosted controls reach their handler' dispatch_arms
-step 'public surface holds'         ./scripts/surface.sh
 
-# Cargo does not replay diagnostics for units it did not rebuild, so touch our sources first.
-own_warnings() {
-  local out status
-  find src examples probes -name '*.rs' -exec touch {} + || return 1
-  out=$(cargo build --release --examples --features private-api --message-format=short 2>&1)
-  status=$?
-  (( status )) && { printf 'build failed; warning state unknown\n'; return 1; }
-  out=$(printf '%s\n' "$out" | grep -E '^(src|examples|probes)/.*: warning:' || true)
-  [[ -z $out ]] && return 0
-  printf '%s\n' "$out"
-  return 1
+macos() {
+  step 'build (default features)'     cargo build --release --examples
+  step 'build (private-api)'          cargo build --release --examples --features private-api
+  step 'formatting'                   formatting
+  step 'unit tests'                   cargo test --release --lib
+  step 'z-order holds paint order'    cargo run --release --example z_order
+  step 'glass container declines'     cargo run --release --example glass_hit
+  step 'decorations decline'          cargo run --release --example decoration_hit
+  step 'tabular figures apply'        cargo run --release --example tabular_figures
+  step 'docs resolve'                 own_docs
+  step 'hosted controls reach their handler' dispatch_arms
+  step 'public surface holds'         ./scripts/surface.sh
+  step 'no warnings in src/, examples/ or probes/' own_warnings --features private-api
 }
-step 'no warnings in src/, examples/ or probes/' own_warnings
+
+portable() {
+  step 'build'                        cargo build --release --examples
+  step 'formatting'                   formatting
+  step 'clippy'                       cargo clippy --release --all-targets -- -D warnings
+  step 'unit tests'                   cargo test --release --lib
+  step 'docs resolve'                 own_docs
+  step 'no warnings in src/, examples/ or probes/' own_warnings
+}
+
+case $os in
+  macos) macos ;;
+  linux)
+    portable
+    step 'showcase renders in light and dark' scripts/linux/smoke.sh
+    ;;
+  windows) portable ;;
+esac
 
 if (( fail )); then
   printf '\n== VERDICT: FAIL\n'

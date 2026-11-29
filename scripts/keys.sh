@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# usage: keys.sh — drive examples/keys.rs with real keystrokes and print its results.
+# usage: keys.sh: drive examples/keys.rs with real keystrokes and print its results.
 #   env: KEYS_DIR, KEYS_BUDGET, KEYS_MENUS=0|1, KEYS_SABOTAGE=none|want|nokeys
 set -uo pipefail
 
