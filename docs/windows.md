@@ -42,6 +42,17 @@ nothing, and the log says once what to install.
 | `dialogs` | `IFileOpenDialog` / `IFileSaveDialog` on a dedicated STA thread owned by the window |
 | `Theme` | `UISettings` accent, dark mode, animations, transparency and text scale; `AccessibilitySettings` high contrast |
 
+## Checking it runs
+
+`scripts/windows/smoke.ps1 -Exe target/release/examples/fluent_gallery.exe` opens the gallery in
+light and dark, follows a live switch between them, clicks a button, a switch, a checkbox and a
+sidebar row, and checks the log that each handler fired. CI runs it on `windows-2025` with the
+signed bootstrapper from the pinned Foundation NuGet and uploads the screenshots and logs as
+`windows-smoke`.
+
+![The gallery in light mode](screenshots/windows-light.png)
+![The gallery in dark mode](screenshots/windows-dark.png)
+
 ## Known limits
 
 - Each hosted control is a child window: dozens are fine, thousands are not. Lists of rows
