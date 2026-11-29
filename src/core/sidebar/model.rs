@@ -108,6 +108,7 @@ impl Model {
         self.node(key)?.parent.map(|p| self.nodes[p].key)
     }
 
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub(crate) fn move_child(&mut self, parent: Option<u64>, from: usize, to: usize) -> bool {
         let list = match parent {
             None => &mut self.roots,

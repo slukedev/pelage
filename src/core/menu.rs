@@ -116,6 +116,7 @@ impl MenuEntry {
 pub struct MenuView {
     pub(crate) key: u64,
     pub(crate) size: Size<Pixels>,
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub(crate) build: crate::platform::MenuViewBuild,
 }
 

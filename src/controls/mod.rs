@@ -2,7 +2,10 @@
 //! A setter documented "macOS only" is accepted everywhere and ignored where it has no meaning.
 
 // Read only by realizers; Windows and Linux have none yet.
-#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#![cfg_attr(
+    all(not(target_os = "macos"), not(target_os = "linux")),
+    allow(dead_code)
+)]
 
 pub(crate) mod button;
 pub(crate) mod image;
@@ -45,6 +48,7 @@ pub use text_field::{
     NativeTextField, native_combo_box, native_search_field, native_secure_field, native_text_field,
 };
 
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub(crate) fn with_width(mut style: Style, width: Option<Length>) -> Style {
     if let Some(width) = width {
         style.size.width = width;

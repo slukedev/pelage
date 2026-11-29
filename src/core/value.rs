@@ -94,6 +94,7 @@ impl FileType<'_> {
         }
     }
 
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub(crate) fn from_tag(tag: &str) -> Option<FileType<'_>> {
         let (scheme, value) = tag.split_once(':')?;
         Some(match scheme {

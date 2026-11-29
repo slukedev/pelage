@@ -30,8 +30,8 @@
 pub(crate) mod macos;
 // #[cfg(target_os = "windows")]
 // pub(crate) mod windows;
-// #[cfg(target_os = "linux")]
-// pub(crate) mod linux;
+#[cfg(target_os = "linux")]
+pub(crate) mod linux;
 
 /// What a [`MenuView`](crate::core::menu::MenuView) row holds to build its view.
 #[cfg(target_os = "macos")]

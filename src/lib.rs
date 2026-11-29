@@ -60,3 +60,21 @@ pub use platform::macos::surfaces::{self, *};
 pub use platform::macos::system::wording::set_wording;
 #[cfg(target_os = "macos")]
 pub use platform::macos::system::{thumbnails, tokens};
+
+#[cfg(target_os = "linux")]
+pub use platform::linux::chrome::frame::window_options;
+#[cfg(target_os = "linux")]
+pub use platform::linux::chrome::sidebar::{self, *};
+#[cfg(target_os = "linux")]
+pub use platform::linux::dialogs;
+#[cfg(target_os = "linux")]
+pub use platform::linux::menus::{
+    add_menu, extend_menu, install_menus, on_menu_enabled, on_menu_state, on_menu_title,
+    prepend_menu, replace_about_row, replace_edit_rows, set_menu,
+};
+#[cfg(target_os = "linux")]
+pub use platform::linux::root::{
+    NativeCached, NativeOpacity, NativeRoot, native_cached, native_opacity, native_root,
+};
+#[cfg(target_os = "linux")]
+pub use platform::linux::tokens;

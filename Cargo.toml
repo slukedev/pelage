@@ -48,6 +48,17 @@ objc2-quick-look-thumbnailing = { version = "0.3.2", default-features = false, f
 # without font-kit you get NoopTextSystem and no text.
 gpui_macos = { path = "crates/gpui-macos", features = ["font-kit"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Without x11 and wayland gpui_linux has no windowing backend: named here so apps get both.
+gpui_linux = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232", features = ["x11", "wayland"] }
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings", "file_chooser", "open_uri", "screenshot"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+futures-channel = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+log = "0.4"
+unicode-segmentation = "1.10"
+url = "2.5"
+
 [dev-dependencies]
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232", features = ["font-kit"] }
 parking_lot = "0.12"
@@ -58,6 +69,16 @@ gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "90d85140
 
 # Every example and probe drives AppKit. Cargo has no per-target targets, so each requires a
 # feature that is only on where gpui_macos is a dependency: macOS.
+[[example]]
+name = "linux_showcase"
+path = "examples/linux_showcase.rs"
+required-features = ["gpui_linux/x11"]
+
+[[example]]
+name = "linux_click"
+path = "probes/linux_click.rs"
+required-features = ["gpui_linux/x11"]
+
 [[example]]
 name = "button"
 path = "examples/button.rs"

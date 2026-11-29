@@ -3204,11 +3204,17 @@ dependencies = [
 name = "native-gpui"
 version = "0.1.0"
 dependencies = [
+ "ashpd",
  "block2 0.6.2",
+ "chrono",
+ "futures-channel",
+ "futures-util",
  "gpui",
+ "gpui_linux",
  "gpui_macos",
  "gpui_platform",
  "image",
+ "log",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
@@ -3218,6 +3224,8 @@ dependencies = [
  "objc2-quick-look-ui",
  "parking_lot",
  "raw-window-handle",
+ "unicode-segmentation",
+ "url",
 ]
 
 [[package]]

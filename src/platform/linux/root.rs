@@ -1,0 +1,440 @@
+//! The window's root: decorations, the header bar, the sidebar beside (or over) the content,
+//! the system font, and Return for the default button.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, AnyView, App, Bounds, ElementId, Global, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, Pixels, SharedString, StatefulInteractiveElement, StyleRefinement,
+    Styled, Window, WindowId, div, prelude::FluentBuilder, px,
+};
+
+use super::chrome::frame::{self, corners};
+use super::chrome::header_bar::{self, Bar};
+use super::chrome::sidebar::{self, NativeSidebar};
+use super::controls::button::flat_symbol_button;
+use super::controls::keyed;
+use super::controls::menu::{OpenMenu, Pick, Row, panel};
+use super::controls::shape;
+use super::glyph::Glyph;
+use super::menus;
+use super::popover::{self, Placement};
+use super::style::palette;
+use crate::core::element::{ComposedElement, composed_element};
+use crate::core::value::{NativeHandler, NativeValue};
+
+pub fn native_root(child: impl IntoElement) -> NativeRoot {
+    NativeRoot {
+        id: "ng-root".into(),
+        child: Some(child.into_any_element()),
+        title: None,
+        subtitle: None,
+        start: Vec::new(),
+        end: Vec::new(),
+        header: true,
+    }
+}
+
+/// The window and its header bar. The header bar is GNOME's titlebar; on KDE, where KWin draws
+/// the title, it shows only what the app puts in it.
+pub struct NativeRoot {
+    id: ElementId,
+    child: Option<AnyElement>,
+    title: Option<SharedString>,
+    subtitle: Option<SharedString>,
+    start: Vec<AnyElement>,
+    end: Vec<AnyElement>,
+    header: bool,
+}
+
+impl NativeRoot {
+    /// The window's title, centred in the header bar. Linux only; elsewhere set the window's.
+    pub fn title(mut self, title: impl Into<SharedString>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    /// Linux only; ignored elsewhere.
+    pub fn subtitle(mut self, subtitle: impl Into<SharedString>) -> Self {
+        self.subtitle = Some(subtitle.into());
+        self
+    }
+
+    /// A control at the header bar's start. Linux only; macOS uses the toolbar.
+    pub fn header_start(mut self, element: impl IntoElement) -> Self {
+        self.start.push(element.into_any_element());
+        self
+    }
+
+    /// A control at the header bar's end, before the primary menu. Linux only.
+    pub fn header_end(mut self, element: impl IntoElement) -> Self {
+        self.end.push(element.into_any_element());
+        self
+    }
+
+    /// Without a header bar the app draws its own; window controls then are its job too.
+    pub fn header_bar(mut self, shown: bool) -> Self {
+        self.header = shown;
+        self
+    }
+}
+
+struct RootState {
+    title: Option<SharedString>,
+    menu: Option<OpenMenu>,
+    menu_bounds: Bounds<Pixels>,
+    actions: Vec<Box<dyn gpui::Action>>,
+}
+
+fn menu_open(state: &mut RootState) -> &mut Option<OpenMenu> {
+    &mut state.menu
+}
+
+/// The window's default button, re-registered every frame it is drawn enabled.
+#[derive(Default)]
+struct DefaultActions(HashMap<WindowId, NativeHandler>);
+
+impl Global for DefaultActions {}
+
+pub(crate) fn set_default_action(window: &Window, handler: NativeHandler) {
+    let id = window.window_handle().window_id();
+    PENDING.with(|pending| pending.borrow_mut().push((id, handler)));
+}
+
+thread_local! {
+    static PENDING: std::cell::RefCell<Vec<(WindowId, NativeHandler)>> = Default::default();
+}
+
+impl ComposedElement for NativeRoot {
+    fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
+        let p = palette();
+        let window_id = window.window_handle().window_id();
+        let drawn = PENDING.with(|pending| {
+            let mut pending = pending.borrow_mut();
+            let mine = pending.iter().rposition(|(id, _)| *id == window_id);
+            let handler = mine.map(|i| pending.swap_remove(i).1);
+            pending.retain(|(id, _)| *id != window_id);
+            handler
+        });
+        let actions = &mut cx.default_global::<DefaultActions>().0;
+        match drawn {
+            Some(handler) => {
+                actions.insert(window_id, handler);
+            }
+            None => {
+                actions.remove(&window_id);
+            }
+        }
+        let state = keyed(window, cx, |_| RootState {
+            title: None,
+            menu: None,
+            menu_bounds: Bounds::default(),
+            actions: Vec::new(),
+        });
+        if state.read(cx).title != self.title {
+            if let Some(title) = &self.title {
+                window.set_window_title(title);
+            }
+            let title = self.title.clone();
+            state.update(cx, |state, _| state.title = title);
+        }
+
+        let child = self
+            .child
+            .take()
+            .unwrap_or_else(|| div().into_any_element());
+        let sidebar = NativeSidebar::get(window, cx);
+        let layout = sidebar.as_ref().map(|s| sidebar::layout(s, window, &p));
+        let active = window.is_window_active();
+        let corner = corners(window, &p);
+
+        let side_by_side = layout
+            .as_ref()
+            .filter(|l| !l.overlay && l.visible > 0.)
+            .map(|l| l.width * l.visible);
+        let header_bg = if active {
+            p.headerbar_bg
+        } else {
+            p.headerbar_backdrop
+        };
+        let primary =
+            menus::has_primary_menu().then(|| primary_menu_button(&state, &p, window, cx));
+        let menu_panel = state.read(cx).menu.as_ref().map(|menu| {
+            let entity = state.clone();
+            let pick: Pick = Rc::new(move |row: &Row, window, cx| {
+                let action = entity
+                    .read(cx)
+                    .actions
+                    .get(row.id)
+                    .map(|action| action.boxed_clone());
+                if let Some(action) = action {
+                    window.dispatch_action(action, cx);
+                }
+            });
+            panel(&state, menu, &p, px(0.), menu_open, pick, None, None)
+        });
+
+        let overlay_toggle = sidebar
+            .clone()
+            .filter(|_| layout.as_ref().is_some_and(|l| l.overlay))
+            .map(|sidebar| {
+                flat_symbol_button(
+                    "ng-sidebar-toggle",
+                    shape(Glyph::Menu, px(16.), p.headerbar_fg),
+                    &p,
+                    move |window, _| {
+                        sidebar::toggle_overlay(&sidebar);
+                        window.refresh();
+                    },
+                )
+                .into_any_element()
+            });
+
+        let mut end = std::mem::take(&mut self.end);
+        end.extend(primary);
+        let mut start = overlay_toggle.into_iter().collect::<Vec<_>>();
+        start.append(&mut self.start);
+
+        let header = self.header.then(|| {
+            let content = header_bar::bar(
+                "ng-header",
+                Bar {
+                    title: self.title.clone(),
+                    subtitle: self.subtitle.clone(),
+                    start,
+                    end,
+                    start_controls: side_by_side.is_none(),
+                    end_controls: true,
+                    bg: header_bg,
+                    active,
+                },
+                &p,
+                window,
+                cx,
+            );
+            match side_by_side.filter(|_| layout.as_ref().is_some_and(|l| l.toolbar)) {
+                Some(width) => div()
+                    .flex()
+                    .flex_none()
+                    .child(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .w(width)
+                            .overflow_hidden()
+                            .rounded_tl(corner.top_left)
+                            .child(header_bar::bar(
+                                "ng-sidebar-header",
+                                Bar {
+                                    title: None,
+                                    subtitle: None,
+                                    start: Vec::new(),
+                                    end: Vec::new(),
+                                    start_controls: true,
+                                    end_controls: false,
+                                    bg: if active {
+                                        p.sidebar_bg
+                                    } else {
+                                        p.sidebar_backdrop
+                                    },
+                                    active,
+                                },
+                                &p,
+                                window,
+                                cx,
+                            ))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .right_0()
+                                    .w(px(1.))
+                                    .bg(p.sidebar_border),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .rounded_tr(corner.top_right)
+                            .overflow_hidden()
+                            .child(content),
+                    )
+                    .into_any_element(),
+                None => div()
+                    .rounded_tl(corner.top_left)
+                    .rounded_tr(corner.top_right)
+                    .overflow_hidden()
+                    .child(content)
+                    .into_any_element(),
+            }
+        });
+        let header_line = self
+            .header
+            .then(|| div().h(px(1.)).flex_none().bg(p.headerbar_shade));
+
+        let body = match (&sidebar, &layout) {
+            (Some(sidebar), Some(layout)) if !layout.overlay => div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .when(layout.visible > 0., |this| {
+                    this.child(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .w(layout.width * layout.visible)
+                            .overflow_hidden()
+                            .rounded_bl(corner.bottom_left)
+                            .child(div().w(layout.width).h_full().child(sidebar::pane(
+                                sidebar,
+                                corner.bottom_left,
+                                window,
+                                cx,
+                            )))
+                            .child(sidebar::edge(sidebar, &p)),
+                    )
+                })
+                .child(div().relative().flex_1().min_w_0().h_full().child(child)),
+            (Some(sidebar), Some(layout)) => {
+                let width = layout.width;
+                let offset = width * (layout.visible - 1.);
+                let close = sidebar.clone();
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(div().size_full().child(child))
+                    .when(layout.visible > 0., |this| {
+                        this.child(div().id("ng-sidebar-scrim").absolute().inset_0().on_click(
+                            move |_, window, _| {
+                                close.set_collapsed(true);
+                                window.refresh();
+                            },
+                        ))
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .left(offset)
+                                .w(width)
+                                .shadow(p.popover_shadow())
+                                .child(sidebar::pane(sidebar, px(0.), window, cx)),
+                        )
+                    })
+            }
+            _ => div().relative().flex().flex_1().min_h_0().child(child),
+        };
+
+        let default_window = window_id;
+        let content = div()
+            .id(self.id.clone())
+            .key_context("NativeRoot")
+            .size_full()
+            .flex()
+            .flex_col()
+            .font_family(p.font_family.clone())
+            .text_size(p.font_size)
+            .line_height(p.font_size * 1.2)
+            .text_color(p.fg)
+            .bg(p.window_bg)
+            .rounded_tl(corner.top_left)
+            .rounded_tr(corner.top_right)
+            .rounded_bl(corner.bottom_left)
+            .rounded_br(corner.bottom_right)
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                let keystroke = &event.keystroke;
+                let mods = keystroke.modifiers;
+                if keystroke.key == "tab" && !mods.control && !mods.alt && !mods.platform {
+                    cx.stop_propagation();
+                    if mods.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    return;
+                }
+                if keystroke.key != "enter" || mods.modified() {
+                    return;
+                }
+                let handler = cx
+                    .try_global::<DefaultActions>()
+                    .and_then(|actions| actions.0.get(&default_window).cloned());
+                if let Some(handler) = handler {
+                    cx.stop_propagation();
+                    handler(NativeValue::None, window, cx);
+                }
+            })
+            .children(header)
+            .children(header_line)
+            .child(body)
+            .children(menu_panel)
+            .into_any_element();
+        frame::frame(content, &p, window)
+    }
+}
+
+composed_element!(NativeRoot);
+
+fn primary_menu_button(
+    state: &gpui::Entity<RootState>,
+    p: &Rc<super::style::Palette>,
+    _: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let open = state.clone();
+    let store = state.clone();
+    let is_open = state.read(cx).menu.is_some();
+    let active = p.fg(p.alpha.active);
+    flat_symbol_button(
+        "ng-primary-menu",
+        shape(Glyph::Menu, px(16.), p.headerbar_fg),
+        p,
+        move |window: &mut Window, cx: &mut App| {
+            if open.read(cx).menu.is_some() {
+                open.update(cx, |state, cx| {
+                    state.menu = None;
+                    cx.notify();
+                });
+                return;
+            }
+            let (rows, actions) = menus::primary_rows(window, cx);
+            let bounds = open.read(cx).menu_bounds;
+            let mut menu = OpenMenu::new(rows, Placement::Below(bounds), window, cx);
+            menu.highlight = None;
+            open.update(cx, |state, cx| {
+                state.actions = actions;
+                state.menu = Some(menu);
+                cx.notify();
+            });
+        },
+    )
+    .relative()
+    .when(is_open, |this| this.bg(active))
+    .child(popover::track_bounds(move |bounds, _, cx| {
+        store.update(cx, |state, _| state.menu_bounds = bounds);
+    }))
+    .into_any_element()
+}
+
+/// Replays `view` from GPUI's cache. Composed controls need no host bookkeeping, so `fresh` only
+/// decides whether the cache is bypassed.
+pub fn native_cached(view: impl Into<AnyView>, style: StyleRefinement, fresh: bool) -> AnyElement {
+    let view = view.into();
+    if fresh {
+        view.into_any_element()
+    } else {
+        view.cached(style).into_any_element()
+    }
+}
+
+/// `child` drawn at `opacity`; composed controls fade with it.
+pub fn native_opacity(opacity: f32, child: impl Styled + IntoElement) -> AnyElement {
+    child.opacity(opacity).into_any_element()
+}
+
+pub type NativeCached = AnyElement;
+pub type NativeOpacity = AnyElement;

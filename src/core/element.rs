@@ -234,6 +234,7 @@ macro_rules! wrapper_element {
 #[allow(unused_imports)]
 pub(crate) use wrapper_element;
 
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub(crate) fn full_size() -> Style {
     Style {
         size: gpui::Size::full(),
@@ -242,6 +243,7 @@ pub(crate) fn full_size() -> Style {
 }
 
 /// A fractional origin blurs a hosted control's strokes and glyphs.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub(crate) fn snap_origin<H>(slot: &mut Slot<'_, H>, scale: f32) {
     let snap = |v: Pixels| gpui::px((f32::from(v) * scale).round() / scale);
     slot.bounds.origin = slot.bounds.origin.map(snap);
