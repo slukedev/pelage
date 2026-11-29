@@ -1,16 +1,22 @@
 use gpui::{
-    AnyElement, AnyView, App, Bounds, DispatchPhase, EntityId, IntoElement, MouseDownEvent, Pixels,
-    SharedString, StyleRefinement, Styled, TitlebarOptions, Window, WindowBackgroundAppearance,
-    WindowOptions,
+    AnyElement, AnyView, App, Bounds, DispatchPhase, EntityId, IntoElement, MouseDownEvent,
+    ParentElement, Pixels, SharedString, StyleRefinement, Styled, TitlebarOptions, Window,
+    WindowBackgroundAppearance, WindowOptions, div,
 };
 
+use crate::controls::toast::toast_layer;
 use crate::core::element::wrapper_element;
 use crate::platform::macos::appkit::focus_gpui;
 use crate::platform::macos::host::NativeHost;
 
 pub fn native_root(child: impl IntoElement) -> NativeRoot {
     NativeRoot {
-        child: child.into_any_element(),
+        child: div()
+            .relative()
+            .size_full()
+            .child(child)
+            .child(toast_layer())
+            .into_any_element(),
     }
 }
 

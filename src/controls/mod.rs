@@ -7,7 +7,9 @@
     allow(dead_code)
 )]
 
+pub(crate) mod alert;
 pub(crate) mod button;
+pub(crate) mod form;
 pub(crate) mod image;
 pub(crate) mod label;
 pub(crate) mod menu;
@@ -18,12 +20,17 @@ pub(crate) mod slider;
 pub(crate) mod small;
 pub(crate) mod switch;
 pub(crate) mod text_field;
+pub(crate) mod toast;
 
 use gpui::{Length, Style};
 
+pub use alert::{Alert, AlertRole, AlertStyle, present_alert};
 pub use button::{
     ButtonBezel, CheckState, NativeButton, NativeCheckbox, NativeRadio, NativeSegmented,
     SegmentStyle, TrackingMode, native_button, native_checkbox, native_radio, native_segmented,
+};
+pub use form::{
+    FormRow, FormSection, NativeForm, form_button_row, form_row, form_section, native_form,
 };
 pub use image::{NativeImage, native_image, native_raster, native_symbol};
 pub use label::{LabelAlign, NativeLabel, native_label};
@@ -47,6 +54,7 @@ pub use switch::{NativeSwitch, native_switch};
 pub use text_field::{
     NativeTextField, native_combo_box, native_search_field, native_secure_field, native_text_field,
 };
+pub use toast::{Toast, ToastPriority, dismiss_toast, show_toast};
 
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 pub(crate) fn with_width(mut style: Style, width: Option<Length>) -> Style {
