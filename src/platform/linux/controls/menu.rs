@@ -643,17 +643,24 @@ impl ComposedElement for NativePopup {
 
 composed_element!(NativePopup);
 
-/// A dropdown's rows: a pick reports the entry's own index; the current one is checked.
+/// A dropdown's rows: a pick reports the entry's own index, counting the entries a dropdown
+/// leaves out (alternates, views); the current one is checked.
 fn popup_rows(entries: &[MenuEntry], first: usize, selected: usize) -> Vec<Row> {
-    rows_of(entries)
-        .into_iter()
+    entries
+        .iter()
         .enumerate()
         .skip(first)
-        .map(|(i, mut row)| {
-            row.id = i;
-            row.children.clear();
-            row.checked = (i == selected).into();
-            row
+        .flat_map(|(i, entry)| {
+            rows_of(std::slice::from_ref(entry))
+                .into_iter()
+                .map(move |mut row| {
+                    if !row.separator {
+                        row.id = i;
+                        row.checked = (i == selected).into();
+                    }
+                    row.children.clear();
+                    row
+                })
         })
         .collect()
 }
@@ -759,3 +766,36 @@ impl ComposedElement for NativeContextMenu {
 }
 
 composed_element!(NativeContextMenu);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_popup_pick_reports_the_entry_index_past_hidden_entries() {
+        let entries = [
+            MenuEntry::item("Pull down"),
+            MenuEntry::item("One"),
+            MenuEntry::item("One, held").option_alternate(),
+            MenuEntry::separator(),
+            MenuEntry::item("Two").submenu([MenuEntry::item("Inner")]),
+            MenuEntry::item("Three"),
+        ];
+        let rows = popup_rows(&entries, 1, 5);
+        let ids: Vec<_> = rows
+            .iter()
+            .map(|r| (r.title.to_string(), r.separator, r.id))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                ("One".into(), false, 1),
+                (String::new(), true, usize::MAX),
+                ("Two".into(), false, 4),
+                ("Three".into(), false, 5),
+            ]
+        );
+        assert_eq!(rows[3].checked, CheckState::On);
+        assert!(rows.iter().all(|r| r.children.is_empty()));
+    }
+}
