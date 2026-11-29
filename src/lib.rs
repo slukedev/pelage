@@ -7,6 +7,8 @@
 pub mod core;
 mod platform;
 
+pub use crate::core::exec::{Debounce, Latest, Ticket, debounce, spawn_background};
+pub use crate::core::motion::{Animation, Curve, Easing, Motion, Spring, animate};
 pub use crate::core::theme::Theme;
 
 pub mod controls;
