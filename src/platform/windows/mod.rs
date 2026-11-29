@@ -13,3 +13,22 @@ pub(crate) mod geometry;
 pub(crate) mod glyphs;
 pub(crate) mod palette;
 pub(crate) mod pathbar;
+
+#[cfg(target_os = "windows")]
+pub(crate) mod controls;
+#[cfg(target_os = "windows")]
+pub(crate) mod menus;
+#[cfg(target_os = "windows")]
+pub(crate) mod root;
+#[cfg(target_os = "windows")]
+pub(crate) mod runtime;
+#[cfg(target_os = "windows")]
+pub mod sidebar;
+#[cfg(target_os = "windows")]
+pub(crate) mod surface;
+#[cfg(target_os = "windows")]
+pub(crate) mod theme;
+#[cfg(target_os = "windows")]
+pub(crate) mod window;
+#[cfg(target_os = "windows")]
+pub(crate) mod xaml;
