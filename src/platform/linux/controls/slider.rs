@@ -14,6 +14,7 @@ use super::{Disabled, Focus, keyed, pointer_capture};
 use crate::controls::NativeSlider;
 use crate::core::element::{ComposedElement, composed_element};
 use crate::core::value::{ControlSize, NativeValue};
+use crate::platform::linux::controls::FocusStop;
 use crate::platform::linux::popover;
 use crate::platform::linux::style::palette;
 use crate::platform::linux::tokens::adwaita::metrics as m;
@@ -218,8 +219,7 @@ impl ComposedElement for NativeSlider {
             } else {
                 gpui::Orientation::Horizontal
             })
-            .track_focus(&focus)
-            .tab_stop(enabled)
+            .focus_stop(&focus, enabled)
             .relative()
             .flex_none()
             .map(|this| {

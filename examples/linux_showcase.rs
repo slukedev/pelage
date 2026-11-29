@@ -1,6 +1,7 @@
 //! Every Linux control in one window, with a sidebar and a 1000-row list.
 //!
-//! `SHOWCASE_PAGE=list` opens the list; `SHOWCASE_FRAMES=1` logs each frame's time to stderr.
+//! `SHOWCASE_PAGE=list` opens the list; `SHOWCASE_FRAMES=1` logs how long each frame takes to
+//! build, lay out and paint, to stderr.
 
 use std::time::Instant;
 
@@ -42,7 +43,6 @@ struct Showcase {
     list: UniformListScrollHandle,
     scroll: ScrollHandle,
     frames: bool,
-    last_frame: Option<Instant>,
 }
 
 fn row(label: &'static str) -> gpui::Div {
@@ -309,12 +309,8 @@ impl Showcase {
 
 impl Render for Showcase {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.frames {
-            let now = Instant::now();
-            if let Some(last) = self.last_frame.replace(now) {
-                eprintln!("frame {:.2} ms", (now - last).as_secs_f64() * 1000.);
-            }
-        }
+        let started = Instant::now();
+        let frames = self.frames;
         let page = if self.page.as_ref() == "list" {
             self.list().into_any_element()
         } else {
@@ -326,7 +322,15 @@ impl Render for Showcase {
                 .child(self.controls(cx))
                 .into_any_element()
         };
-        native_root(page)
+        let timing = gpui::canvas(
+            |_, _, _| {},
+            move |_, _, _, _| {
+                if frames {
+                    eprintln!("frame {:.2} ms", started.elapsed().as_secs_f64() * 1000.);
+                }
+            },
+        );
+        native_root(div().size_full().child(page).child(timing))
             .title("Showcase")
             .subtitle(if self.page.as_ref() == "list" {
                 "1000 rows"
@@ -403,7 +407,6 @@ fn main() {
                 list: UniformListScrollHandle::new(),
                 scroll: ScrollHandle::new(),
                 frames,
-                last_frame: None,
             });
             let weak = view.downgrade();
             sidebar.on_select(move |id, _, cx| {

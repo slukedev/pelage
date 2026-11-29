@@ -9,6 +9,7 @@ use super::{Disabled, Focus, font_scale, keyed, shape, text_base};
 use crate::controls::{NativeCheckbox, NativeRadio};
 use crate::core::element::{ComposedElement, composed_element};
 use crate::core::value::{CheckState, ControlSize, NativeHandler, NativeValue};
+use crate::platform::linux::controls::FocusStop;
 use crate::platform::linux::glyph::Glyph;
 use crate::platform::linux::style::{Palette, palette};
 use crate::platform::linux::tokens::adwaita::metrics as m;
@@ -151,8 +152,7 @@ fn render(parts: Parts<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
         })
         .aria_toggled(toggled)
         .aria_label(parts.title.to_owned())
-        .track_focus(&focus.handle)
-        .tab_stop(enabled)
+        .focus_stop(&focus.handle, enabled)
         .relative()
         .flex()
         .flex_none()

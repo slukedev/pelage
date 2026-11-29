@@ -15,7 +15,7 @@ use super::chrome::header_bar::{self, Bar};
 use super::chrome::sidebar::{self, NativeSidebar};
 use super::controls::button::flat_symbol_button;
 use super::controls::keyed;
-use super::controls::menu::{OpenMenu, Pick, Row, panel};
+use super::controls::menu::{Hooks, OpenMenu, Pick, Row, panel};
 use super::controls::shape;
 use super::glyph::Glyph;
 use super::menus;
@@ -81,6 +81,7 @@ impl NativeRoot {
 }
 
 struct RootState {
+    focus: gpui::FocusHandle,
     title: Option<SharedString>,
     menu: Option<OpenMenu>,
     menu_bounds: Bounds<Pixels>,
@@ -126,7 +127,8 @@ impl ComposedElement for NativeRoot {
                 actions.remove(&window_id);
             }
         }
-        let state = keyed(window, cx, |_| RootState {
+        let state = keyed(window, cx, |cx| RootState {
+            focus: cx.focus_handle(),
             title: None,
             menu: None,
             menu_bounds: Bounds::default(),
@@ -138,6 +140,11 @@ impl ComposedElement for NativeRoot {
             }
             let title = self.title.clone();
             state.update(cx, |state, _| state.title = title);
+        }
+
+        let root_focus = state.read(cx).focus.clone();
+        if window.focused(cx).is_none() {
+            window.focus(&root_focus, cx);
         }
 
         let child = self
@@ -172,7 +179,18 @@ impl ComposedElement for NativeRoot {
                     window.dispatch_action(action, cx);
                 }
             });
-            panel(&state, menu, &p, px(0.), menu_open, pick, None, None)
+            panel(
+                &state,
+                menu,
+                &p,
+                px(0.),
+                menu_open,
+                Hooks {
+                    pick,
+                    restore: None,
+                    on_close: None,
+                },
+            )
         });
 
         let overlay_toggle = sidebar
@@ -333,6 +351,7 @@ impl ComposedElement for NativeRoot {
         let content = div()
             .id(self.id.clone())
             .key_context("NativeRoot")
+            .track_focus(&root_focus)
             .size_full()
             .flex()
             .flex_col()

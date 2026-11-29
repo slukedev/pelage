@@ -342,7 +342,7 @@ mod tests {
     fn the_spinner_arc_stays_within_adwaitas_bounds() {
         for i in 0..400 {
             let (_, length) = arc(i as f32 * 0.013);
-            assert!(length >= m::SPINNER_MIN_ARC - 1e-5 && length <= m::SPINNER_MAX_ARC + 1e-5);
+            assert!((m::SPINNER_MIN_ARC - 1e-5..=m::SPINNER_MAX_ARC + 1e-5).contains(&length));
         }
     }
 

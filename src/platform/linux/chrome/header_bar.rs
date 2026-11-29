@@ -85,6 +85,7 @@ pub(crate) fn bar(
         div()
             .absolute()
             .inset_0()
+            .opacity(content_opacity)
             .flex()
             .flex_col()
             .items_center()

@@ -10,6 +10,7 @@ use super::button::{Look, fills};
 use super::{Disabled, Focus, control_height, keyed, shape, text_base};
 use crate::controls::NativeColorWell;
 use crate::core::element::{ComposedElement, composed_element};
+use crate::platform::linux::controls::FocusStop;
 use crate::platform::linux::dialogs;
 use crate::platform::linux::glyph::Glyph;
 use crate::platform::linux::popover::{self, Anchor};
@@ -219,8 +220,7 @@ impl ComposedElement for NativeColorWell {
             .id(self.id.clone())
             .role(Role::ColorWell)
             .aria_expanded(open)
-            .track_focus(&focus)
-            .tab_stop(enabled)
+            .focus_stop(&focus, enabled)
             .relative()
             .flex()
             .flex_none()

@@ -4,6 +4,7 @@
 //! On X11 the portal gets the window's XID. On Wayland it would need an xdg-foreign handle,
 //! which GPUI does not expose, so dialogs there open unparented (still modal to the portal).
 
+use std::os::raw::c_ulong;
 use std::path::PathBuf;
 
 use ashpd::WindowIdentifier;
@@ -17,18 +18,17 @@ pub use crate::core::dialogs::{
     DialogError, FileFilter, OPENABLE_SCHEMES, OpenOptions, SaveOptions, openable_scheme,
 };
 
-fn parent(window: &Window) -> Option<u64> {
+fn parent(window: &Window) -> Option<c_ulong> {
     let handle = HasWindowHandle::window_handle(window).ok()?;
     match handle.as_raw() {
-        RawWindowHandle::Xlib(xlib) => Some(xlib.window as u64),
-        RawWindowHandle::Xcb(xcb) => Some(u64::from(xcb.window.get())),
+        RawWindowHandle::Xlib(xlib) => Some(xlib.window),
+        RawWindowHandle::Xcb(xcb) => Some(c_ulong::from(xcb.window.get())),
         _ => None,
     }
 }
 
-fn identifier(xid: Option<u64>) -> Option<WindowIdentifier> {
-    xid.and_then(|xid| std::os::raw::c_ulong::try_from(xid).ok())
-        .map(WindowIdentifier::from_xid)
+fn identifier(xid: Option<c_ulong>) -> Option<WindowIdentifier> {
+    xid.map(WindowIdentifier::from_xid)
 }
 
 fn portal_error(error: ashpd::Error) -> DialogError {

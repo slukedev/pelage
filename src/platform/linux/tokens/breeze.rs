@@ -35,6 +35,7 @@ pub struct Scheme {
     pub wm_inactive_fg: Rgba,
 }
 
+#[allow(clippy::too_many_arguments)]
 const fn g(
     bn: u32,
     ba: u32,

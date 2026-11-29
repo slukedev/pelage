@@ -23,13 +23,14 @@ use gpui::{
 };
 
 use self::model::{Model, masked, masked_offset, unmasked_offset};
-use super::menu::{OpenMenu, Pick, Row, panel};
+use super::menu::{Hooks, OpenMenu, Pick, Row, panel};
 use super::{Disabled, control_height, font_scale, keyed, pointer_capture, shape, text_base};
 use crate::controls::NativeTextField;
 use crate::controls::text_field::Kind;
 use crate::core::element::{ComposedElement, composed_element};
 use crate::core::menu::TextCommand;
 use crate::core::value::{NativeDispatch, NativeHandler, NativeValue};
+use crate::platform::linux::controls::FocusStop;
 use crate::platform::linux::controls::button::{Look, fills};
 use crate::platform::linux::glyph::Glyph;
 use crate::platform::linux::popover::{self, Placement};
@@ -119,7 +120,7 @@ impl EntryState {
         self.shown.clone()
     }
 
-    fn to_shown(&self, offset: usize) -> usize {
+    fn shown_offset(&self, offset: usize) -> usize {
         if self.masked() {
             masked_offset(self.model.text(), offset)
         } else {
@@ -127,7 +128,7 @@ impl EntryState {
         }
     }
 
-    fn from_shown(&self, offset: usize) -> usize {
+    fn text_offset(&self, offset: usize) -> usize {
         if self.masked() {
             unmasked_offset(self.model.text(), offset)
         } else {
@@ -140,7 +141,7 @@ impl EntryState {
             return 0;
         };
         let x = position.x - self.origin.x;
-        self.from_shown(line.closest_index_for_x(x))
+        self.text_offset(line.closest_index_for_x(x))
     }
 
     /// After any change: redraw, restart the caret's blink and tell the app if the text changed.
@@ -180,7 +181,7 @@ impl EntryState {
 
     fn caret_visible(&self) -> bool {
         let elapsed = self.blink_from.elapsed();
-        elapsed >= BLINK_STOPS || (elapsed.as_millis() / BLINK_HALF.as_millis()) % 2 == 0
+        elapsed >= BLINK_STOPS || (elapsed.as_millis() / BLINK_HALF.as_millis()).is_multiple_of(2)
     }
 
     fn fire(&self, handler: &Option<NativeHandler>, window: &mut Window, cx: &mut Context<Self>) {
@@ -346,8 +347,8 @@ impl EntityInputHandler for EntryState {
         if self.secure {
             return None;
         }
-        let range = self.model.range_from_utf16(&range);
-        actual.replace(self.model.range_to_utf16(&range));
+        let range = self.model.range_of_utf16(&range);
+        actual.replace(self.model.utf16_range(&range));
         self.model.text().get(range).map(str::to_owned)
     }
 
@@ -358,13 +359,13 @@ impl EntityInputHandler for EntryState {
         _: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
         Some(UTF16Selection {
-            range: self.model.range_to_utf16(&self.model.selection()),
+            range: self.model.utf16_range(&self.model.selection()),
             reversed: self.model.reversed(),
         })
     }
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        self.model.marked().map(|r| self.model.range_to_utf16(&r))
+        self.model.marked().map(|r| self.model.utf16_range(&r))
     }
 
     fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -382,7 +383,7 @@ impl EntityInputHandler for EntryState {
         if !self.enabled {
             return;
         }
-        let range = range.map(|r| self.model.range_from_utf16(&r));
+        let range = range.map(|r| self.model.range_of_utf16(&r));
         self.model.replace(range, text, Instant::now());
         self.changed(true, window, cx);
     }
@@ -398,7 +399,7 @@ impl EntityInputHandler for EntryState {
         if !self.enabled {
             return;
         }
-        let range = range.map(|r| self.model.range_from_utf16(&r));
+        let range = range.map(|r| self.model.range_of_utf16(&r));
         let selected = selected.map(|r| {
             let units = |offset: usize| {
                 text.char_indices()
@@ -424,8 +425,8 @@ impl EntityInputHandler for EntryState {
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let line = self.line.as_ref()?;
-        let range = self.model.range_from_utf16(&range);
-        let x = |offset: usize| self.origin.x + line.x_for_index(self.to_shown(offset));
+        let range = self.model.range_of_utf16(&range);
+        let x = |offset: usize| self.origin.x + line.x_for_index(self.shown_offset(offset));
         Some(Bounds::from_corners(
             point(x(range.start), bounds.top()),
             point(x(range.end), bounds.bottom()),
@@ -438,7 +439,7 @@ impl EntityInputHandler for EntryState {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<usize> {
-        Some(self.model.to_utf16(self.index_at(point)))
+        Some(self.model.utf16_of(self.index_at(point)))
     }
 
     fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
@@ -520,13 +521,13 @@ impl Element for Line {
         let (text, selection, marked, cursor, empty) = self.state.update(cx, |state, _| {
             (
                 state.shown(),
-                state.to_shown(state.model.selection().start)
-                    ..state.to_shown(state.model.selection().end),
+                state.shown_offset(state.model.selection().start)
+                    ..state.shown_offset(state.model.selection().end),
                 state
                     .model
                     .marked()
-                    .map(|r| state.to_shown(r.start)..state.to_shown(r.end)),
-                state.to_shown(state.model.cursor()),
+                    .map(|r| state.shown_offset(r.start)..state.shown_offset(r.end)),
+                state.shown_offset(state.model.cursor()),
                 state.model.text().is_empty(),
             )
         });
@@ -730,9 +731,11 @@ impl ComposedElement for NativeTextField {
                 &p,
                 width,
                 entry_open,
-                pick,
-                Some(focus.clone()),
-                None,
+                Hooks {
+                    pick,
+                    restore: Some(focus.clone()),
+                    on_close: None,
+                },
             )
         });
         let context_menu = read.menu.as_ref().map(|menu| {
@@ -750,9 +753,11 @@ impl ComposedElement for NativeTextField {
                 &p,
                 px(0.),
                 menu_open,
-                pick,
-                Some(focus.clone()),
-                None,
+                Hooks {
+                    pick,
+                    restore: Some(focus.clone()),
+                    on_close: None,
+                },
             )
         });
 
@@ -857,8 +862,7 @@ impl ComposedElement for NativeTextField {
                 Role::TextInput
             })
             .aria_placeholder(self.placeholder.clone())
-            .track_focus(&focus)
-            .tab_stop(enabled)
+            .focus_stop(&focus, enabled)
             .relative()
             .flex()
             .items_center()

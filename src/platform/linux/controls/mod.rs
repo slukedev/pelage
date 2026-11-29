@@ -201,6 +201,15 @@ pub(crate) fn pointer_capture(
 pub(crate) const REPEAT_DELAY: Duration = Duration::from_millis(400);
 pub(crate) const REPEAT_EVERY: Duration = Duration::from_millis(50);
 
+pub(crate) trait FocusStop: gpui::InteractiveElement + Sized {
+    /// Tracks `handle` and makes it a Tab stop while `stop`; disabled controls are skipped.
+    fn focus_stop(self, handle: &FocusHandle, stop: bool) -> Self {
+        self.track_focus(&handle.clone().tab_stop(stop))
+    }
+}
+
+impl<T: gpui::InteractiveElement> FocusStop for T {}
+
 pub(crate) trait Disabled: Styled + FluentBuilder + Sized {
     /// libadwaita's `filter: opacity(...)` over the whole disabled control.
     fn disabled_look(self, enabled: bool, palette: &Palette) -> Self {

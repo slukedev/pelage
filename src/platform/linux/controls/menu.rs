@@ -17,6 +17,7 @@ use crate::controls::{NativeContextMenu, NativePopup};
 use crate::core::element::{ComposedElement, composed_element};
 use crate::core::menu::{MenuEntry, MenuOrigin};
 use crate::core::value::CheckState;
+use crate::platform::linux::controls::FocusStop;
 use crate::platform::linux::controls::button::{Look, fills};
 use crate::platform::linux::glyph::Glyph;
 use crate::platform::linux::popover::{self, Placement};
@@ -161,6 +162,13 @@ pub(crate) struct OpenMenu {
 
 pub(crate) type Pick = Rc<dyn Fn(&Row, &mut Window, &mut App)>;
 
+/// What a menu does when a row is picked or it closes, and where focus goes back to.
+pub(crate) struct Hooks {
+    pub pick: Pick,
+    pub restore: Option<FocusHandle>,
+    pub on_close: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+}
+
 impl OpenMenu {
     pub fn new(rows: Vec<Row>, placement: Placement, window: &mut Window, cx: &mut App) -> Self {
         let focus = cx.focus_handle();
@@ -293,10 +301,13 @@ pub(crate) fn panel<S: 'static>(
     palette: &Palette,
     min_width: Pixels,
     open: fn(&mut S) -> &mut Option<OpenMenu>,
-    pick: Pick,
-    restore: Option<FocusHandle>,
-    on_close: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    hooks: Hooks,
 ) -> AnyElement {
+    let Hooks {
+        pick,
+        restore,
+        on_close,
+    } = hooks;
     let rows = menu.level();
     let has_checks = rows.iter().any(|r| r.checked != CheckState::Off);
     let entity = state.clone();
@@ -550,9 +561,11 @@ impl ComposedElement for NativePopup {
                 &p,
                 read.bounds.size.width,
                 popup_open,
-                pick,
-                Some(focus.clone()),
-                None,
+                Hooks {
+                    pick,
+                    restore: Some(focus.clone()),
+                    on_close: None,
+                },
             )
         });
 
@@ -582,8 +595,7 @@ impl ComposedElement for NativePopup {
             .role(Role::ComboBox)
             .aria_expanded(is_open)
             .aria_label(face.clone())
-            .track_focus(&focus)
-            .tab_stop(enabled)
+            .focus_stop(&focus, enabled)
             .relative()
             .flex()
             .flex_none()
@@ -649,6 +661,7 @@ fn popup_rows(entries: &[MenuEntry], first: usize, selected: usize) -> Vec<Row> 
 struct ContextState {
     open: Option<OpenMenu>,
     bounds: Bounds<Pixels>,
+    restore: Option<FocusHandle>,
 }
 
 fn context_open(state: &mut ContextState) -> &mut Option<OpenMenu> {
@@ -661,6 +674,7 @@ impl ComposedElement for NativeContextMenu {
         let state = keyed(window, cx, |_| ContextState {
             open: None,
             bounds: Bounds::default(),
+            restore: None,
         });
         let child = std::mem::replace(&mut self.child, div().into_any_element());
         let read = state.read(cx);
@@ -671,16 +685,18 @@ impl ComposedElement for NativeContextMenu {
                     on_select(&row.id, window, cx);
                 }
             });
-            let restore = window.focused(cx);
+            let restore = read.restore.clone();
             panel(
                 &state,
                 menu,
                 &p,
                 px(0.),
                 context_open,
-                pick,
-                restore,
-                self.on_close.clone(),
+                Hooks {
+                    pick,
+                    restore,
+                    on_close: self.on_close.clone(),
+                },
             )
         });
 
@@ -703,8 +719,10 @@ impl ComposedElement for NativeContextMenu {
                 MenuOrigin::Pointer => position,
                 MenuOrigin::ElementTopLeft => bounds.origin,
             };
+            let restore = window.focused(cx);
             let menu = OpenMenu::new(rows_of(&entries), Placement::At(at), window, cx);
             open_state.update(cx, |state, cx| {
+                state.restore = restore;
                 state.open = Some(menu);
                 cx.notify();
             });

@@ -135,10 +135,9 @@ impl Model {
     pub fn prev_word(&self, offset: usize) -> usize {
         self.text
             .split_word_bound_indices()
-            .filter(|(i, word)| *i < offset && is_word(word))
-            .map(|(i, _)| i)
-            .last()
-            .unwrap_or(0)
+            .rev()
+            .find(|(i, word)| *i < offset && is_word(word))
+            .map_or(0, |(i, _)| i)
     }
 
     /// The end of the word at or after `offset`, as Ctrl+Right moves.
@@ -354,14 +353,14 @@ impl Model {
         true
     }
 
-    pub fn to_utf16(&self, offset: usize) -> usize {
+    pub fn utf16_of(&self, offset: usize) -> usize {
         self.text[..offset.min(self.text.len())]
             .chars()
             .map(char::len_utf16)
             .sum()
     }
 
-    pub fn from_utf16(&self, offset: usize) -> usize {
+    pub fn offset_of_utf16(&self, offset: usize) -> usize {
         let mut units = 0;
         for (i, c) in self.text.char_indices() {
             if units >= offset {
@@ -372,12 +371,12 @@ impl Model {
         self.text.len()
     }
 
-    pub fn range_to_utf16(&self, range: &Range<usize>) -> Range<usize> {
-        self.to_utf16(range.start)..self.to_utf16(range.end)
+    pub fn utf16_range(&self, range: &Range<usize>) -> Range<usize> {
+        self.utf16_of(range.start)..self.utf16_of(range.end)
     }
 
-    pub fn range_from_utf16(&self, range: &Range<usize>) -> Range<usize> {
-        self.from_utf16(range.start)..self.from_utf16(range.end)
+    pub fn range_of_utf16(&self, range: &Range<usize>) -> Range<usize> {
+        self.offset_of_utf16(range.start)..self.offset_of_utf16(range.end)
     }
 }
 
@@ -530,10 +529,10 @@ mod tests {
     #[test]
     fn utf16_offsets_round_trip_through_astral_characters() {
         let m = Model::new("a😀b");
-        assert_eq!(m.to_utf16(5), 3);
-        assert_eq!(m.from_utf16(3), 5);
-        assert_eq!(m.range_from_utf16(&(1..3)), 1..5);
-        assert_eq!(m.from_utf16(99), 6);
+        assert_eq!(m.utf16_of(5), 3);
+        assert_eq!(m.offset_of_utf16(3), 5);
+        assert_eq!(m.range_of_utf16(&(1..3)), 1..5);
+        assert_eq!(m.offset_of_utf16(99), 6);
     }
 
     #[test]

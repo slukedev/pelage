@@ -12,6 +12,7 @@ use super::{BOLD, Disabled, Focus, control_height, font_scale, keyed, symbol, te
 use crate::controls::{NativeSegmented, TrackingMode};
 use crate::core::element::{ComposedElement, composed_element};
 use crate::core::value::NativeValue;
+use crate::platform::linux::controls::FocusStop;
 use crate::platform::linux::style::{hsla, palette, shadow};
 use crate::platform::linux::tokens::{adwaita, adwaita::metrics as m, rgba_pct};
 
@@ -84,8 +85,7 @@ impl ComposedElement for NativeSegmented {
         let mut group = text_base(div(), &p)
             .id(self.id.clone())
             .role(Role::RadioGroup)
-            .track_focus(&focus)
-            .tab_stop(self.enabled)
+            .focus_stop(&focus, self.enabled)
             .flex()
             .flex_none()
             .items_center()

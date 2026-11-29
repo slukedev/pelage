@@ -12,6 +12,7 @@ use super::{BOLD, Disabled, Focus, control_height, font_scale, keyed, symbol, te
 use crate::controls::{ButtonBezel, NativeButton};
 use crate::core::element::{ComposedElement, composed_element};
 use crate::core::value::{ControlSize, NativeHandler, NativeValue};
+use crate::platform::linux::controls::FocusStop;
 use crate::platform::linux::root;
 use crate::platform::linux::style::{Palette, palette};
 use crate::platform::linux::tokens::adwaita::metrics as m;
@@ -215,7 +216,7 @@ impl ComposedElement for NativeButton {
             .then(|| self.title.clone())
             .filter(|t| !t.is_empty());
         let trailing = (shape == Shape::ImageText)
-            .then(|| self.symbol.as_deref())
+            .then_some(self.symbol.as_deref())
             .flatten()
             .map(|name| symbol(name, icon_side, fill.text, cx));
 
@@ -232,8 +233,7 @@ impl ComposedElement for NativeButton {
             .id(self.id.clone())
             .role(Role::Button)
             .aria_label(self.title.clone())
-            .track_focus(&focus.handle)
-            .tab_stop(enabled)
+            .focus_stop(&focus.handle, enabled)
             .relative()
             .flex()
             .flex_none()

@@ -25,6 +25,7 @@ pub use crate::core::sidebar::{
     SidebarDiff, SidebarDrop, SidebarExpand, SidebarIcon, SidebarItem, SidebarMove, sidebar_group,
     sidebar_item,
 };
+use crate::platform::linux::controls::FocusStop;
 use crate::platform::linux::controls::{BOLD, shape, symbol};
 use crate::platform::linux::glyph::Glyph;
 use crate::platform::linux::style::{Palette, palette};
@@ -680,8 +681,7 @@ pub(crate) fn pane(
     div()
         .id("ng-sidebar")
         .key_context("NativeSidebar")
-        .track_focus(&state.focus)
-        .tab_stop(true)
+        .focus_stop(&state.focus, true)
         .role(Role::Tree)
         .flex()
         .flex_col()

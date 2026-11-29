@@ -101,7 +101,8 @@ fn apply_gamma(v: f32) -> f32 {
     }
 }
 
-/// sRGB (0..1) to Oklab (L, a, b).
+/// sRGB (0..1) to Oklab (L, a, b). The matrices are libadwaita's, digit for digit.
+#[allow(clippy::excessive_precision)]
 pub fn srgb_to_oklab(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
     let (r, g, b) = (unapply_gamma(r), unapply_gamma(g), unapply_gamma(b));
     let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
@@ -115,6 +116,7 @@ pub fn srgb_to_oklab(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
 }
 
 /// Oklab to sRGB (0..1, may be out of gamut; caller clamps).
+#[allow(clippy::excessive_precision)]
 pub fn oklab_to_srgb(lab_l: f32, a: f32, b: f32) -> (f32, f32, f32) {
     let l = (lab_l + 0.3963377774 * a + 0.2158037573 * b).powi(3);
     let m = (lab_l - 0.1055613458 * a - 0.0638541728 * b).powi(3);

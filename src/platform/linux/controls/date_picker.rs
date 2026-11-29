@@ -19,6 +19,7 @@ use super::button::{Look, fills};
 use super::{BOLD, Disabled, Focus, control_height, keyed, shape, text_base};
 use crate::controls::{DateElements, DatePickerStyle, NativeDatePicker, native_stepper};
 use crate::core::element::{ComposedElement, composed_element};
+use crate::platform::linux::controls::FocusStop;
 use crate::platform::linux::glyph::Glyph;
 use crate::platform::linux::popover::{self, Anchor};
 use crate::platform::linux::settings::DesktopSettings;
@@ -472,8 +473,7 @@ impl ComposedElement for NativeDatePicker {
             let ring = read.focus.ring(window, &p, p.radius.card, -1.);
             return text_base(div(), &p)
                 .id(self.id.clone())
-                .track_focus(&focus)
-                .tab_stop(enabled)
+                .focus_stop(&focus, enabled)
                 .relative()
                 .flex()
                 .flex_col()
@@ -544,8 +544,7 @@ impl ComposedElement for NativeDatePicker {
             .role(Role::DateTimeInput)
             .aria_expanded(open)
             .aria_label(label.clone())
-            .track_focus(&focus)
-            .tab_stop(enabled)
+            .focus_stop(&focus, enabled)
             .relative()
             .flex()
             .flex_none()

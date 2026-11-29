@@ -1,0 +1,84 @@
+# Linux
+
+Linux has no way to embed GTK 4 widgets in another toolkit's window, so NativeGPUI draws every
+control with GPUI to libadwaita 1.9's spec (GNOME 50), with Breeze 6.8's deltas on KDE, and
+reaches the desktop through xdg-desktop-portal. Values and sources are in
+`src/platform/linux/tokens/`.
+
+## Setup
+
+```rust
+gpui_platform::application().run(|cx| {
+    native_gpui::tokens::init(cx);     // theme feed: portal settings into `Theme`
+    native_gpui::install_menus(cx);    // primary menu, Ctrl+Q, Ctrl+W
+    cx.open_window(native_gpui::window_options(), |window, cx| { /* ... */ });
+});
+```
+
+Wrap the window's content in `native_root(..)`. It draws the decorations, the header bar
+(`.title`, `.subtitle`, `.header_start`, `.header_end`, Linux only), the sidebar, sets the
+system font and handles Tab, Shift+Tab and Return for the default button.
+
+`native-gpui` depends on `gpui_linux` with `x11` and `wayland`, so an app gets both windowing
+backends without naming them.
+
+## What is native
+
+| Area | Linux |
+|---|---|
+| Controls | GPUI-drawn `GtkButton`, check and radio, `AdwToggleGroup`, `GtkSwitch`, `GtkScale`, `GtkSpinButton`, `GtkEntry` (password, search, combo), dropdown, popover menus, `GtkProgressBar`, `AdwSpinner`, `GtkLevelBar`, overlay scroll bars, Nautilus path bar, `GtkCalendar` popover, colour palette |
+| Text | Real editing on GPUI's input handler: IME composition, clipboard and primary selection, word movement, undo, password peek |
+| Window | Client-side decorations with an Adwaita header bar on GNOME (`button-layout` decides the controls); server-side on KDE |
+| Menus | One primary menu at the header bar's end; About last; chords bound with Ctrl for ⌘ |
+| Sidebar | `AdwNavigationSplitView`-style pane: neutral selection, sections, badges, disclosure, drag to resize, overlay below 400 px |
+| Dialogs | `native_gpui::dialogs`: FileChooser, OpenURI (`http`, `https`, `mailto` only), Screenshot `PickColor` |
+| Icons | Symbolic icons from the user's icon theme by freedesktop name; SF Symbol names used by the API are mapped. The controls' own glyphs (check, arrows, window controls, search, clear) are drawn in code |
+
+## Desktop detection
+
+`XDG_CURRENT_DESKTOP` is read once. A `KDE` entry selects Breeze colours, 5 px radii, Noto Sans
+10, regular-weight buttons and server-side decorations. `GNOME` and anything else get Adwaita.
+
+## Portal settings
+
+Read once with `ReadAll`, then followed through `SettingChanged`, on the background executor.
+Every value is validated on the UI thread; unknown enums and malformed values are ignored.
+
+| Setting | xdg-desktop-portal | Without it |
+|---|---|---|
+| `org.freedesktop.appearance color-scheme` | any with the appearance namespace | Light |
+| `accent-color` | 1.17+ | Adwaita blue, Breeze highlight on KDE |
+| `contrast` | backend dependent | `org.gnome.desktop.a11y.interface high-contrast`, else off |
+| `reduced-motion` | 1.21+ | `enable-animations`, else motion on |
+| `org.gnome.desktop.interface` `font-name`, `text-scaling-factor`, `clock-format`, `icon-theme` | any | Adwaita Sans 11 (stand-ins: Cantarell, Inter, Noto Sans), 1.0, 24 h, Adwaita |
+| `org.gnome.desktop.wm.preferences button-layout` | any | `:close` on GNOME, GPUI's default elsewhere |
+| `org.kde.kdeglobals.General font` | KDE portal | Noto Sans 10 |
+
+No portal at all: Light, Adwaita blue, no crash. An accent component outside 0..1 means "no
+accent", as the portal spec says.
+
+## Motion
+
+Time-based, at the display's rate, nothing ticks while idle: the switch slides in 100 ms
+(ease-out-cubic), focus rings ease in over 200 ms, the sidebar overlay springs like
+`AdwOverlaySplitView`, popovers open instantly as GTK 4's do. With reduced motion every
+transition lands at once; the spinner keeps turning, as `AdwSpinner` does. The pulsing bar and
+spinner ask for frames only while on screen.
+
+## Known limits
+
+- Wayland dialogs open unparented: GPUI does not expose an xdg-foreign handle. X11 passes the XID.
+- Month and weekday names are English; the week starts on Sunday for the territories that use
+  it (from `LC_ALL`, `LC_TIME`, `LANG`), Monday otherwise.
+- Sidebar rows do not reorder or take file drops yet (`on_reorder`, `on_drop_paths` never fire).
+- Hover and press colours change at once rather than over libadwaita's 200 ms.
+- The scale knob stays round when marks show (libadwaita turns it into a pointer).
+- `MenuView` rows and macOS-only setters are ignored.
+- Accessibility: roles, labels and states are set through GPUI's AccessKit tree; it is only as
+  complete as GPUI's Linux AccessKit bridge.
+
+## Testing
+
+`cargo test --lib` covers token maths, portal validation, the text model, slider and stepper
+maths, sidebar and menu keyboard navigation. `probes/linux_click.sh` clicks and types into
+`probes/linux_click.rs` under Xvfb and checks each handler fired.

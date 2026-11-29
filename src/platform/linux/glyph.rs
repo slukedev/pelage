@@ -197,9 +197,11 @@ impl Element for Shape {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        let mut style = Style::default();
-        style.size = size(self.side.into(), self.side.into());
-        style.flex_shrink = 0.;
+        let style = Style {
+            size: size(self.side.into(), self.side.into()),
+            flex_shrink: 0.,
+            ..Style::default()
+        };
         (window.request_layout(style, [], cx), ())
     }
 

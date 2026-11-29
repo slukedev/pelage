@@ -244,6 +244,7 @@ impl ComposedElement for NativeStepper {
             .child(
                 div()
                     .flex_1()
+                    .pl(px(m::ENTRY_PAD_X - 2.))
                     .min_w(px(m::SPIN_TEXT_MIN_WIDTH + 2. * m::SPIN_TEXT_PAD + 24.))
                     .child(field),
             )
