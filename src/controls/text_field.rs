@@ -16,12 +16,12 @@ use objc2_foundation::{
     MainThreadMarker, NSArray, NSNotification, NSNumber, NSObject, NSRange, NSString,
 };
 
-use crate::bridge::host::{
-    ControlSize, Layer, NativeDispatch, NativeHandler, NativeRead, NativeValue, Slot, Target,
-    ValueKind, hosted_element, wire,
-};
 use crate::controls::{
     measured, nsstring_is, sync_control_size, sync_enabled, sync_font_size, with_width,
+};
+use crate::platform::macos::host::{
+    ControlSize, Layer, NativeDispatch, NativeHandler, NativeRead, NativeValue, Slot, Target,
+    ValueKind, hosted_element, wire,
 };
 
 const CHANGE_CHANNEL: u64 = 0;

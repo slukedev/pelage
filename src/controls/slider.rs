@@ -4,10 +4,10 @@ use std::rc::Rc;
 use gpui::{App, ElementId, Style, Window};
 use objc2_app_kit::NSSlider;
 
-use crate::bridge::host::{
+use crate::controls::{measured, number_handler, place_control, sync_control_size, sync_enabled};
+use crate::platform::macos::host::{
     ControlSize, NativeHandler, NativeValue, Slot, ValueKind, hosted_element,
 };
-use crate::controls::{measured, number_handler, place_control, sync_control_size, sync_enabled};
 
 pub fn native_slider(id: impl Into<ElementId>, value: f64) -> NativeSlider {
     NativeSlider {

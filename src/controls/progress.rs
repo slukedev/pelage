@@ -4,9 +4,11 @@ use objc2_app_kit::{
     NSProgressIndicatorStyle,
 };
 
-use crate::bridge::host::{ControlSize, Layer, NativeHandler, Slot, ValueKind, hosted_element};
 use crate::controls::{
     axis, fitting_size_of, measured, number_handler, place_control, sync_enabled,
+};
+use crate::platform::macos::host::{
+    ControlSize, Layer, NativeHandler, Slot, ValueKind, hosted_element,
 };
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]

@@ -10,7 +10,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{MainThreadMarker, NSArray, NSCopying, NSObject, NSString, NSURL};
 
-use crate::bridge::appkit::gpui_window;
+use crate::platform::macos::appkit::gpui_window;
 
 struct RequestorIvars {
     files: RefCell<Vec<PathBuf>>,

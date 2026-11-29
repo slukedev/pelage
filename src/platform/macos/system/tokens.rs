@@ -29,9 +29,9 @@ use objc2_foundation::{
     NSSize, NSString, ns_string,
 };
 
-use crate::bridge::host::ControlSize;
-use crate::chrome::sidebar::CORE_TYPES_BUNDLE;
-use crate::system::color::from_nscolor;
+use crate::platform::macos::chrome::sidebar::CORE_TYPES_BUNDLE;
+use crate::platform::macos::host::ControlSize;
+use crate::platform::macos::system::color::from_nscolor;
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Appearance {

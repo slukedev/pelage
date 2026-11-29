@@ -4,9 +4,9 @@ use objc2::{MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSBox, NSBoxType, NSResponder, NSTitlePosition, NSView};
 use objc2_foundation::{MainThreadMarker, NSObject, NSPoint, NSRect};
 
-use crate::bridge::host::{Layer, Slot, full_size, hosted_element};
-use crate::system::color::to_nscolor;
-use crate::system::tokens::SystemColor;
+use crate::platform::macos::host::{Layer, Slot, full_size, hosted_element};
+use crate::platform::macos::system::color::to_nscolor;
+use crate::platform::macos::system::tokens::SystemColor;
 
 pub fn native_rule(id: impl Into<ElementId>) -> NativeRule {
     NativeRule {

@@ -20,10 +20,10 @@ use objc2_foundation::{
     NSRectEdge, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer, NSURL,
 };
 
-use crate::bridge::appkit::{Container, gpui_window};
-use crate::bridge::host::{Layer, NativeHost, Target, defer};
-use crate::bridge::root::wrapper_element;
-use crate::chrome::window_chrome::{chrome_host, native_rect};
+use crate::platform::macos::appkit::{Container, gpui_window};
+use crate::platform::macos::chrome::window_chrome::{chrome_host, native_rect};
+use crate::platform::macos::host::{Layer, NativeHost, Target, defer};
+use crate::platform::macos::root::wrapper_element;
 
 #[derive(Clone, Default)]
 pub struct SurfaceAnchor(Rc<AnchorState>);

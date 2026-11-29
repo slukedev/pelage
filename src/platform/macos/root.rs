@@ -3,8 +3,8 @@ use gpui::{
     StyleRefinement, Styled, TitlebarOptions, Window, WindowBackgroundAppearance, WindowOptions,
 };
 
-use crate::bridge::appkit::focus_gpui;
-use crate::bridge::host::NativeHost;
+use crate::platform::macos::appkit::focus_gpui;
+use crate::platform::macos::host::NativeHost;
 
 macro_rules! wrapper_element {
     ($ty:ty $(, before_layout: $before:path)?) => {

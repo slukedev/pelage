@@ -14,8 +14,8 @@ use objc2_quick_look_ui::{
     QLPreviewItem, QLPreviewPanel, QLPreviewPanelDataSource, QLPreviewPanelDelegate,
 };
 
-use crate::bridge::appkit::gpui_window;
-use crate::system::thumbnails;
+use crate::platform::macos::appkit::gpui_window;
+use crate::platform::macos::system::thumbnails;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum QuickLookKey {

@@ -10,10 +10,10 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{MainThreadMarker, NSObject, NSPoint, NSRect, NSSize, NSString};
 
-use crate::bridge::host::{Layer, Slot, hosted_element};
 use crate::controls::{snap_origin, symbol_image};
-use crate::system::color::to_nscolor;
-use crate::system::tokens::{Symbol, SystemColor, bitmap, ns_font_weight};
+use crate::platform::macos::host::{Layer, Slot, hosted_element};
+use crate::platform::macos::system::color::to_nscolor;
+use crate::platform::macos::system::tokens::{Symbol, SystemColor, bitmap, ns_font_weight};
 
 const RASTERS_KEPT: usize = 256;
 

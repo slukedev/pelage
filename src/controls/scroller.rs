@@ -11,7 +11,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{MainThreadMarker, NSNotificationCenter, NSObject, NSPoint, NSRect, NSSize};
 
-use crate::bridge::host::{Layer, NativeRead, Slot, Target, full_size, hosted_element};
+use crate::platform::macos::host::{Layer, NativeRead, Slot, Target, full_size, hosted_element};
 
 const FLASH_EVERY: Duration = Duration::from_millis(500);
 

@@ -20,8 +20,8 @@ use objc2::rc::Retained;
 use objc2_app_kit::{NSControl, NSControlSize, NSFont, NSImage, NSView};
 use objc2_foundation::{MainThreadMarker, NSSize, NSString};
 
-use crate::bridge::appkit::fitting_size_keyed;
-use crate::bridge::host::{ControlSize, Layer, NativeHandler, NativeValue, Slot, wire};
+use crate::platform::macos::appkit::fitting_size_keyed;
+use crate::platform::macos::host::{ControlSize, Layer, NativeHandler, NativeValue, Slot, wire};
 
 pub use button::{
     ButtonBezel, CheckState, NativeButton, NativeCheckbox, NativeRadio, NativeSegmented,

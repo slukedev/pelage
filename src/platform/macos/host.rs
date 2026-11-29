@@ -16,7 +16,7 @@ use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{NSControl, NSControlSize, NSView, NSWindowOrderingMode};
 use objc2_foundation::{MainThreadMarker, NSObject, NSRect, NSString};
 
-use crate::bridge::appkit::{
+use crate::platform::macos::appkit::{
     Container, adopt_hosted_accessibility, adopt_key_path, gpui_view, rects_equal, to_rect,
 };
 
@@ -769,10 +769,10 @@ macro_rules! hosted_element {
                 window: &mut gpui::Window,
                 cx: &mut gpui::App,
             ) {
-                let slot = $crate::bridge::host::Slot {
+                let slot = $crate::platform::macos::host::Slot {
                     id: id.expect("native components always return an ElementId"),
-                    key: $crate::bridge::host::element_key(id),
-                    host: $crate::bridge::host::NativeHost::get(window, cx),
+                    key: $crate::platform::macos::host::element_key(id),
+                    host: $crate::platform::macos::host::NativeHost::get(window, cx),
                     bounds,
                     mask: window.content_mask().bounds,
                 };

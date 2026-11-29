@@ -19,8 +19,8 @@ use objc2_foundation::{MainThreadMarker, NSEdgeInsets, NSObject, NSPoint, NSRect
 
 #[cfg(feature = "private-api")]
 use super::private_api;
-use crate::bridge::appkit::fitting_size;
-use crate::bridge::host::{Layer, NativeHost, element_key};
+use crate::platform::macos::appkit::fitting_size;
+use crate::platform::macos::host::{Layer, NativeHost, element_key};
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum Material {

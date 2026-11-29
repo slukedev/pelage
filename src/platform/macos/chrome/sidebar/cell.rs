@@ -562,7 +562,7 @@ mod tests {
     use objc2_foundation::NSSize;
 
     use super::*;
-    use crate::chrome::sidebar::SidebarRowSize;
+    use crate::platform::macos::chrome::sidebar::SidebarRowSize;
 
     const AIRDROP_REP_POINTS: [f64; 8] = [16., 16., 18., 18., 24., 24., 32., 32.];
 

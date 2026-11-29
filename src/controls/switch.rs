@@ -3,10 +3,10 @@ use objc2::MainThreadOnly;
 use objc2_app_kit::{NSBackingStoreType, NSSwitch, NSWindow, NSWindowStyleMask};
 use objc2_foundation::NSRect;
 
-use crate::bridge::host::{ControlSize, NativeHandler, Slot, ValueKind, hosted_element};
 use crate::controls::{
     CheckState, bool_handler, measured, place_control, sync_control_size, sync_enabled,
 };
+use crate::platform::macos::host::{ControlSize, NativeHandler, Slot, ValueKind, hosted_element};
 
 pub fn native_switch(id: impl Into<ElementId>, on: bool) -> NativeSwitch {
     NativeSwitch {

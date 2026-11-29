@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use crate::controls::menu::{event_mask, set_state};
 use crate::controls::{CheckState, MenuView};
-use crate::system::wording::worded;
+use crate::platform::macos::system::wording::worded;
 use block2::RcBlock;
 use gpui::{Action, App, AsyncApp, Keystroke, Menu, MenuItem, SharedString};
 use objc2::rc::{Retained, Weak};
@@ -334,7 +334,7 @@ pub fn install_menus(cx: &mut App) {
     app_menu.add_row(&format!("Quit {name}"), sel!(terminate:), "q", CMD);
 
     let file = section(mtm, &bar, "File");
-    crate::chrome::tabs::teach_new_tab(mtm);
+    crate::platform::macos::chrome::tabs::teach_new_tab(mtm);
     file.add_row("New Tab", sel!(newWindowForTab:), "t", CMD);
     file.add_row("Close", sel!(performClose:), "w", CMD);
 

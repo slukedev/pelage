@@ -15,13 +15,13 @@ use objc2_foundation::{
     NSArray, NSAttributedString, NSDate, NSMutableAttributedString, NSRange, NSString, NSURL,
 };
 
-use crate::bridge::host::{
-    NativeDispatch, NativeHandler, NativeRead, Slot, ValueKind, hosted_element,
-};
 use crate::controls::{
     fitting_size_of, measured, nsstring_is, number_handler, place_control, sync_enabled,
 };
-use crate::system::color::{from_nscolor, to_nscolor};
+use crate::platform::macos::host::{
+    NativeDispatch, NativeHandler, NativeRead, Slot, ValueKind, hosted_element,
+};
+use crate::platform::macos::system::color::{from_nscolor, to_nscolor};
 
 type Handler<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
 

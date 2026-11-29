@@ -14,7 +14,7 @@ use objc2_quick_look_thumbnailing::{
     QLThumbnailGenerator, QLThumbnailRepresentation,
 };
 
-use crate::system::tokens;
+use crate::platform::macos::system::tokens;
 
 const MAX_CACHE: usize = 4096;
 const MAX_BYTES: usize = 512 << 20;

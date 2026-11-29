@@ -16,7 +16,7 @@ use objc2_foundation::{
 };
 
 use super::{Shared, SidebarDrop, SidebarMove};
-use crate::bridge::appkit::gpui_view;
+use crate::platform::macos::appkit::gpui_view;
 
 pub(super) const ROW_PASTEBOARD_TYPE: &str = "com.native-gpui.sidebar-row";
 

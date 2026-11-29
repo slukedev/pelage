@@ -27,18 +27,18 @@ use objc2_foundation::{
     NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
 };
 
-use crate::bridge::appkit::Container;
-use crate::bridge::host::{
-    ControlSize, Layer, NativeDispatch, NativeHost, Slot, ValueKind, element_key, hosted_element,
-};
 use crate::controls::button::{ButtonBezel, CheckState};
 use crate::controls::{
     hash_of, measured, nsstring_is, place_control, symbol_image, sync_control_size, sync_enabled,
     sync_font_size, with_width,
 };
-use crate::system::color::to_nscolor;
-use crate::system::tokens::{FileType, SystemColor, ns_file_icon};
-use crate::system::wording::worded;
+use crate::platform::macos::appkit::Container;
+use crate::platform::macos::host::{
+    ControlSize, Layer, NativeDispatch, NativeHost, Slot, ValueKind, element_key, hosted_element,
+};
+use crate::platform::macos::system::color::to_nscolor;
+use crate::platform::macos::system::tokens::{FileType, SystemColor, ns_file_icon};
+use crate::platform::macos::system::wording::worded;
 
 /// A native menu row; a separator takes an index as in `NSMenu`, and view rows never report.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]

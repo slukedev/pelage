@@ -35,9 +35,9 @@ use objc2_foundation::{
 use objc2_quartz_core::CAAutoresizingMask;
 
 use crate::Material;
-use crate::bridge::appkit::{Container, draw_now, gpui_view, rects_equal};
 use crate::controls::MenuEntry;
 use crate::materials::RawMaterial;
+use crate::platform::macos::appkit::{Container, draw_now, gpui_view, rects_equal};
 use crate::tokens::{self, SystemColor};
 
 use self::cell::{SidebarCell, row_view, tint_rows};

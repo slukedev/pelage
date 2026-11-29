@@ -11,7 +11,7 @@ use objc2_app_kit::{NSApplication, NSView, NSWindow, NSWindowOrderingMode, NSWin
 use objc2_foundation::{MainThreadMarker, NSSize};
 use objc2_quartz_core::CATransaction;
 
-use crate::bridge::appkit::{draw_now, gpui_view, gpui_window};
+use crate::platform::macos::appkit::{draw_now, gpui_view, gpui_window};
 
 thread_local! {
     static NEW_TAB: RefCell<Option<(AsyncApp, Box<dyn Action>)>> = const { RefCell::new(None) };

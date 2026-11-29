@@ -40,10 +40,10 @@ use objc2_foundation::{
 };
 use objc2_quartz_core::CATransaction;
 
-use crate::bridge::appkit::{Container, draw_now, gpui_view, gpui_window, to_rect};
-use crate::bridge::host::element_key;
 use crate::controls::menu::{MenuEntry, sync_menu};
-use crate::system::wording::worded;
+use crate::platform::macos::appkit::{Container, draw_now, gpui_view, gpui_window, to_rect};
+use crate::platform::macos::host::element_key;
+use crate::platform::macos::system::wording::worded;
 use crate::tokens;
 
 pub fn native_rect(bounds: Bounds<Pixels>) -> NSRect {

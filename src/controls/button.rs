@@ -11,15 +11,15 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{MainThreadMarker, NSString};
 
-use crate::bridge::host::{
-    ControlSize, NativeDispatch, NativeHandler, NativeRead, NativeValue, Slot, ValueKind,
-    hosted_element,
-};
 use crate::controls::{
     bool_handler, measured, nsstring_is, place_control, snap_origin, symbol_image,
     sync_control_size, sync_enabled, sync_font_size, with_width,
 };
-use crate::system::tokens::{SystemColor, ns_font_weight, system_font_size_for};
+use crate::platform::macos::host::{
+    ControlSize, NativeDispatch, NativeHandler, NativeRead, NativeValue, Slot, ValueKind,
+    hosted_element,
+};
+use crate::platform::macos::system::tokens::{SystemColor, ns_font_weight, system_font_size_for};
 
 type Titled =
     unsafe fn(&NSString, Option<&AnyObject>, Option<Sel>, MainThreadMarker) -> Retained<NSButton>;

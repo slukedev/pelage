@@ -12,8 +12,8 @@ use objc2_foundation::{
 };
 use objc2_quartz_core::{CALayer, CATransaction, kCACornerCurveContinuous};
 
-use crate::bridge::host::{Layer, Slot, full_size, hosted_element};
-use crate::system::color::to_nscolor;
+use crate::platform::macos::host::{Layer, Slot, full_size, hosted_element};
+use crate::platform::macos::system::color::to_nscolor;
 
 pub const INERT_INPUTS: [&str; 8] = [
     "inputBlurOpacity3",
