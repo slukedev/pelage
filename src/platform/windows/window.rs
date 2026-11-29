@@ -1,16 +1,22 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
 use ::windows::Wdk::System::SystemServices::RtlGetVersion;
-use ::windows::Win32::Foundation::{FALSE, HWND, TRUE};
+use ::windows::Win32::Foundation::{FALSE, HWND, LPARAM, LRESULT, TRUE, WPARAM};
 use ::windows::Win32::Graphics::Dwm::{
     DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
 };
 use ::windows::Win32::System::SystemInformation::OSVERSIONINFOW;
+use ::windows::Win32::UI::WindowsAndMessaging::{
+    CallWindowProcW, DefWindowProcW, GWLP_WNDPROC, SetWindowLongPtrW, WM_DESTROY, WNDPROC,
+};
 use gpui::{TitlebarOptions, WindowBackgroundAppearance, WindowOptions, px, size};
 
 use crate::core::theme::Appearance;
+use crate::platform::windows::xaml::contain;
 
 /// Mica behind the window where Windows has it (Windows 11 22H2, build 22621, and later), an opaque
 /// background elsewhere; the system caption, rounded corners and a size controls still fit in.
@@ -83,4 +89,80 @@ pub(crate) fn apply_frame(hwnd: HWND, appearance: Appearance) {
     }
     set_attribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND);
     apply_caption(hwnd, appearance);
+}
+
+type Teardown = Box<dyn FnOnce()>;
+
+struct Hooked {
+    previous: isize,
+    teardown: Vec<Teardown>,
+}
+
+thread_local! {
+    static HOOKED: RefCell<HashMap<isize, Hooked>> = RefCell::new(HashMap::new());
+}
+
+/// Runs `teardown` as GPUI's window `hwnd` is destroyed, before its child windows are: islands
+/// must close while the window they sit in still exists, and GPUI reports a closed window only
+/// after it is gone.
+pub(crate) fn on_destroy(hwnd: isize, teardown: impl FnOnce() + 'static) {
+    if hwnd == 0 {
+        return;
+    }
+    let mut teardown: Option<Teardown> = Some(Box::new(teardown));
+    HOOKED.with_borrow_mut(|hooked| {
+        if let Some(entry) = hooked.get_mut(&hwnd) {
+            entry.teardown.extend(teardown.take());
+        }
+    });
+    let Some(teardown) = teardown else {
+        return;
+    };
+    let procedure: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT = destroying;
+    // SAFETY: `hwnd` is GPUI's live window on this, its owning, thread; the procedure replaced is
+    // kept and called for every message, and restored on WM_DESTROY.
+    let previous =
+        unsafe { SetWindowLongPtrW(HWND(hwnd as *mut _), GWLP_WNDPROC, procedure as isize) };
+    if previous == 0 {
+        log::warn!("native-gpui: cannot watch the window for its teardown; islands close late");
+        return;
+    }
+    HOOKED.with_borrow_mut(|hooked| {
+        hooked.insert(
+            hwnd,
+            Hooked {
+                previous,
+                teardown: vec![teardown],
+            },
+        )
+    });
+}
+
+unsafe extern "system" fn destroying(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let key = hwnd.0 as isize;
+    let previous = HOOKED.with_borrow(|hooked| hooked.get(&key).map(|entry| entry.previous));
+    let Some(previous) = previous else {
+        // SAFETY: the default procedure takes any message for a live window.
+        return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+    };
+    if message == WM_DESTROY {
+        let teardown = HOOKED
+            .with_borrow_mut(|hooked| hooked.remove(&key))
+            .map(|entry| entry.teardown)
+            .unwrap_or_default();
+        for run in teardown {
+            contain("window teardown", run);
+        }
+        // SAFETY: puts GPUI's own procedure back on its window before it handles the message.
+        unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, previous) };
+    }
+    // SAFETY: `previous` is the window's procedure as SetWindowLongPtrW returned it.
+    let previous: WNDPROC = unsafe { std::mem::transmute::<isize, WNDPROC>(previous) };
+    // SAFETY: forwards the message unchanged to the window's own procedure.
+    unsafe { CallWindowProcW(previous, hwnd, message, wparam, lparam) }
 }

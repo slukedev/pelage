@@ -24,6 +24,15 @@ pub(crate) fn report(site: &'static str, result: Result<()>) {
     }
 }
 
+/// Runs a callback XAML or Win32 called, where a panic would abort the process: it is logged and
+/// the event dropped instead.
+pub(crate) fn contain<R: Default>(site: &'static str, run: impl FnOnce() -> R) -> R {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|_| {
+        log::error!("native-gpui: {site} panicked; the event was dropped");
+        R::default()
+    })
+}
+
 /// `slot` takes `want`, saying whether it changed: props are diffed against what was last
 /// written, so an unchanged frame makes no XAML call at all.
 pub(crate) fn changed<T: PartialEq>(slot: &mut Option<T>, want: T) -> bool {

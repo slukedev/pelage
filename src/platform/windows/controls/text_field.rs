@@ -18,7 +18,7 @@ use crate::platform::windows::controls::{
 use crate::platform::windows::fallback::labelled;
 use crate::platform::windows::menus;
 use crate::platform::windows::surface::{Events, Slot, key_held, pass};
-use crate::platform::windows::xaml::{changed, read_text, report};
+use crate::platform::windows::xaml::{changed, contain, read_text, report};
 
 fn channel(key: u64, name: &str) -> u64 {
     hash_of((key, name))
@@ -228,38 +228,48 @@ fn wire(
         Field::Search(x) => {
             let changed_text = changed_text.clone();
             revokers.push(x.TextChanged(move |sender, args| {
-                let typed = args
-                    .as_ref()
-                    .and_then(|args| args.Reason().ok())
-                    .is_none_or(|reason| reason == AutoSuggestionBoxTextChangeReason::UserInput);
-                if typed {
-                    changed_text(sender.as_ref().cloned().map(Field::Search));
-                }
+                contain("text_field.TextChanged", || {
+                    let typed = args
+                        .as_ref()
+                        .and_then(|args| args.Reason().ok())
+                        .is_none_or(|reason| {
+                            reason == AutoSuggestionBoxTextChangeReason::UserInput
+                        });
+                    if typed {
+                        changed_text(sender.as_ref().cloned().map(Field::Search));
+                    }
+                })
             })?);
             let events = events.clone();
             revokers.push(x.QuerySubmitted(move |_, args| {
-                if let Some(query) = args.as_ref().and_then(|args| args.QueryText().ok()) {
-                    fire(&events, channel(key, "submit"), NativeValue::Text(query));
-                }
+                contain("text_field.QuerySubmitted", || {
+                    if let Some(query) = args.as_ref().and_then(|args| args.QueryText().ok()) {
+                        fire(&events, channel(key, "submit"), NativeValue::Text(query));
+                    }
+                })
             })?);
         }
         Field::Combo(x) => {
             let changed_text = changed_text.clone();
             revokers.push(x.TextSubmitted(move |sender, _| {
-                changed_text(sender.as_ref().cloned().map(Field::Combo))
+                contain("text_field.TextSubmitted", || {
+                    changed_text(sender.as_ref().cloned().map(Field::Combo))
+                })
             })?);
             let (events, held) = (events.clone(), held.clone());
             revokers.push(x.cast::<Selector>()?.SelectionChanged(move |sender, _| {
-                let picked = sender
-                    .as_ref()
-                    .and_then(|sender| sender.cast::<Selector>().ok())
-                    .and_then(|selector| selector.SelectedItem().ok())
-                    .and_then(|item| read_text(&item));
-                if let Some(picked) = picked {
-                    if held.user(picked.clone()) {
-                        held.sent(fire(&events, key, NativeValue::Text(picked)));
+                contain("text_field.SelectionChanged", || {
+                    let picked = sender
+                        .as_ref()
+                        .and_then(|sender| sender.cast::<Selector>().ok())
+                        .and_then(|selector| selector.SelectedItem().ok())
+                        .and_then(|item| read_text(&item));
+                    if let Some(picked) = picked {
+                        if held.user(picked.clone()) {
+                            held.sent(fire(&events, key, NativeValue::Text(picked)));
+                        }
                     }
-                }
+                })
             })?);
         }
     }
@@ -269,39 +279,43 @@ fn wire(
     // Previewed: a text box takes arrows and Tab for itself before a bubbling handler sees them.
     revokers.push(
         element.PreviewKeyDown(move |sender, args: Ref<KeyRoutedEventArgs>| {
-            let (Some(field), Some(args)) = (of(sender.as_ref()), args.as_ref()) else {
-                return;
-            };
-            let (Ok(pressed), Ok(current)) = (args.Key(), field.text()) else {
-                return;
-            };
-            let command = command_for(
-                pressed,
-                key_held(::windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT),
-                caret_at_end(&field),
-            );
-            if let Some(command) = command.filter(|name| commands.0.borrow().contains(name)) {
-                report("field.handled", args.SetHandled(true));
-                events.fire(channel(key, "command"), &(command.to_owned(), current));
-                return;
-            }
-            match pressed {
-                VirtualKey::Enter if kind != Kind::Search => {
-                    fire(&events, channel(key, "submit"), NativeValue::Text(current));
-                }
-                VirtualKey::Escape if commands.1.get() => {
+            contain("text_field.PreviewKeyDown", || {
+                let (Some(field), Some(args)) = (of(sender.as_ref()), args.as_ref()) else {
+                    return;
+                };
+                let (Ok(pressed), Ok(current)) = (args.Key(), field.text()) else {
+                    return;
+                };
+                let command = command_for(
+                    pressed,
+                    key_held(::windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT),
+                    caret_at_end(&field),
+                );
+                if let Some(command) = command.filter(|name| commands.0.borrow().contains(name)) {
                     report("field.handled", args.SetHandled(true));
-                    fire(&events, channel(key, "cancel"), NativeValue::Text(current));
+                    events.fire(channel(key, "command"), &(command.to_owned(), current));
+                    return;
                 }
-                _ => {}
-            }
+                match pressed {
+                    VirtualKey::Enter if kind != Kind::Search => {
+                        fire(&events, channel(key, "submit"), NativeValue::Text(current));
+                    }
+                    VirtualKey::Escape if commands.1.get() => {
+                        report("field.handled", args.SetHandled(true));
+                        fire(&events, channel(key, "cancel"), NativeValue::Text(current));
+                    }
+                    _ => {}
+                }
+            })
         })?,
     );
     if kind == Kind::Plain {
         revokers.push(element.GotFocus(move |sender, _| {
-            if let Some(Field::Plain(text)) = of(sender.as_ref()) {
-                menus::editing(Some(&text));
-            }
+            contain("text_field.GotFocus", || {
+                if let Some(Field::Plain(text)) = of(sender.as_ref()) {
+                    menus::editing(Some(&text));
+                }
+            })
         })?);
     }
     Ok(revokers)
@@ -348,10 +362,13 @@ impl NativeElement for NativeTextField {
                     // An editable ComboBox drops text written before its template applied.
                     let shown: Held<String> = held.clone();
                     let loaded = combo.cast::<FrameworkElement>()?.Loaded(move |sender, _| {
-                        let combo = sender.as_ref().and_then(|s| s.cast::<ComboBox>().ok());
-                        if let (Some(combo), Some(text)) = (combo, shown.shows(|t| t.cloned())) {
-                            report("combo.text", combo.SetText(&text));
-                        }
+                        contain("text_field.Loaded", || {
+                            let combo = sender.as_ref().and_then(|s| s.cast::<ComboBox>().ok());
+                            if let (Some(combo), Some(text)) = (combo, shown.shows(|t| t.cloned()))
+                            {
+                                report("combo.text", combo.SetText(&text));
+                            }
+                        })
                     })?;
                     revokers.push(loaded);
                 }

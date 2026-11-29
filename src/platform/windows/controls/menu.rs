@@ -23,7 +23,7 @@ use crate::platform::windows::controls::{
 use crate::platform::windows::fallback::labelled;
 use crate::platform::windows::palette::rgb8;
 use crate::platform::windows::surface::{Slot, defer, pass};
-use crate::platform::windows::xaml::{brush, changed, report, symbol_icon};
+use crate::platform::windows::xaml::{brush, changed, contain, report, symbol_icon};
 
 /// The icon a row shows: its symbol's glyph, or a filled disc in its dot colour.
 fn row_icon(symbol: Option<&str>, dot: Option<(u8, u8, u8)>) -> Option<IconElement> {
@@ -96,7 +96,8 @@ pub(crate) fn build_menu(
             }
             let pick = pick.clone();
             // The flyout owns the delegate, and the delegate owns nothing of the flyout.
-            item.Click(move |_, _| pick(index))?.into_token();
+            item.Click(move |_, _| contain("menu.Click", || pick(index)))?
+                .into_token();
             item.cast()?
         };
         row.cast::<Control>()?.SetIsEnabled(*enabled)?;
@@ -220,20 +221,22 @@ impl NativePopup {
             let changed = combo
                 .cast::<Selector>()?
                 .SelectionChanged(move |sender, _| {
-                    let Some(row) = sender
-                        .as_ref()
-                        .and_then(|sender| sender.cast::<Selector>().ok())
-                        .and_then(|selector| selector.SelectedIndex().ok())
-                    else {
-                        return;
-                    };
-                    let index = usize::try_from(row)
-                        .ok()
-                        .and_then(|row| indices.borrow().get(row).copied())
-                        .map_or(-1, |index| index as isize);
-                    if index >= 0 && user.user(index) {
-                        user.sent(events.fire(key, &index));
-                    }
+                    contain("menu.SelectionChanged", || {
+                        let Some(row) = sender
+                            .as_ref()
+                            .and_then(|sender| sender.cast::<Selector>().ok())
+                            .and_then(|selector| selector.SelectedIndex().ok())
+                        else {
+                            return;
+                        };
+                        let index = usize::try_from(row)
+                            .ok()
+                            .and_then(|row| indices.borrow().get(row).copied())
+                            .map_or(-1, |index| index as isize);
+                        if index >= 0 && user.user(index) {
+                            user.sent(events.fire(key, &index));
+                        }
+                    })
                 })?;
             let (live, element) = Live::new(combo, vec![changed])?;
             Ok((Combo(live, held, map), element))
@@ -444,11 +447,13 @@ pub(crate) fn show_context_menu(
         let anchor = shared.clone();
         let close_cx = async_cx.clone();
         base.Closed(move |_, _| {
-            SHOWING.set(false);
-            anchor.hide_anchor();
-            if let Some(closed) = closed.clone() {
-                defer(&close_cx, move |window, cx| closed(window, cx));
-            }
+            contain("menu.Closed", || {
+                SHOWING.set(false);
+                anchor.hide_anchor();
+                if let Some(closed) = closed.clone() {
+                    defer(&close_cx, move |window, cx| closed(window, cx));
+                }
+            })
         })?
         .into_token();
         SHOWING.set(true);

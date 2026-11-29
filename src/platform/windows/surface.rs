@@ -30,10 +30,10 @@ use winui::windows_core::{EventRevoker, Interface, Result};
 use crate::core::host::{Dispatch, Edge, Host, Read, Surface};
 use crate::core::theme::{Appearance, Theme};
 use crate::core::value::{Layer, NativeValue, ValueKind, hash_of};
-use crate::platform::windows::focus::{Direction, FocusRing, TERMINUS};
+use crate::platform::windows::focus::{Direction, FocusRing, PANE, TERMINUS};
 use crate::platform::windows::geometry::{PhysicalRect, sane_scale, to_physical};
-use crate::platform::windows::xaml::{element_theme, report};
-use crate::platform::windows::{runtime, theme, window};
+use crate::platform::windows::xaml::{contain, element_theme, report};
+use crate::platform::windows::{runtime, sidebar, theme, window};
 
 pub(crate) type WinHost = Host<IslandSurface>;
 pub(crate) type Slot<'a> = crate::core::element::Slot<'a, WinHost>;
@@ -166,12 +166,27 @@ impl Shared {
     /// Moves keyboard focus from `from` to the next island in `direction` that takes it, or to
     /// GPUI. Says whether an island took it.
     pub(crate) fn move_focus(&self, from: u64, direction: Direction) -> bool {
-        let target = self.ring.borrow().walk(from, direction, |id| {
+        let pane = || sidebar::enter(self.hwnd, direction);
+        match (from, direction) {
+            (TERMINUS, Direction::Forward) if pane() => return true,
+            (PANE, Direction::Backward) => {
+                self.focus_gpui();
+                return false;
+            }
+            _ => {}
+        }
+        let start = if from == PANE { TERMINUS } else { from };
+        // A copy: moving focus raises XAML events that may retire an island and edit the ring.
+        let ring = self.ring.borrow().clone();
+        let target = ring.walk(start, direction, |id| {
             self.island(id)
                 .is_some_and(|island| !island.hidden.get() && island.navigate(direction))
         });
         match target {
             Some(TERMINUS) | None => {
+                if direction == Direction::Backward && from != PANE && pane() {
+                    return true;
+                }
                 self.focus_gpui();
                 false
             }
@@ -190,6 +205,29 @@ impl Shared {
         }
     }
 
+    /// Closes every island, the spare ones too; a slot's node stays, holding nothing.
+    fn close_islands(&self) {
+        let islands: Vec<_> = match self.islands.try_borrow_mut() {
+            Ok(mut islands) => islands.drain().map(|(_, island)| island).collect(),
+            Err(_) => return log::warn!("native-gpui: islands busy at teardown"),
+        };
+        for island in islands {
+            if let Some(island) = island
+                .island
+                .try_borrow_mut()
+                .ok()
+                .and_then(|mut i| i.take())
+            {
+                report("island.close", island.close().map_err(Into::into));
+            }
+        }
+        for spare in [&self.measuring, &self.anchor] {
+            if let Some(spare) = spare.try_borrow_mut().ok().and_then(|mut s| s.take()) {
+                report("spare.close", spare.island.close().map_err(Into::into));
+            }
+        }
+    }
+
     fn new_island(&self, frame: Bounds<Pixels>) -> Result<Rc<IslandNode>> {
         let id = self.next_id.get();
         self.next_id.set(id + 1);
@@ -202,14 +240,16 @@ impl Shared {
         island.set_content(&root)?;
         let shared = self.this.clone();
         island.on_take_focus_requested(move |reason| {
-            let Some(shared) = shared.upgrade() else {
-                return;
-            };
-            let direction = match reason {
-                XamlSourceFocusNavigationReason::Last => Direction::Backward,
-                _ => Direction::Forward,
-            };
-            shared.move_focus(id, direction);
+            contain("surface.on_take_focus_requested", || {
+                let Some(shared) = shared.upgrade() else {
+                    return;
+                };
+                let direction = match reason {
+                    XamlSourceFocusNavigationReason::Last => Direction::Backward,
+                    _ => Direction::Forward,
+                };
+                shared.move_focus(id, direction);
+            })
         })?;
         let node = Rc::new(IslandNode {
             id,
@@ -255,9 +295,11 @@ impl Shared {
             let revoker = if measuring {
                 let (flag, cx) = (loaded.clone(), self.cx.clone());
                 Some(framework.Loaded(move |_, _| {
-                    if !flag.replace(true) {
-                        defer(&cx, |window, _| window.refresh());
-                    }
+                    contain("surface.Loaded", || {
+                        if !flag.replace(true) {
+                            defer(&cx, |window, _| window.refresh());
+                        }
+                    })
                 })?)
             } else {
                 None
@@ -484,6 +526,12 @@ impl Surface for IslandSurface {
             surfaces.retain(|_, surface| surface.strong_count() > 0);
             surfaces.insert(hwnd, Rc::downgrade(&shared));
         });
+        let closing = Rc::downgrade(&shared);
+        window::on_destroy(hwnd, move || {
+            if let Some(shared) = closing.upgrade() {
+                shared.close_islands();
+            }
+        });
         Self {
             shared,
             events: Events {
@@ -496,12 +544,7 @@ impl Surface for IslandSurface {
     }
 
     fn release(&self) {
-        let islands: Vec<_> = self.shared.islands.borrow_mut().drain().collect();
-        for (_, island) in islands {
-            drop(island.island.borrow_mut().take());
-        }
-        self.shared.measuring.borrow_mut().take();
-        self.shared.anchor.borrow_mut().take();
+        self.shared.close_islands();
         SURFACES.with_borrow_mut(|surfaces| surfaces.remove(&self.shared.hwnd));
     }
 
@@ -676,12 +719,12 @@ pub(crate) fn tab_into_islands(msg: &MSG) -> bool {
     if msg.message != WM_KEYDOWN || msg.wParam.0 != usize::from(VK_TAB.0) {
         return false;
     }
-    let Some(shared) = SURFACES
-        .with_borrow(|surfaces| surfaces.get(&(msg.hwnd.0 as isize)).and_then(Weak::upgrade))
+    let hwnd = msg.hwnd.0 as isize;
+    let Some(shared) = SURFACES.with_borrow(|surfaces| surfaces.get(&hwnd).and_then(Weak::upgrade))
     else {
         return false;
     };
-    if shared.gpui_focused.get() || shared.ring.borrow().is_empty() {
+    if shared.gpui_focused.get() || (shared.ring.borrow().is_empty() && !sidebar::has_pane(hwnd)) {
         return false;
     }
     if key_held(VK_CONTROL) || key_held(VK_MENU) {
@@ -710,37 +753,80 @@ pub(crate) fn measured(
     build: impl FnOnce() -> Result<UIElement>,
 ) -> Style {
     thread_local! {
-        static CACHE: RefCell<HashMap<(&'static str, u64), (f32, f32)>> =
-            RefCell::new(HashMap::new());
+        static CACHE: RefCell<Fits> = RefCell::new(Fits::default());
         static MISSES: RefCell<HashMap<(&'static str, u64), u8>> = RefCell::new(HashMap::new());
     }
     const RETRIES: u8 = 8;
+    let theme = Theme::global(cx);
     let key = (
         class,
-        hash_of((inputs, f32::from(Theme::global(cx).font_size).to_bits())),
+        hash_of((
+            inputs,
+            f32::from(theme.font_size).to_bits(),
+            theme.high_contrast,
+        )),
     );
-    let fitted = CACHE
-        .with_borrow(|cache| cache.get(&key).copied())
-        .or_else(|| {
-            let host = host(window, cx)?;
-            if MISSES.with_borrow(|misses| misses.get(&key).copied()) >= Some(RETRIES)
-                || !host.inspect(|surface, _| surface.shared.can_measure())
-            {
-                return None;
-            }
-            let element = build().map_err(|error| report(class, Err(error))).ok()?;
-            let Some(size) = host.inspect(|surface, _| surface.shared.measure(&element)) else {
-                // A template can land a frame late; measure again next frame, a few times at most.
-                MISSES.with_borrow_mut(|misses| *misses.entry(key).or_default() += 1);
-                window.refresh();
-                return None;
-            };
-            CACHE.with_borrow_mut(|cache| cache.insert(key, size));
-            Some(size)
-        });
+    let fitted = CACHE.with_borrow_mut(|cache| cache.get(&key)).or_else(|| {
+        let host = host(window, cx)?;
+        if MISSES.with_borrow(|misses| misses.get(&key).copied()) >= Some(RETRIES)
+            || !host.inspect(|surface, _| surface.shared.can_measure())
+        {
+            return None;
+        }
+        let element = build().map_err(|error| report(class, Err(error))).ok()?;
+        let Some(size) = host.inspect(|surface, _| surface.shared.measure(&element)) else {
+            // A template can land a frame late; measure again next frame, a few times at most.
+            MISSES.with_borrow_mut(|misses| {
+                if misses.len() >= Fits::CAPACITY {
+                    misses.clear();
+                }
+                *misses.entry(key).or_default() += 1;
+            });
+            window.refresh();
+            return None;
+        };
+        CACHE.with_borrow_mut(|cache| cache.insert(key, size));
+        Some(size)
+    });
     let (width, height) = fitted.unwrap_or(fallback);
     Style {
         size: size(px(width.ceil()).into(), px(height.ceil()).into()),
         ..Default::default()
+    }
+}
+
+/// Measured sizes, the least recently used dropped past [`Fits::CAPACITY`]: a key holds a button's
+/// title, so an app that retitles buttons as it runs would otherwise grow it without end.
+#[derive(Default)]
+struct Fits {
+    sizes: HashMap<(&'static str, u64), ((f32, f32), u64)>,
+    clock: u64,
+}
+
+impl Fits {
+    const CAPACITY: usize = 512;
+
+    fn get(&mut self, key: &(&'static str, u64)) -> Option<(f32, f32)> {
+        self.clock += 1;
+        let clock = self.clock;
+        self.sizes.get_mut(key).map(|(size, used)| {
+            *used = clock;
+            *size
+        })
+    }
+
+    fn insert(&mut self, key: (&'static str, u64), size: (f32, f32)) {
+        if self.sizes.len() >= Self::CAPACITY && !self.sizes.contains_key(&key) {
+            let oldest = self
+                .sizes
+                .iter()
+                .min_by_key(|(_, (_, used))| *used)
+                .map(|(key, _)| *key);
+            if let Some(oldest) = oldest {
+                self.sizes.remove(&oldest);
+            }
+        }
+        self.clock += 1;
+        self.sizes.insert(key, (size, self.clock));
     }
 }

@@ -14,7 +14,7 @@ use crate::platform::windows::controls::{
     Held, Live, NativeElement, Shared, WinHost, fire, measured, place, sync_enabled, with_width,
 };
 use crate::platform::windows::surface::Slot;
-use crate::platform::windows::xaml::{changed, report, text};
+use crate::platform::windows::xaml::{changed, contain, report, text};
 
 fn bits(value: f64) -> u64 {
     value.to_bits()
@@ -62,16 +62,18 @@ impl NativeElement for NativeSwitch {
             let held = Held::default();
             let (user, events) = (held.clone(), events.clone());
             let toggled = switch.Toggled(move |sender, _| {
-                let Some(on) = sender
-                    .as_ref()
-                    .and_then(|sender| sender.cast::<ToggleSwitch>().ok())
-                    .and_then(|switch| switch.IsOn().ok())
-                else {
-                    return;
-                };
-                if user.user(on) {
-                    user.sent(fire(&events, key, NativeValue::Bool(on)));
-                }
+                contain("range.Toggled", || {
+                    let Some(on) = sender
+                        .as_ref()
+                        .and_then(|sender| sender.cast::<ToggleSwitch>().ok())
+                        .and_then(|switch| switch.IsOn().ok())
+                    else {
+                        return;
+                    };
+                    if user.user(on) {
+                        user.sent(fire(&events, key, NativeValue::Bool(on)));
+                    }
+                })
             })?;
             let (live, element) = Live::new(switch, vec![toggled])?;
             Ok((Switch(live, held), element))
@@ -142,12 +144,14 @@ impl NativeElement for NativeSlider {
             let held = Held::default();
             let (user, events) = (held.clone(), events.clone());
             let changed = slider.cast::<RangeBase>()?.ValueChanged(move |_, args| {
-                let Some(value) = args.as_ref().and_then(|args| args.NewValue().ok()) else {
-                    return;
-                };
-                if user.user(bits(value)) {
-                    user.sent(fire(&events, key, NativeValue::Number(value)));
-                }
+                contain("range.ValueChanged", || {
+                    let Some(value) = args.as_ref().and_then(|args| args.NewValue().ok()) else {
+                        return;
+                    };
+                    if user.user(bits(value)) {
+                        user.sent(fire(&events, key, NativeValue::Number(value)));
+                    }
+                })
             })?;
             let (live, element) = Live::new(slider, vec![changed])?;
             Ok((SliderLive(live, held), element))
@@ -238,17 +242,19 @@ impl NativeElement for NativeStepper {
             let held = Held::default();
             let (user, events) = (held.clone(), events.clone());
             let changed = number.ValueChanged(move |_, args| {
-                // A cleared box reports NaN; the app's value comes back on the next paint.
-                let Some(value) = args
-                    .as_ref()
-                    .and_then(|args| args.NewValue().ok())
-                    .filter(|value| value.is_finite())
-                else {
-                    return;
-                };
-                if user.user(bits(value)) {
-                    user.sent(fire(&events, key, NativeValue::Number(value)));
-                }
+                contain("range.ValueChanged", || {
+                    // A cleared box reports NaN; the app's value comes back on the next paint.
+                    let Some(value) = args
+                        .as_ref()
+                        .and_then(|args| args.NewValue().ok())
+                        .filter(|value| value.is_finite())
+                    else {
+                        return;
+                    };
+                    if user.user(bits(value)) {
+                        user.sent(fire(&events, key, NativeValue::Number(value)));
+                    }
+                })
             })?;
             let (live, element) = Live::new(number, vec![changed])?;
             Ok((Stepper(live, held), element))
@@ -472,12 +478,14 @@ impl NativeElement for NativeLevel {
             let held = Held::default();
             let (user, events) = (held.clone(), events.clone());
             let changed = rating.ValueChanged(move |sender, _| {
-                let Some(value) = sender.as_ref().and_then(|rating| rating.Value().ok()) else {
-                    return;
-                };
-                if user.user(bits(value)) {
-                    user.sent(fire(&events, key, NativeValue::Number(value)));
-                }
+                contain("range.ValueChanged", || {
+                    let Some(value) = sender.as_ref().and_then(|rating| rating.Value().ok()) else {
+                        return;
+                    };
+                    if user.user(bits(value)) {
+                        user.sent(fire(&events, key, NativeValue::Number(value)));
+                    }
+                })
             })?;
             let (live, element) = Live::new(rating, vec![changed])?;
             Ok((Rating(live, held), element))

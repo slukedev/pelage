@@ -17,6 +17,7 @@ use winui::bindings::{
     INavigationViewSelectionChangedEventArgs2, IconElement, InfoBadge, MenuFlyout, NavigationView,
     NavigationViewBackButtonVisible, NavigationViewItem, NavigationViewItemBase,
     NavigationViewItemHeader, NavigationViewPaneDisplayMode, UIElement,
+    XamlSourceFocusNavigationReason,
 };
 use winui::windows_core::{EventRevoker, IInspectable, Interface, Result};
 
@@ -29,12 +30,15 @@ pub use crate::core::sidebar::{
 };
 use crate::core::theme::{Appearance, Theme};
 use crate::platform::windows::controls::build_menu;
+use crate::platform::windows::focus::{Direction, PANE};
 use crate::platform::windows::geometry::{PhysicalRect, to_physical};
 use crate::platform::windows::menus;
 use crate::platform::windows::palette::{fluent_color, rgb8};
-use crate::platform::windows::runtime;
 use crate::platform::windows::surface::{defer, gpui_hwnd, surface_for, win32_rect};
-use crate::platform::windows::xaml::{brush, element_theme, read_text, report, symbol_icon, text};
+use crate::platform::windows::xaml::{
+    brush, contain, element_theme, read_text, report, symbol_icon, text,
+};
+use crate::platform::windows::{runtime, window};
 
 /// Fluent's compact rail.
 const RAIL: f32 = 48.;
@@ -230,19 +234,21 @@ impl State {
         };
         let cx = self.cx.clone();
         base.Opening(move |sender, _| {
-            let Some(flyout) = sender.as_ref().and_then(|s| s.cast::<MenuFlyout>().ok()) else {
-                return;
-            };
-            let (picked, id_, cx_) = (picked.clone(), id.clone(), cx.clone());
-            let pick: Rc<dyn Fn(usize)> = Rc::new(move |index| {
-                let (picked, id) = (picked.clone(), id_.clone());
-                defer(&cx_, move |window, cx| picked(&id, index, window, cx));
-            });
-            let result = flyout.Items().and_then(|items| {
-                items.Clear()?;
-                build_menu(&items, &entries(&id), &Cell::new(0), &pick)
-            });
-            report("sidebar.menu", result);
+            contain("sidebar.Opening", || {
+                let Some(flyout) = sender.as_ref().and_then(|s| s.cast::<MenuFlyout>().ok()) else {
+                    return;
+                };
+                let (picked, id_, cx_) = (picked.clone(), id.clone(), cx.clone());
+                let pick: Rc<dyn Fn(usize)> = Rc::new(move |index| {
+                    let (picked, id) = (picked.clone(), id_.clone());
+                    defer(&cx_, move |window, cx| picked(&id, index, window, cx));
+                });
+                let result = flyout.Items().and_then(|items| {
+                    items.Clear()?;
+                    build_menu(&items, &entries(&id), &Cell::new(0), &pick)
+                });
+                report("sidebar.menu", result);
+            })
         })?
         .into_token();
         Ok(base)
@@ -402,31 +408,33 @@ fn wire(state: &Rc<State>) -> Result<()> {
     let mut events = Vec::new();
     let this = weak.clone();
     events.push(nav.SelectionChanged(move |_, args| {
-        let Some(state) = this.upgrade() else {
-            return;
-        };
-        if state.quiet.get() > 0 {
-            return;
-        }
-        let Some(args) = args.as_ref() else {
-            return;
-        };
-        if args.IsSettingsSelected().unwrap_or(false) {
-            let handler = state.on_settings.borrow().clone();
-            if let Some(handler) = handler {
-                defer(&state.cx, move |window, cx| handler(window, cx));
+        contain("sidebar.SelectionChanged", || {
+            let Some(state) = this.upgrade() else {
+                return;
+            };
+            if state.quiet.get() > 0 {
+                return;
             }
-            return;
-        }
-        let id = args
-            .cast::<INavigationViewSelectionChangedEventArgs2>()
-            .and_then(|args| args.SelectedItemContainer())
-            .ok()
-            .and_then(|item| tag_of(&item));
-        let handler = state.on_select.borrow().clone();
-        if let Some(handler) = handler {
-            defer(&state.cx, move |window, cx| handler(&id, window, cx));
-        }
+            let Some(args) = args.as_ref() else {
+                return;
+            };
+            if args.IsSettingsSelected().unwrap_or(false) {
+                let handler = state.on_settings.borrow().clone();
+                if let Some(handler) = handler {
+                    defer(&state.cx, move |window, cx| handler(window, cx));
+                }
+                return;
+            }
+            let id = args
+                .cast::<INavigationViewSelectionChangedEventArgs2>()
+                .and_then(|args| args.SelectedItemContainer())
+                .ok()
+                .and_then(|item| tag_of(&item));
+            let handler = state.on_select.borrow().clone();
+            if let Some(handler) = handler {
+                defer(&state.cx, move |window, cx| handler(&id, window, cx));
+            }
+        })
     })?);
     let expanded = |weak: Weak<State>, expanded: bool| {
         move |container: Option<NavigationViewItemBase>| {
@@ -446,25 +454,31 @@ fn wire(state: &Rc<State>) -> Result<()> {
     let nav2: INavigationView2 = nav.cast()?;
     let expanding = expanded(weak.clone(), true);
     events.push(nav2.Expanding(move |_, args| {
-        expanding(
-            args.as_ref()
-                .and_then(|args| args.ExpandingItemContainer().ok()),
-        );
+        contain("sidebar.Expanding", || {
+            expanding(
+                args.as_ref()
+                    .and_then(|args| args.ExpandingItemContainer().ok()),
+            );
+        })
     })?);
     let collapsing = expanded(weak.clone(), false);
     events.push(nav2.Collapsed(move |_, args| {
-        collapsing(
-            args.as_ref()
-                .and_then(|args| args.CollapsedItemContainer().ok()),
-        );
+        contain("sidebar.Collapsed", || {
+            collapsing(
+                args.as_ref()
+                    .and_then(|args| args.CollapsedItemContainer().ok()),
+            );
+        })
     })?);
     let pane = |weak: Weak<State>, open: bool| {
         move |_: winui::windows_core::Ref<NavigationView>,
               _: winui::windows_core::Ref<IInspectable>| {
-            if let Some(state) = weak.upgrade() {
-                state.open.set(open);
-                defer(&state.cx, |window, _| window.refresh());
-            }
+            contain("sidebar.pane", || {
+                if let Some(state) = weak.upgrade() {
+                    state.open.set(open);
+                    defer(&state.cx, |window, _| window.refresh());
+                }
+            })
         }
     };
     events.push(nav2.PaneOpening(pane(weak.clone(), true))?);
@@ -472,15 +486,46 @@ fn wire(state: &Rc<State>) -> Result<()> {
     let hwnd = state.hwnd;
     if let Some(island) = state.island.borrow_mut().as_mut() {
         island
-            .on_take_focus_requested(move |_| {
-                if let Some(surface) = surface_for(hwnd) {
-                    surface.focus_gpui();
-                }
+            .on_take_focus_requested(move |reason| {
+                contain("sidebar.take_focus", || {
+                    let direction = match reason {
+                        XamlSourceFocusNavigationReason::Last => Direction::Backward,
+                        _ => Direction::Forward,
+                    };
+                    if let Some(surface) = surface_for(hwnd) {
+                        surface.move_focus(PANE, direction);
+                    }
+                })
             })
             .map_err(winui::windows_core::Error::from)?;
     }
     *state._events.borrow_mut() = events;
     Ok(())
+}
+
+thread_local! {
+    static PANES: RefCell<HashMap<isize, Weak<State>>> = RefCell::new(HashMap::new());
+}
+
+/// Moves keyboard focus into the pane of GPUI's window `hwnd`, at its first or last stop; whether
+/// the pane took it. The pane is the Tab ring's first stop after GPUI's own content.
+pub(crate) fn enter(hwnd: isize, direction: Direction) -> bool {
+    let Some(state) = PANES.with_borrow(|panes| panes.get(&hwnd).and_then(Weak::upgrade)) else {
+        return false;
+    };
+    let reason = match direction {
+        Direction::Forward => XamlSourceFocusNavigationReason::First,
+        Direction::Backward => XamlSourceFocusNavigationReason::Last,
+    };
+    let island = state.island.try_borrow();
+    let Some(island) = island.as_ref().ok().and_then(|island| island.as_ref()) else {
+        return false;
+    };
+    island.navigate_focus(reason, None).unwrap_or(false)
+}
+
+pub(crate) fn has_pane(hwnd: isize) -> bool {
+    PANES.with_borrow(|panes| panes.get(&hwnd).is_some_and(|pane| pane.strong_count() > 0))
 }
 
 /// Places every window's sidebar below its menu bar; once per frame from `native_root`.
@@ -512,6 +557,24 @@ impl NativeSidebar {
         cx.default_global::<Sidebars>()
             .0
             .insert(window.window_handle(), sidebar.clone());
+        let hwnd = sidebar.0.hwnd;
+        PANES.with_borrow_mut(|panes| {
+            panes.retain(|_, pane| pane.strong_count() > 0);
+            panes.insert(hwnd, Rc::downgrade(&sidebar.0));
+        });
+        let closing = Rc::downgrade(&sidebar.0);
+        window::on_destroy(hwnd, move || {
+            if let Some(state) = closing.upgrade() {
+                let island = state
+                    .island
+                    .try_borrow_mut()
+                    .ok()
+                    .and_then(|mut i| i.take());
+                if let Some(island) = island {
+                    report("sidebar.close", island.close().map_err(Into::into));
+                }
+            }
+        });
         window.refresh();
         sidebar
     }

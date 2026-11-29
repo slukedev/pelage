@@ -19,7 +19,7 @@ use crate::platform::windows::dates::{
 };
 use crate::platform::windows::pathbar::components;
 use crate::platform::windows::surface::{Slot, pass};
-use crate::platform::windows::xaml::{brush, changed, color, hsla, report};
+use crate::platform::windows::xaml::{brush, changed, color, contain, hsla, report};
 
 fn dispatch<T: 'static>(
     handler: Option<Rc<dyn Fn(&T, &mut Window, &mut App)>>,
@@ -76,17 +76,19 @@ impl NativeElement for NativeColorWell {
             let held = Held::default();
             let (user, events, shown) = (held.clone(), events.clone(), chip.clone());
             let changed = picker.ColorChanged(move |_, args| {
-                let Some(new) = args.as_ref().and_then(|args| args.NewColor().ok()) else {
-                    return;
-                };
-                let value = hsla(new);
-                report(
-                    "well.chip",
-                    brush(value).and_then(|b| shown.SetBackground(&b)),
-                );
-                if user.user(bytes(value)) {
-                    user.sent(events.fire(key, &value));
-                }
+                contain("pickers.ColorChanged", || {
+                    let Some(new) = args.as_ref().and_then(|args| args.NewColor().ok()) else {
+                        return;
+                    };
+                    let value = hsla(new);
+                    report(
+                        "well.chip",
+                        brush(value).and_then(|b| shown.SetBackground(&b)),
+                    );
+                    if user.user(bytes(value)) {
+                        user.sent(events.fire(key, &value));
+                    }
+                })
             })?;
             let (live, element) = Live::new(button, vec![changed])?;
             Ok((Well(live, chip, picker, held), element))
@@ -263,22 +265,26 @@ impl NativeElement for NativeDatePicker {
             if let Some(calendar) = &calendar {
                 let (held, report_local) = (held.clone(), report_local.clone());
                 revokers.push(calendar.DateChanged(move |_, args| {
-                    let Some(day) = args.as_ref().and_then(|args| args.NewDate().ok()) else {
-                        return;
-                    };
-                    let shown = held.shows(|shown| shown.copied()).unwrap_or(0);
-                    let day = local::from_utc(day.universal_time);
-                    report_local(join_day(day, split_day(shown).1));
+                    contain("pickers.DateChanged", || {
+                        let Some(day) = args.as_ref().and_then(|args| args.NewDate().ok()) else {
+                            return;
+                        };
+                        let shown = held.shows(|shown| shown.copied()).unwrap_or(0);
+                        let day = local::from_utc(day.universal_time);
+                        report_local(join_day(day, split_day(shown).1));
+                    })
                 })?);
             }
             if let Some(time) = &time {
                 let (held, report_local) = (held.clone(), report_local.clone());
                 revokers.push(time.SelectedTimeChanged(move |_, args| {
-                    let Some(at) = args.as_ref().and_then(|args| args.NewTime().ok()) else {
-                        return;
-                    };
-                    let shown = held.shows(|shown| shown.copied()).unwrap_or(0);
-                    report_local(join_day(shown, at.duration.rem_euclid(TICKS_PER_DAY)));
+                    contain("pickers.SelectedTimeChanged", || {
+                        let Some(at) = args.as_ref().and_then(|args| args.NewTime().ok()) else {
+                            return;
+                        };
+                        let shown = held.shows(|shown| shown.copied()).unwrap_or(0);
+                        report_local(join_day(shown, at.duration.rem_euclid(TICKS_PER_DAY)));
+                    })
                 })?);
             }
             let live = DateLive {
@@ -363,15 +369,17 @@ impl NativeElement for NativePathControl {
             let targets: Rc<std::cell::RefCell<Vec<String>>> = Rc::default();
             let (events, clicked) = (events.clone(), targets.clone());
             let click = bar.ItemClicked(move |_, args| {
-                let Some(index) = args.as_ref().and_then(|args| args.Index().ok()) else {
-                    return;
-                };
-                let target = usize::try_from(index)
-                    .ok()
-                    .and_then(|index| clicked.borrow().get(index).cloned());
-                if let Some(target) = target {
-                    events.fire(key, &target);
-                }
+                contain("pickers.ItemClicked", || {
+                    let Some(index) = args.as_ref().and_then(|args| args.Index().ok()) else {
+                        return;
+                    };
+                    let target = usize::try_from(index)
+                        .ok()
+                        .and_then(|index| clicked.borrow().get(index).cloned());
+                    if let Some(target) = target {
+                        events.fire(key, &target);
+                    }
+                })
             })?;
             let (live, element) = Live::new(bar, vec![click])?;
             Ok((PathLive(live, targets), element))

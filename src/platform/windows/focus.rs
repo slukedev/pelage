@@ -3,6 +3,9 @@ use std::collections::HashMap;
 /// Where Tab goes between islands: [`TERMINUS`] is GPUI's own window, the loop's start and end.
 pub(crate) const TERMINUS: u64 = 0;
 
+/// The sidebar's pane, outside the ring: Tab reaches it first from GPUI and Shift+Tab last.
+pub(crate) const PANE: u64 = u64::MAX;
+
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub(crate) enum Direction {
     Forward,
@@ -10,7 +13,7 @@ pub(crate) enum Direction {
 }
 
 /// The Tab order `Host::commit` writes, one link at a time, as a map of successors.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub(crate) struct FocusRing {
     next: HashMap<u64, u64>,
 }
