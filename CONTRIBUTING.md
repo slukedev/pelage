@@ -30,7 +30,7 @@ Before you send a change, run it on your platform:
 It must end with `== VERDICT: PASS`. What it runs depends on the host:
 
 - **macOS:** both feature configs, formatting, unit tests, the probes in `probes/`, docs, zero warnings, and `./scripts/surface.sh`, which keeps the public surface additive. It opens a few small windows, so run it in an unlocked session.
-- **Linux:** the build, formatting, clippy, unit tests, docs, zero warnings, and the showcase example screenshotted under Xvfb in light and dark.
+- **Linux:** the build, formatting, clippy, unit tests, docs, zero warnings, and the gallery example screenshotted under Xvfb in light and dark.
 - **Windows** (from Git Bash): the build, formatting, clippy, unit tests, docs and zero warnings. The WinUI smoke runs in CI.
 
 CI runs the gate on all three, plus `cargo deny check`. A change that touches `src/core` or `src/controls` affects every platform; check at least one other with `cargo check --target <triple>`.

@@ -81,6 +81,7 @@ windows = { version = "0.62", features = [
 winui = { package = "native-gpui-winui", path = "crates/winui" }
 
 [dev-dependencies]
+log = "0.4"
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232", features = ["font-kit"] }
 parking_lot = "0.12"
 
@@ -113,7 +114,6 @@ required-features = ["gpui_macos/font-kit", "private-api"]
 [[example]]
 name = "gallery"
 path = "examples/gallery.rs"
-required-features = ["gpui_macos/font-kit"]
 
 # Windows only: gpui_windows is a dependency there alone.
 [[example]]
