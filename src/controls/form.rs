@@ -1,6 +1,8 @@
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, ElementId, IntoElement, SharedString, Window};
+use std::sync::Arc;
+
+use gpui::{AnyElement, App, ElementId, Entity, IntoElement, SharedString, Window};
 
 use crate::core::element::composed_element;
 
@@ -281,5 +283,30 @@ impl FormRow {
             *on_expand = Some(Rc::new(handler));
         }
         self
+    }
+}
+
+/// An expander's open state: the user's last toggle, until the app passes a new `expanded`.
+pub(crate) struct Disclosure {
+    pub open: bool,
+    state: Entity<(bool, bool)>,
+}
+
+impl Disclosure {
+    pub fn of(row: &ElementId, expanded: bool, window: &mut Window, cx: &mut App) -> Self {
+        let key = ElementId::NamedChild(Arc::new(row.clone()), "disclosure".into());
+        let state = window.use_keyed_state(key, cx, |_, _| (expanded, expanded));
+        let (open, seen) = *state.read(cx);
+        let open = if seen == expanded { open } else { expanded };
+        state.update(cx, |state, _| *state = (open, expanded));
+        Self { open, state }
+    }
+
+    /// Flips it and answers the new state.
+    pub fn toggle(&self, cx: &mut App) -> bool {
+        self.state.update(cx, |state, _| {
+            state.0 = !state.0;
+            state.0
+        })
     }
 }

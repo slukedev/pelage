@@ -3,16 +3,15 @@
 
 use std::mem;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    Pixels, PromptButton, PromptLevel, SharedString, StatefulInteractiveElement, Styled, Task,
-    Window, div, hsla, prelude::FluentBuilder, px,
+    AnyElement, App, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
+    PromptButton, PromptLevel, SharedString, StatefulInteractiveElement, Styled, Task, Window, div,
+    hsla, prelude::FluentBuilder, px,
 };
 
 use crate::controls::alert::{Alert, AlertStyle};
-use crate::controls::form::{FormRow, FormSection, NativeForm, RowKind};
+use crate::controls::form::{Disclosure, FormRow, FormSection, NativeForm, RowKind};
 use crate::controls::toast::ToastView;
 use crate::controls::{native_popup, native_secure_field, native_switch, native_text_field};
 use crate::core::motion::{Animation, Motion, animate};
@@ -315,15 +314,12 @@ fn flatten(
             expanded,
             on_expand,
         } => {
-            let state =
-                window.use_keyed_state(child_id(&id, "expanded"), cx, |_, _| (expanded, expanded));
-            let (open, seen) = *state.read(cx);
-            let open = if seen != expanded { expanded } else { open };
-            state.update(cx, |state, _| *state = (open, expanded));
+            let disclosure = Disclosure::of(&id, expanded, window, cx);
+            let open = disclosure.open;
             activate = Some(Rc::new(move |window, cx| {
-                state.update(cx, |state, _| state.0 = !open);
+                let open = disclosure.toggle(cx);
                 if let Some(handler) = &on_expand {
-                    handler(&!open, window, cx);
+                    handler(&open, window, cx);
                 }
                 window.refresh();
             }));
@@ -382,8 +378,4 @@ fn flatten(
                 .map(|row| div().pl(px(24.)).child(row).into_any_element()),
         );
     }
-}
-
-fn child_id(row: &ElementId, part: &'static str) -> ElementId {
-    ElementId::NamedChild(Arc::new(row.clone()), part.into())
 }
