@@ -41,8 +41,11 @@ mod app {
     }
 
     pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+        // The manifest already asks for per-monitor v2, which makes this fail with access denied;
+        // it matters only for a copy of the exe that lost its manifest.
         // SAFETY: called once at startup before any window exists.
-        unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)? };
+        let _ =
+            unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
 
         let runtime = winui::WinUi::init(winui::Options::default())?;
         let hwnd = create_window()?;
