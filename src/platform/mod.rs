@@ -28,8 +28,9 @@
 
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
-// #[cfg(target_os = "windows")]
-// pub(crate) mod windows;
+// The Windows realizer's pure parts compile everywhere so their tests run on any host.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) mod windows;
 // #[cfg(target_os = "linux")]
 // pub(crate) mod linux;
 
