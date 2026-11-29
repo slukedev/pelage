@@ -85,6 +85,9 @@ pub(crate) struct Palette {
     pub sidebar_bg: Hsla,
     pub sidebar_backdrop: Hsla,
     pub sidebar_border: Hsla,
+    /// What content scrolled under a flat header bar casts, in the window and in the sidebar.
+    pub shade: Hsla,
+    pub sidebar_shade: Hsla,
     pub card_bg: Hsla,
     pub popover_bg: Hsla,
     pub popover_fg: Hsla,
@@ -136,6 +139,8 @@ impl Palette {
             sidebar_bg: hsla(scheme.sidebar_bg),
             sidebar_backdrop: hsla(scheme.sidebar_backdrop),
             sidebar_border: hsla(scheme.sidebar_border),
+            shade: hsla(scheme.shade),
+            sidebar_shade: hsla(scheme.sidebar_shade),
             card_bg: hsla(scheme.card_bg),
             popover_bg: hsla(scheme.popover_bg),
             popover_fg: hsla(scheme.popover_fg),
@@ -203,6 +208,8 @@ impl Palette {
         self.sidebar_bg = hsla(scheme.view.background_normal);
         self.sidebar_backdrop = hsla(scheme.view.background_normal);
         self.sidebar_border = hsla(breeze::derive::frame_outline(window_bg, window_fg));
+        self.shade = self.sidebar_border;
+        self.sidebar_shade = self.sidebar_border;
         self.popover_bg = hsla(scheme.view.background_normal);
         self.popover_fg = hsla(scheme.view.foreground_normal);
         self.popover_border = hsla(breeze::derive::frame_outline(window_bg, window_fg));

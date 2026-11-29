@@ -608,6 +608,7 @@ impl Gallery {
                 )),
                 row("Sounds").child(
                     hstack()
+                        .flex_wrap()
                         .gap(px(16.))
                         .child(
                             native_checkbox("sound-all", false)
@@ -1534,12 +1535,15 @@ fn card(rows: impl IntoIterator<Item = Div>) -> Div {
     )
 }
 
+/// A title and its control; in a narrow window the control wraps under the title.
 fn row(title: &'static str) -> Div {
     hstack()
+        .flex_wrap()
         .min_h(px(52.))
         .px(px(16.))
         .py(px(8.))
-        .gap(px(16.))
+        .gap_x(px(16.))
+        .gap_y(px(8.))
         .justify_between()
         .child(div().flex_none().child(title))
 }

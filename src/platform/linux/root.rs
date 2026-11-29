@@ -13,6 +13,7 @@ use gpui::{
 use super::chrome::frame::{self, corners};
 use super::chrome::header_bar::{self, Bar};
 use super::chrome::sidebar::{self, NativeSidebar};
+use super::chrome::undershoot;
 use super::controls::button::flat_symbol_button;
 use super::controls::keyed;
 use super::controls::menu::{Hooks, OpenMenu, Pick, Row, panel};
@@ -49,13 +50,16 @@ pub struct NativeRoot {
 }
 
 impl NativeRoot {
-    /// The window's title, centred in the header bar. Linux only; elsewhere set the window's.
+    /// The window's title, centred in the header bar; with a sidebar beside the content it heads
+    /// the sidebar instead, as `AdwNavigationSplitView` does. Linux only; elsewhere set the
+    /// window's.
     pub fn title(mut self, title: impl Into<SharedString>) -> Self {
         self.title = Some(title.into());
         self
     }
 
-    /// Linux only; ignored elsewhere.
+    /// Under the title; with a sidebar it is the content's own title (the page shown), alone in
+    /// the content's header bar. Linux only; ignored elsewhere.
     pub fn subtitle(mut self, subtitle: impl Into<SharedString>) -> Self {
         self.subtitle = Some(subtitle.into());
         self
@@ -67,7 +71,8 @@ impl NativeRoot {
         self
     }
 
-    /// A control at the header bar's end, before the primary menu. Linux only.
+    /// A control at the content's header bar end, before the primary menu, which moves to the
+    /// sidebar's header bar while that shows. Linux only.
     pub fn header_end(mut self, element: impl IntoElement) -> Self {
         self.end.push(element.into_any_element());
         self
@@ -139,6 +144,7 @@ impl ComposedElement for NativeRoot {
         let p = palette();
         let window_id = window.window_handle().window_id();
         DEFAULTS.with(|d| d.borrow_mut().begin_frame(&window_id));
+        undershoot::begin_frame(window_id);
         if !cx.has_global::<DefaultsHooked>() {
             cx.set_global(DefaultsHooked);
             cx.on_window_closed(|_, closed| {
@@ -180,10 +186,14 @@ impl ComposedElement for NativeRoot {
             .as_ref()
             .filter(|l| !l.overlay && l.visible > 0.)
             .map(|l| l.width * l.visible);
-        let header_bg = if active {
-            p.headerbar_bg
-        } else {
-            p.headerbar_backdrop
+        let sidebar_header = side_by_side.filter(|_| layout.as_ref().is_some_and(|l| l.toolbar));
+        // Adwaita's bars are flat over their pane (`AdwToolbarView`); Breeze's take the header
+        // colour and a rule under them.
+        let raised = p.breeze.is_some();
+        let header_bg = match (raised, active) {
+            (false, _) => gpui::transparent_black(),
+            (true, true) => p.headerbar_bg,
+            (true, false) => p.headerbar_backdrop,
         };
         let primary = menus::has_primary_menu(window, cx)
             .then(|| primary_menu_button(&state, &p, window, cx));
@@ -230,16 +240,26 @@ impl ComposedElement for NativeRoot {
             });
 
         let mut end = std::mem::take(&mut self.end);
-        end.extend(primary);
         let mut start = overlay_toggle.into_iter().collect::<Vec<_>>();
         start.append(&mut self.start);
+        let (sidebar_end, content_title, content_subtitle) = match (&sidebar, sidebar_header) {
+            (None, _) => {
+                end.extend(primary);
+                (None, self.title.clone(), self.subtitle.clone())
+            }
+            (Some(_), Some(_)) => (primary, self.subtitle.clone(), None),
+            (Some(_), None) => {
+                end.extend(primary);
+                (None, self.subtitle.clone().or(self.title.clone()), None)
+            }
+        };
 
         let header = self.header.then(|| {
             let content = header_bar::bar(
                 "ng-header",
                 Bar {
-                    title: self.title.clone(),
-                    subtitle: self.subtitle.clone(),
+                    title: content_title,
+                    subtitle: content_subtitle,
                     start,
                     end,
                     start_controls: side_by_side.is_none(),
@@ -251,7 +271,7 @@ impl ComposedElement for NativeRoot {
                 window,
                 cx,
             );
-            match side_by_side.filter(|_| layout.as_ref().is_some_and(|l| l.toolbar)) {
+            match sidebar_header {
                 Some(width) => div()
                     .flex()
                     .flex_none()
@@ -262,25 +282,28 @@ impl ComposedElement for NativeRoot {
                             .w(width)
                             .overflow_hidden()
                             .rounded_tl(corner.top_left)
-                            .child(header_bar::bar(
-                                "ng-sidebar-header",
-                                Bar {
-                                    title: None,
-                                    subtitle: None,
-                                    start: Vec::new(),
-                                    end: Vec::new(),
-                                    start_controls: true,
-                                    end_controls: false,
-                                    bg: if active {
-                                        p.sidebar_bg
-                                    } else {
-                                        p.sidebar_backdrop
+                            .bg(if active {
+                                p.sidebar_bg
+                            } else {
+                                p.sidebar_backdrop
+                            })
+                            .child(div().w(layout.as_ref().map_or(width, |l| l.width)).child(
+                                header_bar::bar(
+                                    "ng-sidebar-header",
+                                    Bar {
+                                        title: self.title.clone(),
+                                        subtitle: None,
+                                        start: Vec::new(),
+                                        end: sidebar_end.into_iter().collect(),
+                                        start_controls: true,
+                                        end_controls: false,
+                                        bg: gpui::transparent_black(),
+                                        active,
                                     },
-                                    active,
-                                },
-                                &p,
-                                window,
-                                cx,
+                                    &p,
+                                    window,
+                                    cx,
+                                ),
                             ))
                             .child(
                                 div()
@@ -298,6 +321,7 @@ impl ComposedElement for NativeRoot {
                             .min_w_0()
                             .rounded_tr(corner.top_right)
                             .overflow_hidden()
+                            .bg(header_bg)
                             .child(content),
                     )
                     .into_any_element(),
@@ -305,16 +329,18 @@ impl ComposedElement for NativeRoot {
                     .rounded_tl(corner.top_left)
                     .rounded_tr(corner.top_right)
                     .overflow_hidden()
+                    .bg(header_bg)
                     .child(content)
                     .into_any_element(),
             }
         });
-        let header_line = self
-            .header
-            .then(|| div().h(px(1.)).flex_none().bg(p.headerbar_shade));
+        let header_line =
+            (self.header && raised).then(|| div().h(px(1.)).flex_none().bg(p.headerbar_shade));
+        let undershoot = (self.header && !raised).then(|| undershoot::undershoot(&p));
 
         let body = match (&sidebar, &layout) {
             (Some(sidebar), Some(layout)) if !layout.overlay => div()
+                .relative()
                 .flex()
                 .flex_1()
                 .min_h_0()
@@ -335,7 +361,8 @@ impl ComposedElement for NativeRoot {
                             .child(sidebar::edge(sidebar, &p)),
                     )
                 })
-                .child(div().relative().flex_1().min_w_0().h_full().child(child)),
+                .child(div().relative().flex_1().min_w_0().h_full().child(child))
+                .children(undershoot),
             (Some(sidebar), Some(layout)) => {
                 let width = layout.width;
                 let offset = width * (layout.visible - 1.);
@@ -345,6 +372,7 @@ impl ComposedElement for NativeRoot {
                     .flex_1()
                     .min_h_0()
                     .child(div().size_full().child(child))
+                    .children(undershoot)
                     .when(layout.visible > 0., |this| {
                         this.child(div().id("ng-sidebar-scrim").absolute().inset_0().on_click(
                             move |_, window, _| {
@@ -364,7 +392,13 @@ impl ComposedElement for NativeRoot {
                         )
                     })
             }
-            _ => div().relative().flex().flex_1().min_h_0().child(child),
+            _ => div()
+                .relative()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .child(child)
+                .children(undershoot),
         };
 
         let default_window = window_id;
