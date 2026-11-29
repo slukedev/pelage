@@ -143,7 +143,9 @@ function Check-Form($app, $elements, [string]$log) {
     Start-Sleep -Milliseconds 800
     Save-Shots $app "windows-form"
     $tree = Dump-Tree $app (Join-Path $Out "form.uia.txt")
-    $switch = Find-Control $tree "ToggleSwitch" ""
+    # The topmost switch is Wi-Fi's.
+    $switch = $tree | Where-Object { $_.Current.ClassName -eq "ToggleSwitch" -and -not $_.Current.BoundingRectangle.IsEmpty } |
+        Sort-Object { $_.Current.BoundingRectangle.Y } | Select-Object -First 1
     if (-not $switch) { $failures.Add("the form has no switch"); return }
     $box = $switch.Current.BoundingRectangle
     # The card's own surface, well left of its switch.

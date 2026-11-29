@@ -6,9 +6,9 @@ use std::time::Instant;
 
 use futures::channel::oneshot;
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    Role, SharedString, StatefulInteractiveElement, Style, Styled, Task, Window, div,
-    prelude::FluentBuilder, px,
+    AnyElement, App, BoxShadow, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Role, SharedString, StatefulInteractiveElement, Style, Styled, Task, Window,
+    div, point, prelude::FluentBuilder, px,
 };
 use winui::bindings::{
     AutomationNotificationKind, AutomationNotificationProcessing, Button, ButtonBase,
@@ -201,7 +201,7 @@ pub(crate) fn announce(_: &SharedString, _: &mut Window, _: &mut App) {}
 const TOAST_MAX_WIDTH: f32 = 560.;
 const TOAST_RISE: f32 = 24.;
 
-pub(crate) fn toast(view: ToastView, window: &mut Window, _: &mut App) -> AnyElement {
+pub(crate) fn toast(view: ToastView, window: &mut Window, cx: &mut App) -> AnyElement {
     let motion = Motion::native();
     let (opacity, lift) = match view.leaving {
         Some(since) => {
@@ -224,10 +224,24 @@ pub(crate) fn toast(view: ToastView, window: &mut Window, _: &mut App) -> AnyEle
         NativeValue::Int(EXITED) => on_hover(false, window, cx),
         _ => {}
     });
+    // The InfoBar's fill is translucent, made to sit in a page; afloat it needs a flyout's.
+    let backing = argb(match Theme::global(cx).appearance {
+        Appearance::Light => 0xFFF9_F9F9,
+        Appearance::Dark => 0xFF2C_2C2C,
+    });
     native_opacity(
         opacity.clamp(0., 1.),
         div()
             .mb(px(TOAST_RISE) - px(TOAST_RISE) * lift)
+            .rounded(px(RADIUS))
+            .bg(backing)
+            .shadow(vec![BoxShadow {
+                color: argb(0x2400_0000),
+                offset: point(px(0.), px(8.)),
+                blur_radius: px(16.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
             .child(ToastBar {
                 id: view.id,
                 title: view.title,
@@ -418,16 +432,18 @@ fn ink(cx: &App) -> Ink {
             Appearance::Dark => dark,
         })
     };
+    // Opaque: each is Fluent's translucent fill as it composes over the content layer, since
+    // GPUI's translucent fills stacked over Mica come out darker than DWM composes them.
     Ink {
         text: pick(0xE400_0000, 0xFFFF_FFFF),
         secondary: pick(0x9E00_0000, 0xC5FF_FFFF),
         disabled: pick(0x5C00_0000, 0x5DFF_FFFF),
-        card: pick(0xB3FF_FFFF, 0x0DFF_FFFF),
-        card_hover: pick(0x80F9_F9F9, 0x15FF_FFFF),
-        card_pressed: pick(0x4DF9_F9F9, 0x08FF_FFFF),
-        card_disabled: pick(0x4DF9_F9F9, 0x0BFF_FFFF),
-        stroke: pick(0x0F00_0000, 0x1900_0000),
-        expanded: pick(0x80F6_F6F6, 0x08FF_FFFF),
+        card: pick(0xFFFD_FDFD, 0xFF2F_2F2F),
+        card_hover: pick(0xFFF9_F9F9, 0xFF33_3333),
+        card_pressed: pick(0xFFF9_F9F9, 0xFF2C_2C2C),
+        card_disabled: pick(0xFFF9_F9F9, 0xFF2D_2D2D),
+        stroke: pick(0xFFE5_E5E5, 0xFF1D_1D1D),
+        expanded: pick(0xFFF7_F7F7, 0xFF2C_2C2C),
         critical: pick(0xFFC4_2B1C, 0xFFFF_99A4),
     }
 }

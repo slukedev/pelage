@@ -270,7 +270,7 @@ function Finish-Smoke([string[]]$runs) {
         }
     }
     if ($failures.Count) {
-        $failures | ForEach-Object { "::error title=Windows smoke::$_" }
+        $failures | ForEach-Object { Note "FAIL  $_"; "::error title=Windows smoke::$_" }
         exit 1
     }
     Note "smoke passed"

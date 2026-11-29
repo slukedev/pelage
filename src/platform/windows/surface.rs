@@ -168,9 +168,13 @@ impl Overlay {
         }
     }
 
-    /// Moves the keyboard into the overlay, to whatever its dialog focused.
+    /// Moves the keyboard into the overlay, so its dialog sees Escape, Return and Tab.
     pub(crate) fn take_focus(&self) {
         if let Some(island) = self.island.borrow().as_ref() {
+            // SAFETY: a focus call on the overlay's own child window, on its UI thread.
+            unsafe {
+                let _ = SetFocus(Some(HWND(island.hwnd())));
+            }
             let moved = island.navigate_focus(XamlSourceFocusNavigationReason::Programmatic, None);
             report("overlay.focus", moved.map(|_| ()).map_err(Into::into));
         }
