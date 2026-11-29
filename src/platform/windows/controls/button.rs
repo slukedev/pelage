@@ -15,7 +15,7 @@ use crate::platform::windows::controls::{
     Held, Live, NativeElement, Shared, WinHost, fire, font_size_for, measured, place, sync_enabled,
     sync_font_size, text, with_width,
 };
-use crate::platform::windows::fallback::labelled;
+use crate::platform::windows::fallback::{labelled, text_width};
 use crate::platform::windows::surface::Slot;
 use crate::platform::windows::xaml::{changed, report, symbol_icon, weight};
 
@@ -456,9 +456,18 @@ impl NativeElement for NativeSegmented {
         let inputs = (&self.segments, &self.symbols);
         let all: String = self.segments.join("    ");
         let fallback = labelled(&all, 14., 24. * self.segments.len().max(1) as f32);
+        // The bar realizes its items lazily and measures the last ones by estimate, short.
+        let least: f32 = (0..self.segments.len().max(self.symbols.len()))
+            .map(|index| match self.segments.get(index) {
+                Some(label) if self.symbols.get(index).is_none() => text_width(label, 14.) + 24.,
+                _ => 40.,
+            })
+            .sum();
         measured(window, cx, "SelectorBar", inputs, fallback, || {
             let bar = SelectorBar::new()?;
             fill_segments(&bar, &self.segments, &self.symbols)?;
+            bar.cast::<FrameworkElement>()?
+                .SetMinWidth(f64::from(least))?;
             bar.cast()
         })
     }

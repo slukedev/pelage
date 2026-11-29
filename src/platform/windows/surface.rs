@@ -33,7 +33,7 @@ use crate::core::value::{Layer, NativeValue, ValueKind, hash_of};
 use crate::platform::windows::focus::{Direction, FocusRing, TERMINUS};
 use crate::platform::windows::geometry::{PhysicalRect, sane_scale, to_physical};
 use crate::platform::windows::xaml::{element_theme, report};
-use crate::platform::windows::{runtime, window};
+use crate::platform::windows::{runtime, theme, window};
 
 pub(crate) type WinHost = Host<IslandSurface>;
 pub(crate) type Slot<'a> = crate::core::element::Slot<'a, WinHost>;
@@ -484,6 +484,9 @@ impl Surface for IslandSurface {
         });
         log::info!("NGDIAG surface apply_frame");
         window::apply_frame(shared.hwnd(), Theme::global(cx).appearance);
+        window
+            .observe_window_appearance(|window, cx| theme::follow(window, cx))
+            .detach();
         log::info!("NGDIAG surface apply_frame done");
         SURFACES.with_borrow_mut(|surfaces| {
             surfaces.retain(|_, surface| surface.strong_count() > 0);

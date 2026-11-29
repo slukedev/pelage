@@ -24,7 +24,7 @@ use crate::platform::windows::palette::{self, Rgb8, SystemValues};
 struct Watch {
     settings: UISettings,
     accessibility: Option<AccessibilitySettings>,
-    seen: Cell<Option<WindowAppearance>>,
+    window: Cell<Option<WindowAppearance>>,
 }
 
 impl Global for Watch {}
@@ -56,23 +56,16 @@ pub(crate) fn watch(cx: &mut App) {
     cx.set_global(Watch {
         settings,
         accessibility,
-        seen: Cell::new(None),
+        window: Cell::new(None),
     });
 }
 
-/// Once per frame: reads the settings again when the system turned light or dark.
+/// Reads the settings again when GPUI saw the system turn light or dark.
 pub(crate) fn follow(window: &Window, cx: &mut App) {
     let Some(watch) = cx.try_global::<Watch>() else {
         return;
     };
-    let appearance = window.appearance();
-    if watch
-        .seen
-        .replace(Some(appearance))
-        .is_none_or(|seen| seen == appearance)
-    {
-        return;
-    }
+    watch.window.set(Some(window.appearance()));
     let (settings, accessibility) = (watch.settings.clone(), watch.accessibility.clone());
     cx.defer(move |cx| publish(cx, &settings, accessibility.as_ref()));
 }
@@ -132,7 +125,9 @@ fn subscribe(
 
 fn publish(cx: &mut App, settings: &UISettings, accessibility: Option<&AccessibilitySettings>) {
     let mut values = read(settings, accessibility);
-    let window = cx.try_global::<Watch>().and_then(|watch| watch.seen.get());
+    let window = cx
+        .try_global::<Watch>()
+        .and_then(|watch| watch.window.get());
     if let Some(appearance) = window {
         if is_dark(appearance) != palette::is_dark(values.foreground) {
             values.foreground = if is_dark(appearance) {

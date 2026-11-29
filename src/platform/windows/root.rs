@@ -5,7 +5,7 @@ use gpui::{
 
 use crate::core::element::wrapper_element;
 use crate::platform::windows::surface::WinHost;
-use crate::platform::windows::{menus, sidebar, theme};
+use crate::platform::windows::{menus, sidebar};
 
 /// The window's content, with the menu bar on top once menus are installed. Commits the hosted
 /// controls once per frame.
@@ -87,7 +87,6 @@ pub struct NativeRoot {
 
 impl NativeRoot {
     fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        theme::follow(window, cx);
         let host = WinHost::get(window, cx);
         host.inspect(|surface, _| surface.sync(window, cx));
         // A click on GPUI's content takes the keyboard back from whichever island had it.

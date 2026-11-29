@@ -4,8 +4,8 @@ use std::rc::Rc;
 use gpui::{App, SharedString, Style, Window, relative};
 use winui::bindings::{
     AutoSuggestBox, AutoSuggestionBoxTextChangeReason, ComboBox, Control, FocusState,
-    FrameworkElement, KeyRoutedEventArgs, PasswordBox, Selector, Symbol, SymbolIcon, TextBox,
-    Thickness, UIElement, VirtualKey,
+    FrameworkElement, ItemsControl, KeyRoutedEventArgs, PasswordBox, Selector, Symbol, SymbolIcon,
+    TextBox, Thickness, UIElement, VirtualKey,
 };
 use winui::windows_core::{EventRevoker, IInspectable, Interface, Ref, Result};
 
@@ -105,7 +105,23 @@ impl Field {
             Self::Plain(x) => x.SetText(value),
             Self::Secure(x) => x.SetPassword(value),
             Self::Search(x) => x.SetText(value),
-            Self::Combo(x) => x.SetText(value),
+            Self::Combo(x) => {
+                // An item with that text is selected, so the box shows it as chosen.
+                let items = x.cast::<ItemsControl>()?.Items()?;
+                let row = (0..items.Size()?).find(|&row| {
+                    items
+                        .GetAt(row)
+                        .ok()
+                        .as_ref()
+                        .and_then(read_text)
+                        .as_deref()
+                        == Some(value)
+                });
+                if let Some(row) = row {
+                    x.cast::<Selector>()?.SetSelectedIndex(row as i32)?;
+                }
+                x.SetText(value)
+            }
         }
     }
 

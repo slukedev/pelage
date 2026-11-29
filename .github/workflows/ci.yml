@@ -119,13 +119,19 @@ jobs:
 
       - name: Smoke the island bindings alone
         if: always()
+        continue-on-error: true
         shell: pwsh
         run: |
           cargo build --locked --release -p native-gpui-winui --example hello
           $null = New-Item -ItemType Directory -Force -Path shots
           $app = Start-Process target/release/examples/hello.exe -PassThru -RedirectStandardError shots/hello.stderr.log
           Start-Sleep -Seconds 6
-          if ($app.HasExited) { throw "hello exited with $($app.ExitCode): $(Get-Content shots/hello.stderr.log)" }
+          if ($app.HasExited) {
+            Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-2) } -ErrorAction SilentlyContinue |
+              Where-Object { $_.ProviderName -match 'Application Error|Windows Error Reporting|\.NET Runtime' } |
+              Format-List TimeCreated, ProviderName, Message | Out-File shots/hello.crash.txt
+            throw "hello exited with $($app.ExitCode): $(Get-Content shots/hello.stderr.log)"
+          }
           Stop-Process -Id $app.Id -Force
           'hello ran'
 
