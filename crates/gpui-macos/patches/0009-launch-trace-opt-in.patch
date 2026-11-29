@@ -1,0 +1,54 @@
+Read GPUI_LAUNCH_TRACE only in debug builds or with the launch-trace feature
+
+This change applies to zed-industries/zed 90d8514059561f0e44af0a32e84e1c329cef3232
+after patches/0001–0008. It edits launch_trace.rs, which 0004 adds.
+
+What it does:
+- GPUI_LAUNCH_TRACE names a file that launch telemetry appends to (or `1`
+  for stderr). A release build opened and appended to whatever file its
+  environment named. sink() now reads the variable
+  only under cfg(debug_assertions) or the new `launch-trace` cargo
+  feature, off by default.
+- Cargo.toml: the `launch-trace` feature. It is this crate's own, not
+  upstream's.
+
+Re-apply on a roll: git apply --3way patches/0009-launch-trace-opt-in.patch
+---
+diff --git a/Cargo.toml b/Cargo.toml
+index 7b8ac87..44d4854 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -25,6 +25,8 @@ test-support = ["gpui/test-support", "gpui_apple/test-support"]
+ runtime_shaders = ["gpui_apple/runtime_shaders"]
+ font-kit = ["gpui_apple/font-kit"]
+ screen-capture = ["gpui/screen-capture", "dep:objc2-core-graphics", "dep:objc2-core-media", "dep:objc2-screen-capture-kit"]
++# GPUI_LAUNCH_TRACE in release builds; debug builds always read it.
++launch-trace = []
+ 
+ [dependencies]
+ gpui = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232" }
+diff --git a/src/launch_trace.rs b/src/launch_trace.rs
+index d9327df..675b142 100644
+--- a/src/launch_trace.rs
++++ b/src/launch_trace.rs
+@@ -6,10 +6,18 @@ use std::{
+     time::{SystemTime, UNIX_EPOCH},
+ };
+ 
++/// The variable names a file to append to, so a release build ignores it unless the app opts in
++/// with the `launch-trace` feature: a shipped app must not write wherever its environment says.
+ fn sink() -> Option<&'static std::ffi::OsStr> {
+     static SINK: OnceLock<Option<std::ffi::OsString>> = OnceLock::new();
+-    SINK.get_or_init(|| std::env::var_os("GPUI_LAUNCH_TRACE"))
+-        .as_deref()
++    SINK.get_or_init(|| {
++        if cfg!(any(debug_assertions, feature = "launch-trace")) {
++            std::env::var_os("GPUI_LAUNCH_TRACE")
++        } else {
++            None
++        }
++    })
++    .as_deref()
+ }
+ 
+ pub(crate) fn emit(fields: &str) {
