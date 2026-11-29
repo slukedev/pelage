@@ -114,6 +114,8 @@ function Set-AppsTheme([string]$appearance) {
     $light = [int]($appearance -eq "light")
     Set-ItemProperty -Path $key -Name AppsUseLightTheme -Value $light -Type DWord
     Set-ItemProperty -Path $key -Name SystemUsesLightTheme -Value $light -Type DWord
+    # Mica needs transparency effects on; the window falls back to a solid colour without them.
+    Set-ItemProperty -Path $key -Name EnableTransparency -Value 1 -Type DWord
     [Smoke]::BroadcastThemeChange()
 }
 
@@ -306,6 +308,8 @@ foreach ($size in @(1920, 1080), @(1600, 900), @(1280, 1024)) {
     if ([Smoke]::Resize($size[0], $size[1]) -eq 0) { break }
 }
 Note "screen $([System.Windows.Forms.SystemInformation]::VirtualScreen)"
+$build = [System.Environment]::OSVersion.Version.Build
+Note "Windows build $build; Mica needs 22621 or later and a GPU-composited desktop"
 
 Set-AppsTheme light
 $app = Start-App "light"
