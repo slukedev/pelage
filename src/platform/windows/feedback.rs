@@ -98,6 +98,14 @@ pub(crate) fn present_alert(
             })
         })
     };
+    let on_loaded = match on_loaded {
+        Ok(on_loaded) => on_loaded,
+        Err(error) => {
+            report("alert.loaded", Err(error));
+            shared.close_overlay(&overlay);
+            return interim::present_alert(alert, window, cx);
+        }
+    };
     let closed = Rc::new(Cell::new(false));
     overlay.on_teardown({
         let (closed, dialog) = (closed.clone(), dialog.clone());
