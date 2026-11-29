@@ -1,7 +1,7 @@
 //! The window's root: decorations, the header bar, the sidebar beside (or over) the content,
 //! the system font, and Return for the default button.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
@@ -92,41 +92,61 @@ fn menu_open(state: &mut RootState) -> &mut Option<OpenMenu> {
     &mut state.menu
 }
 
-/// The window's default button, re-registered every frame it is drawn enabled.
-#[derive(Default)]
-struct DefaultActions(HashMap<WindowId, NativeHandler>);
+/// Each window's default button, as drawn this frame: the root clears its window's slot before
+/// its children render, and an enabled default button fills it as it renders.
+struct Defaults<K, H>(Vec<(K, H)>);
 
-impl Global for DefaultActions {}
+impl<K: PartialEq, H: Clone> Defaults<K, H> {
+    fn begin_frame(&mut self, window: &K) {
+        self.0.retain(|(k, _)| k != window);
+    }
 
-pub(crate) fn set_default_action(window: &Window, handler: NativeHandler) {
-    let id = window.window_handle().window_id();
-    PENDING.with(|pending| pending.borrow_mut().push((id, handler)));
+    fn register(&mut self, window: K, handler: H) {
+        self.begin_frame(&window);
+        self.0.push((window, handler));
+    }
+
+    fn get(&self, window: &K) -> Option<H> {
+        self.0
+            .iter()
+            .find(|(k, _)| k == window)
+            .map(|(_, h)| h.clone())
+    }
 }
 
 thread_local! {
-    static PENDING: std::cell::RefCell<Vec<(WindowId, NativeHandler)>> = Default::default();
+    static DEFAULTS: RefCell<Defaults<WindowId, NativeHandler>> =
+        const { RefCell::new(Defaults(Vec::new())) };
 }
+
+pub(crate) fn set_default_action(window: &Window, handler: NativeHandler) {
+    let id = window.window_handle().window_id();
+    DEFAULTS.with(|d| d.borrow_mut().register(id, handler));
+}
+
+fn default_action(window: WindowId) -> Option<NativeHandler> {
+    DEFAULTS.with(|d| d.borrow().get(&window))
+}
+
+/// Forgets a closed window's default button.
+#[derive(Default)]
+struct DefaultsHooked;
+
+impl Global for DefaultsHooked {}
 
 impl ComposedElement for NativeRoot {
     fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
         let p = palette();
         let window_id = window.window_handle().window_id();
-        let drawn = PENDING.with(|pending| {
-            let mut pending = pending.borrow_mut();
-            let mine = pending.iter().rposition(|(id, _)| *id == window_id);
-            let handler = mine.map(|i| pending.swap_remove(i).1);
-            pending.retain(|(id, _)| *id != window_id);
-            handler
-        });
-        let actions = &mut cx.default_global::<DefaultActions>().0;
-        match drawn {
-            Some(handler) => {
-                actions.insert(window_id, handler);
-            }
-            None => {
-                actions.remove(&window_id);
-            }
+        DEFAULTS.with(|d| d.borrow_mut().begin_frame(&window_id));
+        if !cx.has_global::<DefaultsHooked>() {
+            cx.set_global(DefaultsHooked);
+            cx.on_window_closed(|_, closed| {
+                DEFAULTS.with(|d| d.borrow_mut().begin_frame(&closed));
+            })
+            .detach();
         }
+        menus::bind_pending(cx);
         let state = keyed(window, cx, |cx| RootState {
             focus: cx.focus_handle(),
             title: None,
@@ -380,10 +400,7 @@ impl ComposedElement for NativeRoot {
                 if keystroke.key != "enter" || mods.modified() {
                     return;
                 }
-                let handler = cx
-                    .try_global::<DefaultActions>()
-                    .and_then(|actions| actions.0.get(&default_window).cloned());
-                if let Some(handler) = handler {
+                if let Some(handler) = default_action(default_window) {
                     cx.stop_propagation();
                     handler(NativeValue::None, window, cx);
                 }
@@ -464,3 +481,23 @@ pub fn native_opacity(opacity: f32, child: impl Styled + IntoElement) -> AnyElem
 
 pub type NativeCached = AnyElement;
 pub type NativeOpacity = AnyElement;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_button_is_the_one_drawn_this_frame() {
+        let mut d: Defaults<u8, &str> = Defaults(Vec::new());
+        d.begin_frame(&1);
+        d.register(1, "save");
+        assert_eq!(d.get(&1), Some("save"), "usable in the frame that drew it");
+        d.register(2, "other");
+        d.begin_frame(&1);
+        assert_eq!(d.get(&1), None, "gone once a frame draws no default button");
+        assert_eq!(d.get(&2), Some("other"), "other windows keep theirs");
+        d.register(2, "newer");
+        assert_eq!(d.get(&2), Some("newer"));
+        assert_eq!(d.0.len(), 1);
+    }
+}
