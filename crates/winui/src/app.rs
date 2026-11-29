@@ -10,6 +10,7 @@ use crate::bindings::{
     Application, IXamlMetadataProvider, IXamlMetadataProvider_Impl, IXamlType, ResourceDictionary,
     TypeName, XamlControlsResources, XamlControlsXamlMetaDataProvider, XmlnsDefinition,
 };
+use crate::bootstrap::step;
 use std::cell::RefCell;
 use windows_core::{Array, HSTRING, Interface, Result, implement};
 
@@ -46,14 +47,18 @@ impl IXamlMetadataProvider_Impl for HostApplication_Impl {
 
 /// Creates the composed application object and merges the Fluent control
 /// resources into it.
-pub(crate) fn create() -> Result<Application> {
+pub(crate) fn create() -> crate::Result<Application> {
     let application = Application::compose(HostApplication {
         provider: RefCell::new(None),
-    })?;
-    let controls: ResourceDictionary = XamlControlsResources::new()?.cast()?;
-    application
-        .Resources()?
-        .MergedDictionaries()?
-        .Append(&controls)?;
+    })
+    .map_err(step("Application"))?;
+    let merge = || -> Result<()> {
+        let controls: ResourceDictionary = XamlControlsResources::new()?.cast()?;
+        application
+            .Resources()?
+            .MergedDictionaries()?
+            .Append(&controls)
+    };
+    merge().map_err(step("XamlControlsResources"))?;
     Ok(application)
 }

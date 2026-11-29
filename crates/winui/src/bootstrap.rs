@@ -116,9 +116,15 @@ impl WinUi {
             }
             _ => None,
         };
-        let dispatcher = Dispatcher(DispatcherQueueController::CreateOnCurrentThread()?);
+        let dispatcher = Dispatcher(
+            DispatcherQueueController::CreateOnCurrentThread()
+                .map_err(step("DispatcherQueueController.CreateOnCurrentThread"))?,
+        );
         let application = app::create()?;
-        let xaml_manager = XamlManager(WindowsXamlManager::InitializeForCurrentThread()?);
+        let xaml_manager = XamlManager(
+            WindowsXamlManager::InitializeForCurrentThread()
+                .map_err(step("WindowsXamlManager.InitializeForCurrentThread"))?,
+        );
         let exports = Exports::load()?;
         INITIALIZED.set(true);
         Ok(Self {
@@ -171,6 +177,10 @@ pub unsafe fn pre_translate_raw(msg: *const c_void) -> bool {
     let f = unsafe { core::mem::transmute::<usize, ContentPreTranslateMessage>(f) };
     // SAFETY: the caller guarantees `msg` points to a valid MSG.
     unsafe { f(msg.cast()) != 0 }
+}
+
+pub(crate) fn step(step: &'static str) -> impl FnOnce(windows_core::Error) -> Error {
+    move |source| Error::Init { step, source }
 }
 
 pub(crate) fn ensure_initialized() -> Result<()> {
@@ -364,8 +374,10 @@ impl Exports {
         const CORE: &str = "Microsoft.UI.Windowing.Core.dll";
         const UDK: &str = "Microsoft.Internal.FrameworkUdk.dll";
         let flags = LOAD_LIBRARY_SEARCH_DEFAULT_DIRS as u32;
-        let windowing_core = Library::load(w!("Microsoft.UI.Windowing.Core.dll"), flags)?;
-        let framework_udk = Library::load(w!("Microsoft.Internal.FrameworkUdk.dll"), flags)?;
+        let windowing_core =
+            Library::load(w!("Microsoft.UI.Windowing.Core.dll"), flags).map_err(step(CORE))?;
+        let framework_udk =
+            Library::load(w!("Microsoft.Internal.FrameworkUdk.dll"), flags).map_err(step(UDK))?;
         let pre_translate = windowing_core.symbol(CORE, c"ContentPreTranslateMessage")?;
         let id_from_hwnd = framework_udk.symbol(UDK, c"Windowing_GetWindowIdFromWindow")?;
         let hwnd_from_id = framework_udk.symbol(UDK, c"Windowing_GetWindowFromWindowId")?;

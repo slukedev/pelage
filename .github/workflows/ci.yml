@@ -117,6 +117,18 @@ jobs:
         shell: pwsh
         run: scripts/windows/smoke.ps1 -Exe "target/release/examples/$env:SMOKE_EXAMPLE.exe" -Out shots -Seconds $env:SMOKE_SECONDS
 
+      - name: Smoke the island bindings alone
+        if: always()
+        shell: pwsh
+        run: |
+          cargo build --locked --release -p native-gpui-winui --example hello
+          $null = New-Item -ItemType Directory -Force -Path shots
+          $app = Start-Process target/release/examples/hello.exe -PassThru -RedirectStandardError shots/hello.stderr.log
+          Start-Sleep -Seconds 6
+          if ($app.HasExited) { throw "hello exited with $($app.ExitCode): $(Get-Content shots/hello.stderr.log)" }
+          Stop-Process -Id $app.Id -Force
+          'hello ran'
+
       - name: Upload the Windows smoke
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
