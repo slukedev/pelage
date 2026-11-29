@@ -32,7 +32,6 @@ use crate::core::theme::{Appearance, Theme};
 use crate::platform::windows::controls::build_menu;
 use crate::platform::windows::focus::{Direction, PANE};
 use crate::platform::windows::geometry::{PhysicalRect, to_physical};
-use crate::platform::windows::menus;
 use crate::platform::windows::palette::{fluent_color, rgb8};
 use crate::platform::windows::surface::{defer, gpui_hwnd, surface_for, win32_rect};
 use crate::platform::windows::xaml::{
@@ -104,6 +103,7 @@ struct State {
     on_menu: RefCell<Option<(MenuHandler, MenuPickHandler)>>,
     on_settings: RefCell<Option<SettingsHandler>>,
     quiet: Cell<u32>,
+    toggle_outside: Cell<Option<bool>>,
     thickness: Cell<Pixels>,
     limits: Cell<(Pixels, Pixels)>,
     open: Cell<bool>,
@@ -362,6 +362,7 @@ fn build(window: &mut Window, cx: &mut App, options: SidebarOptions) -> NativeSi
         on_menu: RefCell::new(None),
         on_settings: RefCell::new(None),
         quiet: Cell::new(0),
+        toggle_outside: Cell::new(None),
         thickness: Cell::new(options.thickness),
         limits: Cell::new((options.min_thickness, options.max_thickness)),
         open: Cell::new(!options.collapsed),
@@ -528,12 +529,12 @@ pub(crate) fn has_pane(hwnd: isize) -> bool {
     PANES.with_borrow(|panes| panes.get(&hwnd).is_some_and(|pane| pane.strong_count() > 0))
 }
 
-/// Places every window's sidebar below its menu bar; once per frame from `native_root`.
-pub(crate) fn sync(window: &mut Window, cx: &mut App, bounds: Bounds<Pixels>) {
+/// Places every window's sidebar below its title and menu bars; once per frame from `native_root`.
+pub(crate) fn sync(window: &mut Window, cx: &mut App, top: Pixels, bounds: Bounds<Pixels>) {
     let Some(sidebar) = NativeSidebar::get(window, cx) else {
         return;
     };
-    sidebar.0.sync(window, cx, menus::bar_height(), bounds);
+    sidebar.0.sync(window, cx, top, bounds);
 }
 
 impl NativeSidebar {
@@ -577,6 +578,18 @@ impl NativeSidebar {
         });
         window.refresh();
         sidebar
+    }
+
+    /// The title bar holds the pane button once the window draws its own; the pane keeps it
+    /// otherwise.
+    pub(crate) fn toggle_in_title_bar(&self, in_title_bar: bool) {
+        if self.0.toggle_outside.replace(Some(in_title_bar)) == Some(in_title_bar) {
+            return;
+        }
+        if let Some(nav) = &self.0.nav {
+            let shown = nav.SetIsPaneToggleButtonVisible(!in_title_bar);
+            report("sidebar.toggle_button", shown);
+        }
     }
 
     pub fn get(window: &Window, cx: &App) -> Option<Self> {

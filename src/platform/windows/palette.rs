@@ -90,6 +90,36 @@ fn token(light: u32, dark: u32, appearance: Appearance) -> Hsla {
     .into()
 }
 
+/// The window's own chrome: the title bar, its caption buttons and the layer content sits on.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub(crate) struct Chrome {
+    pub(crate) text: Hsla,
+    pub(crate) text_inactive: Hsla,
+    pub(crate) hover: Hsla,
+    pub(crate) pressed: Hsla,
+    pub(crate) close: Hsla,
+    pub(crate) close_pressed: Hsla,
+    pub(crate) layer: Hsla,
+    pub(crate) layer_stroke: Hsla,
+    /// Mica's own fallback, for windows without it.
+    pub(crate) base: Hsla,
+}
+
+pub(crate) fn chrome(appearance: Appearance) -> Chrome {
+    let pick = |light, dark| token(light, dark, appearance);
+    Chrome {
+        text: pick(0xE400_0000, 0xFFFF_FFFF),
+        text_inactive: pick(0x5C00_0000, 0x5DFF_FFFF),
+        hover: pick(0x0900_0000, 0x0FFF_FFFF),
+        pressed: pick(0x0600_0000, 0x0AFF_FFFF),
+        close: pick(0xFFC4_2B1C, 0xFFC4_2B1C),
+        close_pressed: pick(0xE6C4_2B1C, 0xE6C4_2B1C),
+        layer: pick(0x80FF_FFFF, 0x4C3A_3A3A),
+        layer_stroke: pick(0x0F00_0000, 0x1900_0000),
+        base: pick(0xFFF3_F3F3, 0xFF20_2020),
+    }
+}
+
 /// The Fluent token closest in role to each shared semantic colour; the accent stands in for
 /// every selection and link colour, as it does on Windows.
 pub(crate) fn fluent_color(color: SystemColor, appearance: Appearance, accent: Hsla) -> Hsla {

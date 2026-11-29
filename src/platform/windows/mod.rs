@@ -30,6 +30,8 @@ pub(crate) mod surface;
 #[cfg(target_os = "windows")]
 pub(crate) mod theme;
 #[cfg(target_os = "windows")]
+pub(crate) mod titlebar;
+#[cfg(target_os = "windows")]
 pub mod tokens;
 #[cfg(target_os = "windows")]
 pub(crate) mod window;

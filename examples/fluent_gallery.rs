@@ -351,7 +351,7 @@ fn open_about(cx: &mut App) {
         gpui::WindowOptions {
             titlebar: Some(gpui::TitlebarOptions {
                 title: Some("About".into()),
-                ..Default::default()
+                ..window_options().titlebar.unwrap_or_default()
             }),
             window_bounds: Some(WindowBounds::centered(size(px(360.), px(220.)), cx)),
             is_resizable: false,
@@ -424,7 +424,7 @@ fn main() {
                 gpui::WindowOptions {
                     titlebar: Some(gpui::TitlebarOptions {
                         title: Some("Gallery".into()),
-                        ..Default::default()
+                        ..window_options().titlebar.unwrap_or_default()
                     }),
                     window_bounds: Some(WindowBounds::Windowed(Bounds {
                         origin: point(px(160.), px(120.)),

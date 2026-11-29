@@ -1,23 +1,25 @@
 use gpui::{
-    AnyElement, AnyView, App, Bounds, DispatchPhase, EntityId, IntoElement, MouseDownEvent,
-    ParentElement, Pixels, SharedString, StyleRefinement, Styled, Window, div,
+    AnyElement, AnyView, App, Bounds, DispatchPhase, Element, ElementId, Empty, EntityId,
+    GlobalElementId, InspectorElementId, IntoElement, LayoutId, MouseDownEvent, ParentElement,
+    Pixels, SharedString, StyleRefinement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
 use crate::core::element::wrapper_element;
-use crate::platform::windows::surface::WinHost;
-use crate::platform::windows::{menus, sidebar};
+use crate::core::theme::Theme;
+use crate::platform::windows::palette::chrome;
+use crate::platform::windows::sidebar::NativeSidebar;
+use crate::platform::windows::surface::{WinHost, gpui_hwnd};
+use crate::platform::windows::window::windows_build;
+use crate::platform::windows::{menus, sidebar, titlebar};
 
-/// The window's content, with the menu bar on top once menus are installed. Commits the hosted
-/// controls once per frame.
+/// The window's content, with the menu bar on top once menus are installed, and a title bar of its
+/// own above that when the window extends into its caption. Commits the hosted controls once per
+/// frame.
 pub fn native_root(child: impl IntoElement) -> NativeRoot {
     NativeRoot {
-        child: div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(menus::menu_bar())
-            .child(div().flex_1().min_h_0().child(child))
-            .into_any_element(),
+        content: Some(child.into_any_element()),
+        child: None,
+        chrome: Pixels::ZERO,
     }
 }
 
@@ -82,7 +84,10 @@ impl NativeOpacity {
 wrapper_element!(NativeOpacity);
 
 pub struct NativeRoot {
-    child: AnyElement,
+    content: Option<AnyElement>,
+    child: Option<AnyElement>,
+    /// The title bar's height, which the pane starts below with the menu bar.
+    chrome: Pixels,
 }
 
 impl NativeRoot {
@@ -111,7 +116,61 @@ impl NativeRoot {
         self
     }
 
+    /// The title bar, the menu bar, then the content; beside a pane, the content sits on Fluent's
+    /// layer, its corner rounded where the pane meets the menu bar, as in WinUI's `NavigationView`.
+    fn build(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
+        let content = self
+            .content
+            .take()
+            .unwrap_or_else(|| Empty.into_any_element());
+        let extended = titlebar::extended(gpui_hwnd(window), window.scale_factor());
+        let pane = NativeSidebar::get(window, cx);
+        let colors = chrome(Theme::global(cx).appearance);
+        self.chrome = if extended {
+            titlebar::height(pane.is_some())
+        } else {
+            Pixels::ZERO
+        };
+        let left = pane.as_ref().map(|pane| pane.metrics().left);
+        if let Some(pane) = &pane {
+            pane.toggle_in_title_bar(extended);
+        }
+        let title = extended.then(|| titlebar::title_bar(window, cx, pane));
+        let layer = left.map(|left| {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right_0()
+                .left(left)
+                .bg(colors.layer)
+                .border_t_1()
+                .border_l_1()
+                .border_color(colors.layer_stroke)
+                .rounded_tl(px(8.))
+        });
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .when(windows_build() < MICA_BUILD, |root| root.bg(colors.base))
+            .children(title)
+            .child(menus::menu_bar())
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .children(layer)
+                    .child(div().size_full().child(content)),
+            )
+            .into_any_element()
+    }
+
     fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let Some(child) = self.child.as_mut() else {
+            return;
+        };
         let host = WinHost::get(window, cx);
         host.inspect(|surface, _| surface.sync(window, cx));
         // A click on GPUI's content takes the keyboard back from whichever island had it.
@@ -122,10 +181,73 @@ impl NativeRoot {
             }
         });
         menus::flush(cx);
-        self.child.paint(window, cx);
-        sidebar::sync(window, cx, bounds);
+        child.paint(window, cx);
+        sidebar::sync(window, cx, self.chrome + menus::bar_height(), bounds);
         host.commit();
     }
 }
 
-wrapper_element!(NativeRoot, before_layout: WinHost::get);
+impl Element for NativeRoot {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        WinHost::get(window, cx);
+        let mut child = self.build(window, cx);
+        let layout = child.request_layout(window, cx);
+        self.child = Some(child);
+        (layout, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(child) = self.child.as_mut() {
+            child.prepaint(window, cx);
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        NativeRoot::paint(self, bounds, window, cx);
+    }
+}
+
+impl IntoElement for NativeRoot {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+/// Windows 11 22H2, the first with Mica as a window backdrop.
+const MICA_BUILD: u32 = 22621;

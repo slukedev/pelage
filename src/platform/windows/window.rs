@@ -19,7 +19,8 @@ use crate::core::theme::Appearance;
 use crate::platform::windows::xaml::contain;
 
 /// Mica behind the window where Windows has it (Windows 11 22H2, build 22621, and later), an opaque
-/// background elsewhere; the system caption, rounded corners and a size controls still fit in.
+/// background elsewhere; content that extends into the caption, where `native_root` draws the
+/// title bar; rounded corners and a size controls still fit in.
 pub fn window_options() -> WindowOptions {
     let background = if windows_build() >= 22621 {
         WindowBackgroundAppearance::MicaBackdrop
@@ -28,7 +29,11 @@ pub fn window_options() -> WindowOptions {
     };
     WindowOptions {
         window_background: background,
-        titlebar: Some(TitlebarOptions::default()),
+        // `native_root` draws the title bar, with the pane button and the caption buttons.
+        titlebar: Some(TitlebarOptions {
+            appears_transparent: true,
+            ..Default::default()
+        }),
         window_min_size: Some(size(px(360.), px(240.))),
         ..Default::default()
     }
