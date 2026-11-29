@@ -608,7 +608,8 @@ impl NativeSidebar {
         report("sidebar.menus", self.0.reload());
     }
 
-    /// Windows only: shows the Settings row at the pane's foot, which calls `handler`.
+    /// Shows the Settings row at the pane's foot, which calls `handler`. Windows only; ignored
+    /// elsewhere.
     pub fn on_settings(&self, handler: impl Fn(&mut Window, &mut App) + 'static) {
         *self.0.on_settings.borrow_mut() = Some(Rc::new(handler));
         if let Some(nav) = &self.0.nav {

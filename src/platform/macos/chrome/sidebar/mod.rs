@@ -571,6 +571,9 @@ impl NativeSidebar {
         *self.0.shared.on_eject.borrow_mut() = Some(Rc::new(handler));
     }
 
+    /// Windows only, where it shows `NavigationView`'s Settings row; ignored elsewhere.
+    pub fn on_settings(&self, _: impl Fn(&mut Window, &mut App) + 'static) {}
+
     pub fn on_expand(&self, handler: impl Fn(&SidebarExpand, &mut Window, &mut App) + 'static) {
         *self.0.shared.on_expand.borrow_mut() = Some(Rc::new(handler));
     }
