@@ -20,14 +20,14 @@ use native_gpui::sidebar::{
 };
 use native_gpui::tokens::{Appearance, SystemColor, accent, system_color, window_background};
 use native_gpui::{
-    Animation, CheckState, ControlSize, DateElements, Debounce, Easing, Latest, LevelStyle,
-    MenuCommand, MenuEntry, MenuOrigin, MenuSection, Motion, Spring, Theme, animate, extend_menu,
-    install_menus, native_button, native_checkbox, native_color_well, native_combo_box,
-    native_context_menu, native_date_picker, native_level, native_path_control, native_popup,
-    native_progress, native_radio, native_root, native_scroll_bars, native_search_field,
-    native_secure_field, native_segmented, native_slider, native_spinner, native_stepper,
-    native_switch, native_symbol, native_text_field, replace_about_row, spawn_background, tokens,
-    window_options,
+    Alert, AlertRole, Animation, ControlSize, DateElements, Debounce, Easing, FormRow, Latest,
+    LevelStyle, MenuCommand, MenuEntry, MenuOrigin, MenuSection, Motion, Spring, Theme, Toast,
+    TrackingMode, animate, extend_menu, form_button_row, form_row, form_section, install_menus,
+    native_button, native_color_well, native_combo_box, native_context_menu, native_date_picker,
+    native_form, native_level, native_progress, native_root, native_scroll_bars,
+    native_search_field, native_segmented, native_slider, native_spinner, native_stepper,
+    native_symbol, native_text_field, present_alert, replace_about_row, show_toast,
+    spawn_background, tokens, window_options,
 };
 
 actions!(gallery, [About, Open, Save]);
@@ -93,12 +93,42 @@ const SOUNDS: [&str; 3] = ["Messages", "Reminders", "Calls"];
 const DELIVERY: [&str; 3] = ["Instantly", "Hourly", "Daily"];
 const SIZES: [&str; 3] = ["Small", "Medium", "Large"];
 const REPEAT: [&str; 5] = ["Never", "Daily", "Weekly", "Monthly", "Yearly"];
-const ALERTS: [&str; 4] = ["None", "At Time", "5 Minutes Before", "1 Hour Before"];
+const ALERTS: [&str; 4] = [
+    "None",
+    "At time of event",
+    "5 minutes before",
+    "1 hour before",
+];
+const STYLES: [(&str, &str); 3] = [
+    ("Bold", "bold"),
+    ("Italic", "italic"),
+    ("Underline", "underline"),
+];
+const ALIGNS: [(&str, &str); 3] = [
+    ("Left", "text.alignleft"),
+    ("Center", "text.aligncenter"),
+    ("Right", "text.alignright"),
+];
 const TAGS: [(&str, SystemColor); 4] = [
     ("Red", SystemColor::SystemRed),
     ("Orange", SystemColor::SystemOrange),
     ("Green", SystemColor::SystemGreen),
     ("Blue", SystemColor::SystemBlue),
+];
+const NAMED_COLORS: [(&str, SystemColor); 13] = [
+    ("Red", SystemColor::SystemRed),
+    ("Orange", SystemColor::SystemOrange),
+    ("Yellow", SystemColor::SystemYellow),
+    ("Green", SystemColor::SystemGreen),
+    ("Mint", SystemColor::SystemMint),
+    ("Teal", SystemColor::SystemTeal),
+    ("Cyan", SystemColor::SystemCyan),
+    ("Blue", SystemColor::SystemBlue),
+    ("Indigo", SystemColor::SystemIndigo),
+    ("Purple", SystemColor::SystemPurple),
+    ("Pink", SystemColor::SystemPink),
+    ("Brown", SystemColor::SystemBrown),
+    ("Gray", SystemColor::SystemGray),
 ];
 const LINK_SCHEMES: [&str; 2] = ["https", "mailto"];
 
@@ -126,9 +156,7 @@ impl Default for Settings {
 }
 
 struct Editor {
-    bold: bool,
-    italic: bool,
-    underline: bool,
+    styles: [bool; 3],
     align: usize,
     size: String,
     headline: String,
@@ -142,7 +170,7 @@ struct Event {
     repeat: usize,
     alert: usize,
     color: Hsla,
-    location: String,
+    location: PathBuf,
 }
 
 #[derive(Clone)]
@@ -160,12 +188,12 @@ struct Item {
     bytes: u64,
 }
 
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
+    Folder,
     Document,
     Image,
     Audio,
-    Folder,
 }
 
 impl Kind {
@@ -179,7 +207,7 @@ impl Kind {
     }
 }
 
-/// One spring lane: where the puck is heading from, and since when.
+/// One lane: a puck moving with one of the platform's easings, from where it was.
 struct Lane {
     name: &'static str,
     easing: Easing,
@@ -216,6 +244,7 @@ struct Gallery {
     tiles: Vec<Tile>,
     next_tile: usize,
     by_kind: bool,
+    picked_tile: Option<usize>,
 
     items: Arc<Vec<Item>>,
     folded: Arc<Vec<String>>,
@@ -228,26 +257,44 @@ struct Gallery {
     list: UniformListScrollHandle,
 
     opened: Vec<PathBuf>,
-    files_error: Option<String>,
     saved_to: Option<PathBuf>,
     url: String,
-    link: Option<Result<(), String>>,
+    url_refused: bool,
+    drafts: usize,
 
     lanes: Vec<Lane>,
+    reduce_motion: bool,
 }
 
 impl Gallery {
     fn new(page: Page) -> Self {
-        let items = Arc::new(sample_items(1000));
+        let mut items = sample_items(1000);
+        let mut seen = std::collections::HashSet::new();
+        items.retain(|item| seen.insert(item.name.to_lowercase()));
+        items.sort_by(|a, b| {
+            (a.kind != Kind::Folder)
+                .cmp(&(b.kind != Kind::Folder))
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        let items = Arc::new(items);
         let folded = Arc::new(items.iter().map(|item| item.name.to_lowercase()).collect());
         let motion = Motion::native();
-        let lane = |name, easing| Lane {
+        let mut easings = [motion.quick, motion.standard];
+        easings.sort_by_key(Easing::duration);
+        let lanes = [
+            ("Quick", easings[0]),
+            ("Smooth", easings[1]),
+            ("Bouncy", Easing::Spring(Spring::new(0.6, 0.55))),
+        ]
+        .into_iter()
+        .map(|(name, easing)| Lane {
             name,
             easing,
             from: 0.,
             to: 0.,
             animation: None,
-        };
+        })
+        .collect();
         Self {
             page,
             sidebar: None,
@@ -257,9 +304,7 @@ impl Gallery {
             backed_up: false,
             backup_task: None,
             editor: Editor {
-                bold: true,
-                italic: false,
-                underline: false,
+                styles: [true, false, false],
                 align: 0,
                 size: "24".into(),
                 headline: "Native everywhere".into(),
@@ -273,16 +318,16 @@ impl Gallery {
                 alert: 3,
                 color: system_color(SystemColor::SystemPurple),
                 location: std::env::home_dir()
-                    .map(|home| home.join("Documents").display().to_string())
-                    .unwrap_or_else(|| "Documents".into()),
+                    .map(|home| home.join("Documents"))
+                    .unwrap_or_else(|| PathBuf::from("Documents")),
             },
             tiles: [
                 ("Projects", true, Some(3)),
                 ("Invoices", true, None),
                 ("Roadmap.pdf", false, Some(0)),
-                ("Notes.txt", false, None),
-                ("Budget.ods", false, Some(2)),
-                ("Photos", true, None),
+                ("Meeting Notes.txt", false, None),
+                ("Household Budget.ods", false, Some(2)),
+                ("Holiday Photos", true, None),
             ]
             .into_iter()
             .enumerate()
@@ -295,6 +340,7 @@ impl Gallery {
             .collect(),
             next_tile: 6,
             by_kind: false,
+            picked_tile: None,
             shown: (0..items.len()).collect(),
             items,
             folded,
@@ -305,15 +351,12 @@ impl Gallery {
             filtering: None,
             list: UniformListScrollHandle::new(),
             opened: Vec::new(),
-            files_error: None,
             saved_to: None,
             url: "https://github.com/slukedev/NativeGPUI".into(),
-            link: None,
-            lanes: vec![
-                lane("Standard", motion.standard),
-                lane("Quick", motion.quick),
-                lane("Bouncy", Easing::Spring(Spring::new(0.6, 0.55))),
-            ],
+            url_refused: false,
+            drafts: 1,
+            lanes,
+            reduce_motion: false,
         }
     }
 
@@ -447,18 +490,40 @@ impl Gallery {
     fn open_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         note("open");
         let picked = dialogs::open_files(window, cx, OpenOptions::files().multiple());
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let picked = picked.await;
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 match picked {
                     Ok(paths) => {
                         note(format_args!("opened {} files", paths.len()));
-                        this.files_error = None;
                         if !paths.is_empty() {
                             this.opened = paths;
                         }
                     }
-                    Err(error) => this.files_error = Some(error.to_string()),
+                    Err(error) => failed(&error, window, cx),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        note("choose folder");
+        let options = OpenOptions::directory().folder(self.event.location.clone());
+        let picked = dialogs::open_files(window, cx, options);
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = picked.await;
+            this.update_in(cx, |this, window, cx| {
+                match picked {
+                    Ok(paths) => {
+                        if let Some(path) = paths.into_iter().next() {
+                            note(format_args!("folder -> {}", path.display()));
+                            this.event.location = path;
+                        }
+                    }
+                    Err(error) => failed(&error, window, cx),
                 }
                 cx.notify();
             })
@@ -471,16 +536,13 @@ impl Gallery {
         note("save");
         let picked = dialogs::save_file(window, cx, SaveOptions::new().name("Gallery.txt"));
         let text = format!("{}\n", self.editor.headline);
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let path = match picked.await {
                 Ok(Some(path)) => path,
                 Ok(None) => return,
                 Err(error) => {
-                    this.update(cx, |this, cx| {
-                        this.files_error = Some(error.to_string());
-                        cx.notify();
-                    })
-                    .ok();
+                    this.update_in(cx, |_, window, cx| failed(&error, window, cx))
+                        .ok();
                     return;
                 }
             };
@@ -489,14 +551,13 @@ impl Gallery {
                 .background_executor()
                 .spawn(async move { std::fs::write(&target, text) })
                 .await;
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 match written {
                     Ok(()) => {
                         note(format_args!("saved {}", path.display()));
-                        this.files_error = None;
                         this.saved_to = Some(path);
                     }
-                    Err(error) => this.files_error = Some(error.to_string()),
+                    Err(error) => show_toast(Toast::new(format!("Not saved: {error}")), window, cx),
                 }
                 cx.notify();
             })
@@ -508,13 +569,18 @@ impl Gallery {
     fn open_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         note(format_args!("open link {:?}", self.url));
         let opened = dialogs::open_url_allowing(window, cx, &self.url, &LINK_SCHEMES);
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let opened = opened.await;
-            this.update(cx, |this, cx| {
-                this.link = Some(opened.map_err(|error| match error {
-                    DialogError::Refused(_) => "Only https and mailto links open".into(),
-                    other => other.to_string(),
-                }));
+            this.update_in(cx, |this, window, cx| {
+                this.url_refused = matches!(opened, Err(DialogError::Refused(_)));
+                match opened {
+                    Ok(()) => {}
+                    Err(DialogError::Refused(_)) => {
+                        note("link refused");
+                        show_toast(Toast::new("Only web links can open"), window, cx);
+                    }
+                    Err(error) => failed(&error, window, cx),
+                }
                 cx.notify();
             })
             .ok();
@@ -522,8 +588,55 @@ impl Gallery {
         .detach();
     }
 
+    fn delete_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let alert = Alert::new("Delete Draft?")
+            .message("It cannot be recovered.")
+            .button("Cancel", AlertRole::Cancel)
+            .button("Delete", AlertRole::Destructive);
+        let answer = present_alert(alert, window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = answer.await;
+            note(format_args!("alert Delete Draft -> {answer:?}"));
+            if answer != Some(1) {
+                return;
+            }
+            this.update_in(cx, |this, window, cx| {
+                this.drafts = this.drafts.saturating_sub(1);
+                let undo = cx.entity().downgrade();
+                show_toast(
+                    Toast::new("Draft deleted").action("Undo", move |_, cx| {
+                        note("undo");
+                        undo.update(cx, |this, cx| {
+                            this.drafts += 1;
+                            cx.notify();
+                        })
+                        .ok();
+                    }),
+                    window,
+                    cx,
+                );
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn close_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let alert = Alert::new("Save Changes?")
+            .message("Changes to “Roadmap.pdf” are lost unless you save them.")
+            .button("Cancel", AlertRole::Cancel)
+            .button("Discard Changes", AlertRole::Destructive)
+            .button("Save", AlertRole::Default);
+        let answer = present_alert(alert, window, cx);
+        cx.spawn(async move |_, _| {
+            note(format_args!("alert Save Changes -> {:?}", answer.await));
+        })
+        .detach();
+    }
+
     fn play(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let reduced = Theme::global(cx).reduced_motion;
+        let reduced = self.reduce_motion || Theme::global(cx).reduced_motion;
         for lane in &mut self.lanes {
             lane.from = lane.at(window);
             lane.to = if lane.to < 0.5 { 1. } else { 0. };
@@ -539,6 +652,11 @@ impl Gallery {
         ));
         cx.notify();
     }
+}
+
+fn failed(error: &DialogError, window: &mut Window, cx: &mut App) {
+    note(format_args!("dialog failed: {error}"));
+    show_toast(Toast::new(error.to_string()), window, cx);
 }
 
 impl Render for Gallery {
@@ -577,10 +695,6 @@ impl Render for Gallery {
         )
         .title("Gallery")
         .subtitle(self.page.title())
-        .header_start(
-            native_button("header-open", "Open")
-                .on_click(cx.listener(|this, _, window, cx| this.open_files(window, cx))),
-        )
     }
 }
 
@@ -590,50 +704,46 @@ impl Gallery {
     fn controls(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let s = &self.settings;
         let on = s.notifications;
-        let all = match s.sounds.iter().filter(|on| **on).count() {
-            0 => CheckState::Off,
-            3 => CheckState::On,
-            _ => CheckState::Mixed,
-        };
         let changed = *s != Settings::default();
 
-        let notifications =
-            card([
-                row("Allow Notifications").child(native_switch("notifications", on).on_change(
-                    cx.listener(|this, on: &bool, _, cx| {
-                        note(format_args!("switch Notifications -> {on}"));
-                        this.settings.notifications = *on;
+        let sounds = SOUNDS
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                form_row(("sound", i), *name).enabled(on).switch(
+                    s.sounds[i],
+                    cx.listener(move |this, on: &bool, _, cx| {
+                        note(format_args!(
+                            "check {} -> {}",
+                            SOUNDS[i],
+                            if *on { "On" } else { "Off" }
+                        ));
+                        this.settings.sounds[i] = *on;
                         cx.notify();
                     }),
-                )),
-                row("Sounds").child(
-                    hstack()
-                        .flex_wrap()
-                        .gap(px(16.))
-                        .child(
-                            native_checkbox("sound-all", false)
-                                .state(all)
-                                .title("All")
-                                .enabled(on)
-                                .on_change(cx.listener(|this, state: &CheckState, _, cx| {
-                                    note(format_args!("check All -> {state:?}"));
-                                    this.settings.sounds = [*state != CheckState::Off; 3];
-                                    cx.notify();
-                                })),
-                        )
-                        .children(SOUNDS.iter().enumerate().map(|(i, title)| {
-                            native_checkbox(("sound", i), s.sounds[i])
-                                .title(*title)
-                                .enabled(on)
-                                .on_change(cx.listener(move |this, state: &CheckState, _, cx| {
-                                    note(format_args!("check {} -> {state:?}", SOUNDS[i]));
-                                    this.settings.sounds[i] = *state == CheckState::On;
-                                    cx.notify();
-                                }))
-                        })),
-                ),
-                row("Volume").child(
-                    div().w(px(220.)).child(
+                )
+            })
+            .collect();
+
+        let notifications = form_section()
+            .title("Notifications")
+            .row(form_row("notifications", "Notifications").switch(
+                on,
+                cx.listener(|this, on: &bool, _, cx| {
+                    note(format_args!("switch Notifications -> {on}"));
+                    this.settings.notifications = *on;
+                    cx.notify();
+                }),
+            ))
+            .row(
+                form_row("sounds", "Sounds")
+                    .enabled(on)
+                    .expander(sounds, true)
+                    .on_expand(|open: &bool, _, _| note(format_args!("expand Sounds -> {open}"))),
+            )
+            .row(
+                form_row("volume", "Volume").enabled(on).control(
+                    div().w(px(180.)).child(
                         native_slider("volume", s.volume)
                             .enabled(on)
                             .on_change(cx.listener(|this, value: &f64, _, cx| {
@@ -643,102 +753,102 @@ impl Gallery {
                             })),
                     ),
                 ),
-                row("Delivery").child(hstack().gap(px(16.)).children(
-                    DELIVERY.iter().enumerate().map(|(i, title)| {
-                        native_radio(("delivery", i), s.delivery == i)
-                            .title(*title)
-                            .enabled(on)
-                            .on_change(cx.listener(move |this, _: &bool, _, cx| {
-                                note(format_args!("radio Delivery -> {}", DELIVERY[i]));
-                                this.settings.delivery = i;
-                                cx.notify();
-                            }))
-                    }),
-                )),
-            ]);
+            )
+            .row(form_row("delivery", "Delivery").enabled(on).popup(
+                DELIVERY,
+                s.delivery,
+                cx.listener(|this, index: &usize, _, cx| {
+                    note(format_args!("popup Delivery -> {}", DELIVERY[*index % 3]));
+                    this.settings.delivery = *index;
+                    cx.notify();
+                }),
+            ));
 
-        let sync = card([
-            row("Sidebar").child(
-                native_segmented("row-size", s.row_size)
-                    .segments(SIZES)
-                    .on_change(cx.listener(|this, index: &usize, _, cx| {
-                        note(format_args!("segment Sidebar -> {}", SIZES[*index % 3]));
-                        this.set_row_size(*index);
-                        cx.notify();
-                    })),
-            ),
-            row("Sync Minutes").child(
-                native_stepper("interval", s.interval)
-                    .range(1., 120.)
-                    .increment(5.)
-                    .on_change(cx.listener(|this, value: &f64, _, cx| {
-                        note(format_args!("stepper Sync Minutes -> {value}"));
-                        this.settings.interval = value.round();
-                        cx.notify();
-                    })),
-            ),
-            row("Storage").child(
-                hstack()
-                    .gap(px(12.))
-                    .child(secondary(tabular("74 of 128 GB")))
-                    .child(
-                        div().w(px(140.)).child(
-                            native_level("storage", 74.)
-                                .width(px(140.))
-                                .style(LevelStyle::ContinuousCapacity)
-                                .range(0., 128.)
-                                .warning_value(96.)
-                                .critical_value(120.),
-                        ),
-                    ),
-            ),
-            row("Backup").child(
-                hstack()
-                    .gap(px(12.))
-                    .child(match (self.backup, self.backed_up) {
-                        (Some(0.), _) => hstack()
-                            .gap(px(8.))
-                            .child(
-                                native_spinner("backup-spinner").control_size(ControlSize::Small),
-                            )
-                            .child(secondary("Preparing"))
-                            .into_any_element(),
-                        (Some(fraction), _) => div()
-                            .w(px(140.))
-                            .child(native_progress("backup-progress", fraction))
-                            .into_any_element(),
-                        (None, true) => secondary("Up to Date").into_any_element(),
-                        (None, false) => secondary("Never").into_any_element(),
-                    })
-                    .child(
-                        native_button(
-                            "backup",
-                            if self.backup.is_some() {
-                                "Stop"
-                            } else {
-                                "Back Up"
-                            },
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_backup(cx))),
-                    ),
-            ),
-        ]);
-
-        column()
-            .child(group("Notifications", notifications))
-            .child(group("General", sync))
-            .child(
-                hstack().justify_end().child(
-                    native_button("reset", "Reset")
-                        .enabled(changed)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            note("reset");
-                            this.settings = Settings::default();
-                            this.set_row_size(this.settings.row_size);
+        let general = form_section()
+            .title("General")
+            .row(
+                form_row("row-size", "Sidebar").control(
+                    native_segmented("row-size", s.row_size)
+                        .segments(SIZES)
+                        .on_change(cx.listener(|this, index: &usize, _, cx| {
+                            note(format_args!("segment Sidebar -> {}", SIZES[*index % 3]));
+                            this.set_row_size(*index);
                             cx.notify();
                         })),
                 ),
             )
+            .row(
+                form_row("interval", "Sync Interval")
+                    .subtitle("Minutes")
+                    .control(
+                        native_stepper("interval", s.interval)
+                            .range(1., 120.)
+                            .increment(5.)
+                            .on_change(cx.listener(|this, value: &f64, _, cx| {
+                                note(format_args!("stepper Sync Interval -> {value}"));
+                                this.settings.interval = value.round();
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .row(
+                form_row("storage", "Storage").control(
+                    hstack().gap(px(12.)).child(tabular("74 of 128 GB")).child(
+                        native_level("storage", 74.)
+                            .width(px(96.))
+                            .style(LevelStyle::ContinuousCapacity)
+                            .range(0., 128.)
+                            .warning_value(96.)
+                            .critical_value(120.),
+                    ),
+                ),
+            );
+
+        let status = match (self.backup, self.backed_up) {
+            (Some(0.), _) => hstack()
+                .gap(px(8.))
+                .child(native_spinner("backup-spinner").control_size(ControlSize::Small))
+                .child("Preparing")
+                .into_any_element(),
+            (Some(fraction), _) => div()
+                .w(px(120.))
+                .child(native_progress("backup-progress", fraction))
+                .into_any_element(),
+            (None, true) => div().child("Just now").into_any_element(),
+            (None, false) => div().child("Never").into_any_element(),
+        };
+        let backup = form_section()
+            .title("Backup")
+            .row(form_row("last-backup", "Last Backup").control(status))
+            .row(form_button_row(
+                "backup",
+                if self.backup.is_some() {
+                    "Stop"
+                } else {
+                    "Back Up"
+                },
+                cx.listener(|this, _: &(), _, cx| this.toggle_backup(cx)),
+            ));
+
+        native_form("controls")
+            .section(notifications)
+            .section(general)
+            .section(backup)
+            .sections(changed.then(|| {
+                form_section().row(
+                    form_button_row(
+                        "reset",
+                        "Reset",
+                        cx.listener(|this, _: &(), _, cx| {
+                            note("reset");
+                            this.settings = Settings::default();
+                            this.set_row_size(this.settings.row_size);
+                            cx.notify();
+                        }),
+                    )
+                    .destructive(),
+                )
+            }))
     }
 
     fn text(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -751,62 +861,33 @@ impl Gallery {
             .filter(|size| size.is_finite())
             .map_or(24., |size| size.clamp(9., 72.));
 
-        let toggle = |id: &'static str, title: &'static str, on: bool, set: fn(&mut Editor)| {
-            native_button(id, title)
-                .on(on)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    set(&mut this.editor);
-                    note(format_args!("toggle {title}"));
+        let entry = |id: &'static str, title: &'static str, text: &str| {
+            form_row(id, title).entry(
+                text.to_owned(),
+                cx.listener(move |this, text: &String, _, cx| {
+                    let slot = match id {
+                        "headline" => &mut this.editor.headline,
+                        "name" => &mut this.editor.name,
+                        _ => &mut this.editor.email,
+                    };
+                    slot.clone_from(text);
                     cx.notify();
-                }))
-        };
-
-        let toolbar = hstack()
-            .flex_wrap()
-            .gap(px(8.))
-            .child(toggle("bold", "Bold", e.bold, |e| e.bold = !e.bold))
-            .child(toggle("italic", "Italic", e.italic, |e| {
-                e.italic = !e.italic
-            }))
-            .child(toggle("underline", "Underline", e.underline, |e| {
-                e.underline = !e.underline
-            }))
-            .child(div().w(px(8.)))
-            .child(
-                native_segmented("align", e.align)
-                    .segments(["Left", "Center", "Right"])
-                    .on_change(cx.listener(|this, index: &usize, _, cx| {
-                        note(format_args!("segment Align -> {index}"));
-                        this.editor.align = *index;
-                        cx.notify();
-                    })),
+                }),
             )
-            .child(
-                div().w(px(96.)).child(
-                    native_combo_box("size", &e.size)
-                        .items(["13", "17", "24", "32", "48"])
-                        .stretch()
-                        .on_change(cx.listener(|this, text: &String, _, cx| {
-                            note(format_args!("combo Size -> {text}"));
-                            this.editor.size.clone_from(text);
-                            cx.notify();
-                        })),
-                ),
-            );
+        };
 
         let preview = div()
             .w_full()
-            .min_h(px(96.))
-            .px(px(20.))
-            .py(px(16.))
+            .min_h(px(88.))
+            .py(px(12.))
             .flex()
             .flex_col()
             .justify_center()
             .text_size(px(size))
             .line_height(relative(1.2))
-            .when(e.bold, |d| d.font_weight(FontWeight::BOLD))
-            .when(e.italic, |d| d.italic())
-            .when(e.underline, |d| d.underline())
+            .when(e.styles[0], |d| d.font_weight(FontWeight::BOLD))
+            .when(e.styles[1], |d| d.italic())
+            .when(e.styles[2], |d| d.underline())
             .map(|d| match e.align {
                 1 => d.text_center(),
                 2 => d.text_right(),
@@ -818,55 +899,67 @@ impl Gallery {
                 SharedString::from(e.headline.clone())
             });
 
-        let field = |id: &'static str, text: &str| {
-            native_text_field(id, text)
-                .stretch()
-                .on_change(cx.listener(move |this, text: &String, _, cx| {
-                    let slot = match id {
-                        "headline" => &mut this.editor.headline,
-                        "name" => &mut this.editor.name,
-                        _ => &mut this.editor.email,
-                    };
-                    slot.clone_from(text);
-                    cx.notify();
-                }))
-                .on_submit(move |text: &String, _, _| note(format_args!("submit {id} {text:?}")))
-        };
-
-        let account = card([
-            row("Name").child(
-                div()
-                    .w(px(260.))
-                    .child(field("name", &e.name).placeholder("Full Name")),
-            ),
-            row("Email").child(
-                div()
-                    .w(px(260.))
-                    .child(field("email", &e.email).placeholder("name@example.com")),
-            ),
-            row("Password").child(
-                div().w(px(260.)).child(
-                    native_secure_field("password", &e.password)
-                        .placeholder("Required")
-                        .stretch()
-                        .on_change(cx.listener(|this, text: &String, _, cx| {
-                            this.editor.password.clone_from(text);
+        let headline = form_section()
+            .title("Headline")
+            .row(entry("headline", "Headline", &e.headline))
+            .row(
+                form_row("style", "Style").control(
+                    native_segmented("style", 0)
+                        .segments(STYLES.map(|(name, _)| name))
+                        .symbols(STYLES.map(|(_, symbol)| symbol))
+                        .tracking_mode(TrackingMode::SelectAny)
+                        .on_change(cx.listener(|this, index: &usize, _, cx| {
+                            let i = *index % 3;
+                            this.editor.styles[i] = !this.editor.styles[i];
+                            note(format_args!(
+                                "toggle {} -> {}",
+                                STYLES[i].0, this.editor.styles[i]
+                            ));
                             cx.notify();
                         })),
                 ),
-            ),
-        ]);
+            )
+            .row(
+                form_row("align", "Alignment").control(
+                    native_segmented("align", e.align)
+                        .segments(ALIGNS.map(|(name, _)| name))
+                        .symbols(ALIGNS.map(|(_, symbol)| symbol))
+                        .on_change(cx.listener(|this, index: &usize, _, cx| {
+                            note(format_args!("segment Align -> {}", ALIGNS[*index % 3].0));
+                            this.editor.align = *index;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .row(
+                form_row("size", "Size").control(
+                    div().w(px(88.)).child(
+                        native_combo_box("size", &e.size)
+                            .items(["13", "17", "24", "32", "48"])
+                            .stretch()
+                            .on_change(cx.listener(|this, text: &String, _, cx| {
+                                note(format_args!("combo Size -> {text}"));
+                                this.editor.size.clone_from(text);
+                                cx.notify();
+                            })),
+                    ),
+                ),
+            )
+            .row(form_row("preview", "").control(preview));
 
-        column()
-            .child(group(
-                "Headline",
-                vstack()
-                    .gap(px(12.))
-                    .child(toolbar)
-                    .child(field("headline", &e.headline).placeholder("Headline"))
-                    .child(surface().child(preview)),
-            ))
-            .child(group("Account", account))
+        let account = form_section()
+            .title("Account")
+            .row(entry("name", "Name", &e.name))
+            .row(entry("email", "Email", &e.email))
+            .row(form_row("password", "Password").secure_entry(
+                e.password.clone(),
+                cx.listener(|this, text: &String, _, cx| {
+                    this.editor.password.clone_from(text);
+                    cx.notify();
+                }),
+            ));
+
+        native_form("text").section(account).section(headline)
     }
 
     fn pickers(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -881,72 +974,70 @@ impl Gallery {
                 }))
         };
 
-        let when = card([
-            row("Date").child(date("date", DateElements::Date)),
-            row("Time").child(date("time", DateElements::Time)),
-            row("Repeat").child(native_popup("repeat", e.repeat).items(REPEAT).on_change(
+        let when = form_section()
+            .title("Event")
+            .row(form_row("date", "Date").control(date("date", DateElements::Date)))
+            .row(form_row("time", "Time").control(date("time", DateElements::Time)))
+            .row(form_row("repeat", "Repeat").popup(
+                REPEAT,
+                e.repeat,
                 cx.listener(|this, index: &usize, _, cx| {
                     note(format_args!("popup Repeat -> {}", REPEAT[*index % 5]));
                     this.event.repeat = *index;
                     cx.notify();
                 }),
-            )),
-            row("Alert").child(
-                native_popup("alert", e.alert)
-                    .entries([
-                        MenuEntry::item(ALERTS[0]),
-                        MenuEntry::separator(),
-                        MenuEntry::item(ALERTS[1]),
-                        MenuEntry::item(ALERTS[2]),
-                        MenuEntry::item(ALERTS[3]),
-                    ])
-                    .on_change(cx.listener(|this, index: &usize, _, cx| {
-                        note(format_args!("popup Alert -> {index}"));
-                        this.event.alert = *index;
-                        cx.notify();
-                    })),
-            ),
-        ]);
+            ))
+            .row(form_row("alert", "Alert").popup(
+                ALERTS,
+                e.alert,
+                cx.listener(|this, index: &usize, _, cx| {
+                    note(format_args!("popup Alert -> {}", ALERTS[*index % 4]));
+                    this.event.alert = *index;
+                    cx.notify();
+                }),
+            ));
 
-        let look = card([
-            row("Color").child(
-                native_color_well("color", e.color)
-                    .supports_alpha(false)
-                    .on_change(cx.listener(|this, color: &Hsla, _, cx| {
-                        note(format_args!("color -> {}", hex(*color)));
-                        this.event.color = *color;
-                        cx.notify();
-                    })),
-            ),
-            row("Location").child(div().w(px(320.)).child(
-                native_path_control("location", e.location.clone()).on_click(cx.listener(
-                    |this, path: &String, _, cx| {
-                        note(format_args!("path -> {path}"));
-                        this.event.location.clone_from(path);
-                        cx.notify();
-                    },
-                )),
-            )),
-        ]);
+        let details = form_section()
+            .title("Details")
+            .row(
+                form_row("color", "Color").control(
+                    native_color_well("color", e.color)
+                        .supports_alpha(false)
+                        .on_change(cx.listener(|this, color: &Hsla, _, cx| {
+                            note(format_args!("color -> {}", hex(*color)));
+                            this.event.color = *color;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .row(
+                form_row("location", "Location")
+                    .subtitle(home_relative(&e.location))
+                    .control(native_button("choose", "Choose…").on_click(
+                        cx.listener(|this, _, window, cx| this.choose_folder(window, cx)),
+                    )),
+            );
 
-        column()
-            .child(group("Event", when))
-            .child(group("Details", look))
+        native_form("pickers").section(when).section(details)
     }
 
     fn menus(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut tiles = self.tiles.clone();
-        if self.by_kind {
-            tiles.sort_by_key(|tile| !tile.folder);
-        } else {
-            tiles.sort_by_key(|tile| tile.name.to_lowercase());
-        }
+        tiles.sort_by(|a, b| {
+            let name = a.name.to_lowercase().cmp(&b.name.to_lowercase());
+            if self.by_kind {
+                b.folder.cmp(&a.folder).then(name)
+            } else {
+                name
+            }
+        });
 
-        let new = native_popup("new", 0)
-            .pull_down(true)
-            .items(["New", "File", "Folder"])
-            .on_change(cx.listener(|this, index: &usize, _, cx| {
-                let folder = *index == 2;
+        let new = native_context_menu("new", native_button("new-button", "New").symbol("plus"))
+            .opens_on_click()
+            .origin(MenuOrigin::ElementTopLeft)
+            .entries([MenuEntry::item("File"), MenuEntry::item("Folder")])
+            .on_select(cx.listener(|this, index: &usize, _, cx| {
+                let folder = *index == 1;
                 note(format_args!(
                     "new {}",
                     if folder { "folder" } else { "file" }
@@ -956,26 +1047,27 @@ impl Gallery {
                 this.tiles.push(Tile {
                     id,
                     name: if folder {
-                        format!("Folder {id}")
+                        format!("New Folder {id}")
                     } else {
                         format!("Untitled {id}.txt")
                     },
                     folder,
                     tag: None,
                 });
+                this.picked_tile = Some(id);
                 cx.notify();
             }));
 
         let by_kind = self.by_kind;
         let sort = native_context_menu(
             "sort",
-            native_button("sort-button", "Sort").symbol("ellipsis.circle"),
+            native_button("sort-button", "Sort").symbol("ellipsis"),
         )
         .opens_on_click()
         .origin(MenuOrigin::ElementTopLeft)
         .entries([
-            MenuEntry::item("Name").checked(!by_kind),
-            MenuEntry::item("Kind").checked(by_kind),
+            MenuEntry::item("Sort by Name").checked(!by_kind),
+            MenuEntry::item("Folders First").checked(by_kind),
         ])
         .on_select(cx.listener(|this, index: &usize, _, cx| {
             note(format_args!(
@@ -987,31 +1079,37 @@ impl Gallery {
         }));
 
         let grid = if tiles.is_empty() {
-            surface()
+            div()
                 .h(px(160.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(secondary("No Items"))
+                .child(secondary("No Files"))
                 .into_any_element()
         } else {
             div()
                 .flex()
                 .flex_wrap()
-                .gap(px(12.))
+                .gap(px(6.))
                 .children(tiles.into_iter().map(|tile| self.tile(tile, cx)))
                 .into_any_element()
         };
 
-        column().child(group_with(
-            "Files",
-            hstack().gap(px(8.)).child(new).child(sort),
-            grid,
-        ))
+        column()
+            .child(
+                hstack()
+                    .min_h(px(34.))
+                    .gap(px(6.))
+                    .child(div().flex_1().font_weight(FontWeight::BOLD).child("Files"))
+                    .child(div().flex_none().size(px(34.)).child(new))
+                    .child(div().flex_none().size(px(34.)).child(sort)),
+            )
+            .child(grid)
     }
 
     fn tile(&self, tile: Tile, cx: &mut Context<Self>) -> impl IntoElement {
         let id = tile.id;
+        let picked = self.picked_tile == Some(id);
         let mut entries = vec![
             MenuEntry::item("Open"),
             MenuEntry::item("Duplicate"),
@@ -1031,18 +1129,28 @@ impl Gallery {
         entries.push(MenuEntry::item("Move to Trash").symbol("trash"));
 
         let face = vstack()
-            .w(px(120.))
-            .h(px(104.))
+            .id(("tile-face", id))
+            .size_full()
+            .p(px(8.))
             .items_center()
-            .justify_center()
-            .gap(px(8.))
+            .gap(px(6.))
             .rounded(px(12.))
-            .bg(card_fill())
+            .map(|d| {
+                if picked {
+                    d.bg(system_color(SystemColor::SelectedContentBackground).opacity(0.25))
+                } else {
+                    d.hover(|d| d.bg(system_color(SystemColor::QuaternarySystemFill)))
+                }
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.picked_tile = Some(id);
+                cx.notify();
+            }))
             .child(
                 native_symbol(
                     ("tile-icon", id),
                     if tile.folder { "folder" } else { "doc.text" },
-                    28.,
+                    40.,
                     FontWeight::NORMAL,
                 )
                 .tint(if tile.folder {
@@ -1052,20 +1160,21 @@ impl Gallery {
                 }),
             )
             .child(
-                hstack()
-                    .max_w(px(104.))
-                    .gap(px(6.))
-                    .when_some(tile.tag, |d, tag| {
-                        d.child(
-                            div()
-                                .size(px(8.))
-                                .flex_none()
-                                .rounded_full()
-                                .bg(system_color(TAGS[tag % TAGS.len()].1)),
-                        )
-                    })
-                    .child(div().truncate().child(tile.name.clone())),
-            );
+                div()
+                    .w_full()
+                    .text_center()
+                    .line_height(relative(1.25))
+                    .child(tile.name.clone()),
+            )
+            .when_some(tile.tag, |d, tag| {
+                d.child(
+                    div()
+                        .size(px(8.))
+                        .flex_none()
+                        .rounded_full()
+                        .bg(system_color(TAGS[tag % TAGS.len()].1)),
+                )
+            });
 
         let menu = native_context_menu(("tile", id), face)
             .entries(entries)
@@ -1098,20 +1207,20 @@ impl Gallery {
                 }
                 cx.notify();
             }));
-        div().w(px(120.)).h(px(104.)).child(menu)
+        div().flex_none().w(px(112.)).h(px(120.)).child(menu)
     }
 
     fn lists(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let total = self.items.len();
-        let count = if self.query.trim().is_empty() {
-            format!("{} Files", grouped(total))
-        } else {
-            format!("{} of {}", grouped(self.shown.len()), grouped(total))
-        };
+        let count = (!self.query.trim().is_empty())
+            .then(|| format!("{} of {}", grouped(self.shown.len()), grouped(total)));
         let bar = hstack()
+            .w_full()
+            .max_w(px(600.))
+            .mx_auto()
             .gap(px(12.))
-            .px(px(24.))
-            .pt(px(20.))
+            .px(px(12.))
+            .pt(px(24.))
             .pb(px(12.))
             .child(
                 div().flex_1().child(
@@ -1123,13 +1232,7 @@ impl Gallery {
                         })),
                 ),
             )
-            .child(
-                div()
-                    .min_w(px(96.))
-                    .flex()
-                    .justify_end()
-                    .child(secondary(tabular(count))),
-            );
+            .children(count.map(tabular));
 
         let body = if self.shown.is_empty() {
             div()
@@ -1155,7 +1258,7 @@ impl Gallery {
                         }),
                     )
                     .size_full()
-                    .pb(px(12.))
+                    .pb(px(24.))
                     .track_scroll(&self.list),
                 )
                 .child(div().absolute().inset_0().child(
@@ -1182,39 +1285,38 @@ impl Gallery {
         let name = item.name.clone();
         let face = div()
             .id(("file", index))
-            .mx(px(12.))
-            .h(px(40.))
+            .w_full()
+            .max_w(px(600.))
+            .mx_auto()
             .px(px(12.))
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .rounded(px(8.))
-            .text_color(fg)
-            .map(|d| {
-                if selected {
-                    d.bg(system_color(SystemColor::SelectedContentBackground))
-                } else {
-                    d.hover(|d| d.bg(system_color(SystemColor::QuaternarySystemFill)))
-                }
-            })
             .child(
-                native_symbol(
-                    ("file-icon", index),
-                    item.kind.symbol(),
-                    16.,
-                    FontWeight::NORMAL,
-                )
-                .ink(if selected { fg } else { dim }),
-            )
-            .child(div().flex_1().min_w_0().truncate().child(item.name.clone()))
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(dim)
-                    .child(tabular(match item.kind {
+                hstack()
+                    .h(px(40.))
+                    .px(px(12.))
+                    .gap(px(12.))
+                    .rounded(px(9.))
+                    .text_color(fg)
+                    .map(|d| {
+                        if selected {
+                            d.bg(system_color(SystemColor::SelectedContentBackground))
+                        } else {
+                            d.hover(|d| d.bg(system_color(SystemColor::QuaternarySystemFill)))
+                        }
+                    })
+                    .child(
+                        native_symbol(
+                            ("file-icon", index),
+                            item.kind.symbol(),
+                            16.,
+                            FontWeight::NORMAL,
+                        )
+                        .ink(if selected { fg } else { dim }),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(item.name.clone()))
+                    .child(div().flex_none().child(tabular(match item.kind {
                         Kind::Folder => format!("{} items", item.bytes),
                         _ => file_size(item.bytes),
-                    })),
+                    }))),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selected = Some(index);
@@ -1246,122 +1348,133 @@ impl Gallery {
         let opened = match self.opened.as_slice() {
             [] => "None".to_string(),
             [one] => file_name(one),
-            many => format!("{} Files", many.len()),
+            many => format!("{} files", many.len()),
         };
         let saved = self
             .saved_to
             .as_deref()
             .map_or_else(|| "None".to_string(), file_name);
 
-        let files = card([
-            row("Document").child(
-                hstack().gap(px(12.)).child(secondary(opened)).child(
-                    native_button("open", "Open…")
-                        .on_click(cx.listener(|this, _, window, cx| this.open_files(window, cx))),
+        let files = form_section()
+            .title("Files")
+            .row(
+                form_row("document", "Document").control(
+                    hstack()
+                        .gap(px(12.))
+                        .child(div().truncate().child(opened))
+                        .child(native_button("open", "Open…").on_click(
+                            cx.listener(|this, _, window, cx| this.open_files(window, cx)),
+                        )),
                 ),
-            ),
-            row("Export").child(
-                hstack().gap(px(12.)).child(secondary(saved)).child(
-                    native_button("save", "Save…")
-                        .on_click(cx.listener(|this, _, window, cx| this.save_file(window, cx))),
+            )
+            .row(
+                form_row("export", "Export").control(
+                    hstack()
+                        .gap(px(12.))
+                        .child(div().truncate().child(saved))
+                        .child(native_button("save", "Save…").on_click(
+                            cx.listener(|this, _, window, cx| this.save_file(window, cx)),
+                        )),
                 ),
-            ),
-        ]);
+            );
 
-        let status = match &self.link {
-            Some(Err(error)) => Some(failure(error.clone())),
-            Some(Ok(())) => Some(secondary("Opened").px(px(4.))),
-            None => None,
-        };
-        let link = card([row("Link").child(
-            hstack()
-                .gap(px(8.))
-                .child(
-                    div().w(px(300.)).child(
-                        native_text_field("url", &self.url)
-                            .placeholder("https://")
-                            .stretch()
-                            .on_change(cx.listener(|this, text: &String, _, cx| {
-                                this.url.clone_from(text);
-                                this.link = None;
-                                cx.notify();
-                            }))
-                            .on_submit(cx.listener(|this, _: &String, window, cx| {
-                                this.open_link(window, cx)
-                            })),
+        let link = form_section().title("Link").row(
+            form_row("link", "").control(
+                hstack()
+                    .w_full()
+                    .gap(px(8.))
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            native_text_field("url", &self.url)
+                                .placeholder("https://")
+                                .error(self.url_refused)
+                                .stretch()
+                                .on_change(cx.listener(|this, text: &String, _, cx| {
+                                    this.url.clone_from(text);
+                                    this.url_refused = false;
+                                    cx.notify();
+                                }))
+                                .on_submit(cx.listener(|this, _: &String, window, cx| {
+                                    this.open_link(window, cx)
+                                })),
+                        ),
+                    )
+                    .child(
+                        native_button("open-link", "Open")
+                            .enabled(!self.url.trim().is_empty())
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.open_link(window, cx)),
+                            ),
                     ),
-                )
-                .child(
-                    native_button("open-link", "Open")
-                        .enabled(!self.url.trim().is_empty())
-                        .on_click(cx.listener(|this, _, window, cx| this.open_link(window, cx))),
-                ),
-        )]);
+            ),
+        );
 
-        column()
-            .child(
-                vstack()
-                    .gap(px(8.))
-                    .child(group("Files", files))
-                    .children(self.files_error.clone().map(failure)),
+        let drafts = self.drafts;
+        let alerts = form_section()
+            .title("Alerts")
+            .row(
+                form_button_row(
+                    "delete-draft",
+                    "Delete Draft…",
+                    cx.listener(|this, _: &(), window, cx| this.delete_draft(window, cx)),
+                )
+                .enabled(drafts > 0),
             )
-            .child(
-                vstack()
-                    .gap(px(8.))
-                    .child(group("Web", link))
-                    .children(status),
-            )
+            .row(form_button_row(
+                "close-document",
+                "Close Document…",
+                cx.listener(|this, _: &(), window, cx| this.close_document(window, cx)),
+            ));
+
+        native_form("dialogs")
+            .section(files)
+            .section(link)
+            .section(alerts)
     }
 
     fn motion(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let puck = px(28.);
-        let lanes: Vec<Div> = self
+        let puck = px(24.);
+        let rows: Vec<FormRow> = self
             .lanes
             .iter()
-            .map(|lane| {
+            .enumerate()
+            .map(|(i, lane)| {
                 let at = lane.at(window);
-                hstack()
-                    .min_h(px(52.))
-                    .px(px(16.))
-                    .gap(px(16.))
-                    .child(div().w(px(80.)).flex_none().child(lane.name))
-                    .child(
-                        div()
-                            .flex_1()
-                            .h(puck)
-                            .relative()
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top(puck / 2. - px(2.))
-                                    .left_0()
-                                    .right_0()
-                                    .h(px(4.))
-                                    .rounded_full()
-                                    .bg(system_color(SystemColor::SystemFill)),
-                            )
-                            .child(
-                                div().absolute().inset_0().mr(puck).child(
+                form_row(("lane", i), lane.name).control(
+                    hstack()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .w(px(160.))
+                                .h(puck)
+                                .relative()
+                                .child(
                                     div()
                                         .absolute()
-                                        .top_0()
-                                        .left(relative(at))
-                                        .size(puck)
-                                        .rounded(px(8.))
-                                        .bg(accent()),
+                                        .top(puck / 2. - px(2.))
+                                        .left_0()
+                                        .right_0()
+                                        .h(px(4.))
+                                        .rounded_full()
+                                        .bg(system_color(SystemColor::SystemFill)),
+                                )
+                                .child(
+                                    div().absolute().inset_0().mr(puck).child(
+                                        div()
+                                            .absolute()
+                                            .top_0()
+                                            .left(relative(at))
+                                            .size(puck)
+                                            .rounded_full()
+                                            .bg(accent()),
+                                    ),
                                 ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .w(px(64.))
-                            .flex()
-                            .justify_end()
-                            .child(secondary(tabular(format!(
-                                "{:.2} s",
-                                lane.easing.duration().as_secs_f32()
-                            )))),
-                    )
+                        )
+                        .child(div().w(px(44.)).flex().justify_end().child(tabular(format!(
+                            "{:.2} s",
+                            lane.easing.duration().as_secs_f32()
+                        )))),
+                )
             })
             .collect();
         let now = Instant::now();
@@ -1374,91 +1487,135 @@ impl Gallery {
             }
         }
 
-        column().child(group_with(
-            "Springs",
-            native_button("play", "Play")
-                .default_button(true)
-                .on_click(cx.listener(|this, _, window, cx| this.play(window, cx))),
-            card(lanes),
-        ))
+        let sidebar = self.sidebar.clone();
+        let feel = form_section()
+            .title("Feel")
+            .header_suffix(
+                native_button("play", "Play")
+                    .default_button(true)
+                    .on_click(cx.listener(|this, _, window, cx| this.play(window, cx))),
+            )
+            .rows(rows)
+            .row(form_row("reduce", "Reduce Motion").switch(
+                self.reduce_motion,
+                cx.listener(|this, on: &bool, _, cx| {
+                    note(format_args!("switch Reduce Motion -> {on}"));
+                    this.reduce_motion = *on;
+                    cx.notify();
+                }),
+            ));
+        let live = form_section()
+            .title("In Use")
+            .row(form_button_row(
+                "show-toast",
+                "Show Toast",
+                |_: &(), window, cx| {
+                    note("toast");
+                    show_toast(Toast::new("Backup finished"), window, cx);
+                },
+            ))
+            .row(form_button_row(
+                "show-alert",
+                "Show Alert…",
+                cx.listener(|this, _: &(), window, cx| this.delete_draft(window, cx)),
+            ))
+            .row(form_button_row(
+                "toggle-sidebar",
+                "Toggle Sidebar",
+                move |_: &(), window, _| {
+                    note("toggle sidebar");
+                    if let Some(sidebar) = &sidebar {
+                        sidebar.toggle();
+                    }
+                    window.refresh();
+                },
+            ));
+
+        native_form("motion").section(feel).section(live)
     }
 
     fn theme(&self, theme: &Theme) -> impl IntoElement {
-        let motion = match Motion::native() {
-            m if m == Motion::APPLE => "Apple",
-            m if m == Motion::FLUENT => "Fluent",
-            _ => "Adwaita",
-        };
         let flag = |on: bool, yes: &'static str, no: &'static str| if on { yes } else { no };
-        let readout = card([
-            row("Appearance").child(secondary(match theme.appearance {
-                Appearance::Light => "Light",
-                Appearance::Dark => "Dark",
-            })),
-            row("Accent").child(
-                hstack()
-                    .gap(px(8.))
-                    .child(secondary(tabular(hex(theme.accent))))
-                    .child(swatch(theme.accent)),
-            ),
-            row("Contrast").child(secondary(flag(theme.high_contrast, "High", "Standard"))),
-            row("Motion").child(secondary(flag(theme.reduced_motion, "Reduced", "Full"))),
-            row("Transparency").child(secondary(flag(
-                theme.reduced_transparency,
+        let named = |color: Hsla| {
+            hstack()
+                .gap(px(8.))
+                .child(swatch(color))
+                .child(nearest_name(color))
+        };
+        let system = form_section()
+            .title("System")
+            .row(form_row("appearance", "Appearance").control(div().child(
+                match theme.appearance {
+                    Appearance::Light => "Light",
+                    Appearance::Dark => "Dark",
+                },
+            )))
+            .row(form_row("accent", "Accent").control(named(theme.accent)))
+            .row(form_row("contrast", "Contrast").control(div().child(flag(
+                theme.high_contrast,
+                "High",
+                "Standard",
+            ))))
+            .row(form_row("motion", "Motion").control(div().child(flag(
+                theme.reduced_motion,
                 "Reduced",
                 "Full",
-            ))),
-            row("Font").child(secondary(tabular(format!(
+            ))))
+            .row(
+                form_row("transparency", "Transparency").control(div().child(flag(
+                    theme.reduced_transparency,
+                    "Reduced",
+                    "Full",
+                ))),
+            )
+            .row(form_row("font", "Font").control(tabular(format!(
                 "{} {:.0} px",
                 theme.font_family,
                 f32::from(theme.font_size)
-            )))),
-            row("Springs").child(secondary(motion)),
-        ]);
+            ))));
 
-        let colors = surface().p(px(16.)).child(
-            hstack().flex_wrap().gap(px(10.)).children(
-                [
-                    SystemColor::SystemRed,
-                    SystemColor::SystemOrange,
-                    SystemColor::SystemYellow,
-                    SystemColor::SystemGreen,
-                    SystemColor::SystemMint,
-                    SystemColor::SystemTeal,
-                    SystemColor::SystemCyan,
-                    SystemColor::SystemBlue,
-                    SystemColor::SystemIndigo,
-                    SystemColor::SystemPurple,
-                    SystemColor::SystemPink,
-                    SystemColor::SystemBrown,
-                    SystemColor::SystemGray,
-                ]
-                .into_iter()
-                .map(|color| swatch(system_color(color)).size(px(28.))),
+        let colors = form_section().title("Colors").row(
+            form_row("colors", "").control(
+                div()
+                    .w_full()
+                    .py(px(12.))
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(12.))
+                    .children(NAMED_COLORS.iter().map(|(name, color)| {
+                        vstack()
+                            .w(px(56.))
+                            .items_center()
+                            .gap(px(4.))
+                            .child(swatch(system_color(*color)).size(px(28.)))
+                            .child(div().text_size(px(12.)).child(*name))
+                    })),
             ),
         );
 
-        let text = surface().p(px(16.)).child(
-            vstack()
-                .gap(px(4.))
-                .child("Label")
-                .child(secondary("Secondary Label"))
-                .child(
+        let text = form_section()
+            .title("Text")
+            .row(form_row("label", "Label"))
+            .row(form_row("secondary", "Secondary").control(secondary("Secondary label")))
+            .row(
+                form_row("tertiary", "Tertiary").control(
                     div()
                         .text_color(system_color(SystemColor::TertiaryLabel))
-                        .child("Tertiary Label"),
-                )
-                .child(
+                        .child("Tertiary label"),
+                ),
+            )
+            .row(
+                form_row("link-color", "Link").control(
                     div()
                         .text_color(system_color(SystemColor::Link))
-                        .child("Link"),
+                        .child("example.org"),
                 ),
-        );
+            );
 
-        column()
-            .child(group("System", readout))
-            .child(group("Colors", colors))
-            .child(group("Text", text))
+        native_form("theme")
+            .section(system)
+            .section(colors)
+            .section(text)
     }
 }
 
@@ -1472,14 +1629,15 @@ fn vstack() -> Div {
     div().flex().flex_col()
 }
 
+/// A page that is not a form, on the same insets as one.
 fn column() -> Div {
     vstack()
         .w_full()
-        .max_w(px(680.))
+        .max_w(px(600.))
         .mx_auto()
-        .px(px(24.))
+        .px(px(12.))
         .py(px(24.))
-        .gap(px(28.))
+        .gap(px(12.))
 }
 
 fn scrolled(handle: &ScrollHandle, page: AnyElement) -> Stateful<Div> {
@@ -1503,80 +1661,10 @@ fn scrolled(handle: &ScrollHandle, page: AnyElement) -> Stateful<Div> {
         )
 }
 
-fn dark() -> bool {
-    window_background().l < 0.5
-}
-
-/// A grouped list's fill: white over the window when light, a lighter veil of it when dark.
-fn card_fill() -> Hsla {
-    if dark() {
-        system_color(SystemColor::QuaternarySystemFill)
-    } else {
-        system_color(SystemColor::ControlBackground)
-    }
-}
-
-fn surface() -> Div {
-    let light = !dark();
-    div()
-        .rounded(px(12.))
-        .bg(card_fill())
-        .border_1()
-        .border_color(system_color(SystemColor::Separator).opacity(if light { 0.6 } else { 0.4 }))
-        .overflow_hidden()
-}
-
-fn card(rows: impl IntoIterator<Item = Div>) -> Div {
-    let separator = system_color(SystemColor::Separator);
-    surface().children(
-        rows.into_iter()
-            .enumerate()
-            .map(move |(i, row)| row.when(i > 0, |row| row.border_t_1().border_color(separator))),
-    )
-}
-
-/// A title and its control; in a narrow window the control wraps under the title.
-fn row(title: &'static str) -> Div {
-    hstack()
-        .flex_wrap()
-        .min_h(px(52.))
-        .px(px(16.))
-        .py(px(8.))
-        .gap_x(px(16.))
-        .gap_y(px(8.))
-        .justify_between()
-        .child(div().flex_none().child(title))
-}
-
-fn group(title: &'static str, body: impl IntoElement) -> Div {
-    group_with(title, div(), body)
-}
-
-fn group_with(title: &'static str, accessory: impl IntoElement, body: impl IntoElement) -> Div {
-    vstack()
-        .gap(px(10.))
-        .child(
-            hstack()
-                .min_h(px(28.))
-                .justify_between()
-                .pl(px(4.))
-                .child(div().font_weight(FontWeight::BOLD).child(title))
-                .child(accessory),
-        )
-        .child(body)
-}
-
 fn secondary(child: impl IntoElement) -> Div {
     div()
         .text_color(system_color(SystemColor::SecondaryLabel))
         .child(child)
-}
-
-fn failure(text: impl Into<SharedString>) -> Div {
-    div()
-        .px(px(4.))
-        .text_color(system_color(SystemColor::SystemRed))
-        .child(text.into())
 }
 
 fn tabular(text: impl Into<SharedString>) -> Div {
@@ -1586,64 +1674,88 @@ fn tabular(text: impl Into<SharedString>) -> Div {
 }
 
 fn swatch(color: Hsla) -> Div {
+    let edge = if window_background().l < 0.5 {
+        gpui::white().opacity(0.15)
+    } else {
+        gpui::black().opacity(0.15)
+    };
     div()
         .size(px(18.))
         .flex_none()
         .rounded_full()
         .bg(color)
         .border_1()
-        .border_color(system_color(SystemColor::Separator))
+        .border_color(edge)
+}
+
+/// The system color closest to `color`, by name.
+fn nearest_name(color: Hsla) -> &'static str {
+    let Rgba { r, g, b, .. } = color.into();
+    NAMED_COLORS
+        .iter()
+        .map(|(name, named)| {
+            let n: Rgba = system_color(*named).into();
+            let d = (n.r - r).powi(2) + (n.g - g).powi(2) + (n.b - b).powi(2);
+            (d, *name)
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or("Custom", |(_, name)| name)
+}
+
+fn home_relative(path: &Path) -> String {
+    match std::env::home_dir().and_then(|home| path.strip_prefix(&home).ok().map(Path::to_owned)) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".into(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
 }
 
 // Data and formatting.
 
 fn sample_items(count: usize) -> Vec<Item> {
-    const FIRST: [&str; 16] = [
+    const TOPICS: [&str; 16] = [
         "Annual",
         "Brand",
         "Client",
         "Design",
-        "Draft",
-        "Final",
         "Garden",
         "Holiday",
         "Kitchen",
         "Launch",
-        "Meeting",
+        "Marketing",
         "Ocean",
-        "Project",
+        "Product",
         "Quarterly",
+        "Research",
         "Summer",
         "Team",
+        "Wedding",
     ];
-    const SECOND: [&str; 12] = [
-        "Report",
-        "Notes",
-        "Budget",
-        "Sketches",
-        "Plan",
-        "Photos",
-        "Mix",
-        "Review",
-        "Invoice",
-        "Slides",
-        "Recording",
-        "Archive",
+    const DOCUMENTS: [&str; 6] = ["Report", "Notes", "Budget", "Plan", "Invoice", "Proposal"];
+    const DOCUMENT_TYPES: [&str; 4] = ["pdf", "odt", "ods", "txt"];
+    const FOLDERS: [&str; 6] = [
+        "Archive", "Drafts", "Exports", "Photos", "Sketches", "Assets",
     ];
+    const SONGS: [&str; 6] = ["Morning", "Evening", "Rain", "Waves", "Lullaby", "Overture"];
     let mut seed = 0x9e37_79b9_u32;
     (0..count)
         .map(|i| {
             seed ^= seed << 13;
             seed ^= seed >> 17;
             seed ^= seed << 5;
-            let first = FIRST[i % FIRST.len()];
-            let second = SECOND[(i / FIRST.len() + i) % SECOND.len()];
+            let topic = TOPICS[i % TOPICS.len()];
+            let pick = |list: &[&'static str]| list[(seed as usize / 7) % list.len()];
             let kind = [Kind::Document, Kind::Image, Kind::Audio, Kind::Folder][seed as usize % 4];
+            let year = 2014 + seed % 12;
             let name = match kind {
-                Kind::Document => format!("{first} {second} {}.pdf", 2014 + seed % 13),
+                Kind::Document => format!(
+                    "{topic} {} {year}.{}",
+                    pick(&DOCUMENTS),
+                    DOCUMENT_TYPES[(seed as usize >> 3) % DOCUMENT_TYPES.len()]
+                ),
                 Kind::Image => format!("IMG_{:04}.jpg", seed % 10_000),
-                Kind::Audio => format!("{first} {second}.flac"),
-                Kind::Folder => format!("{first} {second}"),
+                Kind::Audio => format!("{topic} {}.flac", pick(&SONGS)),
+                Kind::Folder => format!("{topic} {} {year}", pick(&FOLDERS)),
             };
             let bytes = match kind {
                 Kind::Folder => u64::from(seed % 48 + 1),
@@ -1899,3 +2011,9 @@ fn init_log() {
         log::set_max_level(level.max(log::LevelFilter::Info));
     }
 }
+
+// Smoke targets the CI drives on every platform; keep their labels and log lines stable:
+// - the "Back Up" button row on Controls logs `gallery: backup started`;
+// - the "Notifications" switch row on Controls logs `gallery: switch Notifications -> <bool>`;
+// - the "Reminders" switch under Sounds on Controls logs `gallery: check Reminders -> On|Off`;
+// - the sidebar row "Text" logs `gallery: page Text`.
