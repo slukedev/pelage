@@ -2,25 +2,199 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**"]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
 
 jobs:
-  check:
+  macos:
     runs-on: macos-26
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: cargo-${{ hashFiles('Cargo.lock') }}
-      - run: rustup update stable && rustup default stable && rustup component add rustfmt
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ runner.os }}
+          save-if: ${{ github.event_name == 'push' }}
       - run: cargo fmt --all --check
-      - run: cargo build --release --examples
-      - run: cargo build --release --examples --features private-api
-      - run: cargo test --release --lib
-      - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
+      - run: cargo build --locked --release --examples
+      - run: cargo build --locked --release --examples --features private-api
+      - run: cargo test --locked --release --lib
+      - run: cargo doc --locked --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
       - run: ./scripts/surface.sh
 
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      # Where the Windows App SDK bootstrap DLL lives in the repository; the smoke copies it next
+      # to the example.
+      WINUI_BOOTSTRAP_DLL: crates/winui/Microsoft.WindowsAppRuntime.Bootstrap.dll
+      WINDOWS_APP_RUNTIME_URL: https://aka.ms/windowsappsdk/2.7/latest/windowsappruntimeinstall-x64.exe
+      SMOKE_EXAMPLE: gallery
+      SMOKE_SECONDS: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --component clippy
+          rustup default stable-x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ runner.os }}
+          save-if: ${{ github.event_name == 'push' }}
+      - run: cargo build --locked --release --examples
+      - run: cargo test --locked --release --lib
+      - run: cargo clippy --locked --release --all-targets -- -D warnings
+      - run: cargo doc --locked --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+      - name: Smoke prerequisites
+        id: smoke
+        shell: pwsh
+        run: |
+          $exe = "target/release/examples/$env:SMOKE_EXAMPLE.exe"
+          $missing = @($exe, $env:WINUI_BOOTSTRAP_DLL) | Where-Object { -not (Test-Path $_) }
+          if ($missing) {
+            "::notice title=WinUI smoke skipped::not built or not in the tree yet: $($missing -join ', ')"
+            "run=false" >> $env:GITHUB_OUTPUT
+          } else {
+            "run=true" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Install the Windows App SDK runtime
+        if: steps.smoke.outputs.run == 'true'
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'windowsappruntimeinstall-x64.exe'
+          Invoke-WebRequest -Uri $env:WINDOWS_APP_RUNTIME_URL -OutFile $installer
+          $signature = Get-AuthenticodeSignature $installer
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+            throw "installer signature is $($signature.Status), signed by '$($signature.SignerCertificate.Subject)'"
+          }
+          $install = Start-Process -FilePath $installer -ArgumentList '--quiet' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "runtime installer exited with $($install.ExitCode)" }
+          $packages = Get-AppxPackage '*WindowsAppRuntime.2*'
+          if (-not $packages) { throw 'no WindowsAppRuntime 2.x package after install' }
+          $packages | Format-Table Name, Version, Architecture -AutoSize
+
+      # Hosted Windows runners run jobs in an interactive desktop session, so the window is real
+      # and CopyFromScreen sees it. If that ever changes, the screenshot fails with an invalid
+      # handle; the launch check below still runs and the log is still uploaded.
+      - name: Smoke the WinUI gallery
+        if: steps.smoke.outputs.run == 'true'
+        shell: pwsh
+        run: |
+          $out = New-Item -ItemType Directory -Force -Path shots
+          $exe = Resolve-Path "target/release/examples/$env:SMOKE_EXAMPLE.exe"
+          Copy-Item $env:WINUI_BOOTSTRAP_DLL -Destination (Split-Path $exe)
+          $env:RUST_LOG = 'info'
+          $app = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru `
+            -RedirectStandardOutput "$out/windows.stdout.log" -RedirectStandardError "$out/windows.stderr.log"
+          $null = $app.Handle
+          Start-Sleep -Seconds ([int]$env:SMOKE_SECONDS)
+
+          try {
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $bounds = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $bitmap = [System.Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
+            $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+            $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+            $bitmap.Save("$out/windows-screen.png", [System.Drawing.Imaging.ImageFormat]::Png)
+            $graphics.Dispose()
+            $bitmap.Dispose()
+          } catch {
+            "::warning title=No screenshot::$($_.Exception.Message) (no interactive desktop?)"
+          }
+
+          if ($app.HasExited) {
+            $code = $app.ExitCode
+            Get-Content "$out/windows.stderr.log" -Tail 40 -ErrorAction SilentlyContinue
+            if ($code -ne 0) { throw "$env:SMOKE_EXAMPLE exited early with code $code" }
+            "::warning title=Exited early::$env:SMOKE_EXAMPLE exited with 0 before the screenshot"
+          } else {
+            Stop-Process -Id $app.Id -Force
+          }
+
+      - name: Upload the Windows smoke
+        if: always() && steps.smoke.outputs.run == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-windows
+          path: shots/
+          if-no-files-found: warn
+          retention-days: 14
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev mesa-vulkan-drivers \
+            libx11-xcb-dev libxcb-xkb-dev libfontconfig-dev libfreetype-dev libssl-dev libzstd-dev \
+            xvfb imagemagick xdotool dbus-x11 python3-dbus python3-gi
+      - name: Toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ runner.os }}
+          save-if: ${{ github.event_name == 'push' }}
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --release --all-targets -- -D warnings
+      - run: cargo test --locked --release --lib
+      - run: cargo doc --locked --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - run: cargo build --locked --release --examples
+      - name: Smoke under Xvfb in light and dark
+        run: scripts/linux/smoke.sh shots
+        env:
+          SMOKE_REQUIRE: 1
+      - name: Upload the Linux smoke
+        if: always() && hashFiles('shots/**') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-linux
+          path: shots/
+          retention-days: 14
+
+  deny:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check
