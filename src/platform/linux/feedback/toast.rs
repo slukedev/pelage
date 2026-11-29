@@ -36,6 +36,9 @@ const HEIGHT: f32 = PADDING * 2. + m::BUTTON_HEIGHT;
 
 /// `ADW_EASE` (CSS `ease`) over `duration`, from 0 to 1.
 fn eased(elapsed: Duration, duration: Duration) -> f32 {
+    if elapsed >= duration {
+        return 1.;
+    }
     let c = adw_motion::EASE;
     Easing::Curve(Curve::new(c.0, c.1, c.2, c.3), duration).sample(elapsed.min(duration))
 }
