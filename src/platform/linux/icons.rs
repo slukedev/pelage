@@ -47,6 +47,7 @@ pub(crate) fn freedesktop_name(symbol: &str) -> &str {
         "star" => "starred",
         "heart" => "emblem-favorite",
         "bell" => "preferences-system-notifications",
+        "sun.max" => "display-brightness",
         "person" | "person.crop.circle" => "avatar-default",
         "photo" => "image-x-generic",
         "music.note" => "audio-x-generic",
