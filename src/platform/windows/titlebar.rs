@@ -3,7 +3,9 @@
 //! row, the menu bar under it as in Notepad.
 
 use ::windows::Win32::Foundation::HWND;
-use ::windows::Win32::UI::WindowsAndMessaging::{GetWindowInfo, WINDOWINFO};
+use ::windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowInfo, GetWindowTextLengthW, GetWindowTextW, WINDOWINFO,
+};
 use gpui::{
     AnyElement, App, FontWeight, Hsla, IntoElement, ParentElement, Pixels, Styled, Window,
     WindowControlArea, div, prelude::*, px,
@@ -12,6 +14,7 @@ use gpui::{
 use crate::core::theme::Theme;
 use crate::platform::windows::palette::{Chrome, chrome};
 use crate::platform::windows::sidebar::NativeSidebar;
+use crate::platform::windows::surface::gpui_hwnd;
 use crate::platform::windows::window::windows_build;
 
 /// WinUI's title bar: 32 epx, or the tall 48 once it holds the pane button.
@@ -36,6 +39,18 @@ pub(crate) fn extended(hwnd: isize, scale: f32) -> bool {
     // A system caption is 31 epx; GPUI's own frame leaves at most the resize border, 8 epx.
     let top = info.rcClient.top - info.rcWindow.top;
     (top as f32) < 20. * scale
+}
+
+/// The window's title as GPUI set it; GPUI keeps no copy to read back on Windows.
+fn window_text(hwnd: isize) -> String {
+    let hwnd = HWND(hwnd as *mut _);
+    // SAFETY: plain reads of a window's text into a buffer of the length passed.
+    unsafe {
+        let length = GetWindowTextLengthW(hwnd).clamp(0, 1024) as usize;
+        let mut buffer = vec![0u16; length + 1];
+        let copied = GetWindowTextW(hwnd, &mut buffer).clamp(0, length as i32) as usize;
+        String::from_utf16_lossy(&buffer[..copied])
+    }
 }
 
 fn glyph_font() -> &'static str {
@@ -85,7 +100,7 @@ pub(crate) fn title_bar(window: &mut Window, cx: &App, pane: Option<NativeSideba
                 .child("\u{E700}"),
         );
     }
-    let title = window.window_title();
+    let title = window_text(gpui_hwnd(window));
     bar.child(
         div()
             .flex_1()

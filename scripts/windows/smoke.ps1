@@ -232,9 +232,16 @@ function Check-About($app, $elements, [string]$log) {
     $help = Find-Control $elements "MenuBarItem" "Help"
     if (-not $help) { $failures.Add("no Help menu"); return }
     Click-Element $help
+    # The flyout slides in; a row clicked mid-animation is missed.
+    Start-Sleep -Milliseconds 800
     $about = Find-Anywhere $app.Id "About fluent_gallery"
     if (-not $about) { $failures.Add("no About row in Help"); return }
-    Click-Element $about
+    $invoke = $null
+    if ($about.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
+        $invoke.Invoke()
+    } else {
+        Click-Element $about
+    }
     if (-not (Wait-Log $log "gallery: about opened" 5000)) { $failures.Add("About did not open"); return }
     $ok = Find-Anywhere $app.Id "OK"
     if (-not $ok) { $failures.Add("no OK button in About"); return }
