@@ -1,7 +1,11 @@
 //! Feeds [`Theme`](crate::Theme) from `UISettings` and `AccessibilitySettings`.
 //!
 //! Their change events arrive on a worker thread. They only ring a channel; the UI thread reads
-//! the settings afresh and feeds the theme, so a burst of changes costs one read.
+//! the settings afresh and feeds the theme, so a burst of changes costs one read. An unpackaged
+//! app does not always get `ColorValuesChanged`, so a change of the window's light or dark
+//! appearance, which GPUI tracks from `WM_SETTINGCHANGE`, reads them afresh too.
+
+use std::cell::Cell;
 
 use ::windows::Foundation::TypedEventHandler;
 use ::windows::UI::ViewManagement::{
@@ -10,15 +14,16 @@ use ::windows::UI::ViewManagement::{
 use ::windows::core::{IInspectable, RuntimeType};
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
-use gpui::{App, Global};
+use gpui::{App, Global, Window, WindowAppearance};
 
 use crate::core::theme::feed;
 use crate::platform::windows::palette::{self, Rgb8, SystemValues};
 
 /// Keeps the settings objects, and so their subscriptions, alive for the app's life.
 struct Watch {
-    _settings: UISettings,
-    _accessibility: Option<AccessibilitySettings>,
+    settings: UISettings,
+    accessibility: Option<AccessibilitySettings>,
+    seen: Cell<Option<WindowAppearance>>,
 }
 
 impl Global for Watch {}
@@ -48,9 +53,27 @@ pub(crate) fn watch(cx: &mut App) {
     })
     .detach();
     cx.set_global(Watch {
-        _settings: settings,
-        _accessibility: accessibility,
+        settings,
+        accessibility,
+        seen: Cell::new(None),
     });
+}
+
+/// Once per frame: reads the settings again when the system turned light or dark.
+pub(crate) fn follow(window: &Window, cx: &mut App) {
+    let Some(watch) = cx.try_global::<Watch>() else {
+        return;
+    };
+    let appearance = window.appearance();
+    if watch
+        .seen
+        .replace(Some(appearance))
+        .is_none_or(|seen| seen == appearance)
+    {
+        return;
+    }
+    let (settings, accessibility) = (watch.settings.clone(), watch.accessibility.clone());
+    cx.defer(move |cx| publish(cx, &settings, accessibility.as_ref()));
 }
 
 fn subscribe(

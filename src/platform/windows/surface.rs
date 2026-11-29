@@ -230,8 +230,8 @@ impl Shared {
     }
 
     /// An island of the surface's own, made on first use: for measuring, or to anchor a context
-    /// menu at a point GPUI chose. XAML applies templates only to content an island shows, so the
-    /// measuring island is shown, one pixel outside the client area.
+    /// menu at a point GPUI chose. XAML lays out only what an island shows on a display, so the
+    /// measuring island is shown: one transparent pixel in the corner, under every other island.
     fn spare(&self, slot: &RefCell<Option<Measuring>>) -> Option<Canvas> {
         if let Some(spare) = slot.borrow().as_ref() {
             return Some(spare.root.clone());
@@ -246,10 +246,10 @@ impl Shared {
             island.set_content(&root)?;
             if std::ptr::eq(slot, &self.measuring) {
                 island.move_and_resize(winui::RECT {
-                    left: -1,
-                    top: -1,
-                    right: 0,
-                    bottom: 0,
+                    left: 0,
+                    top: 0,
+                    right: 1,
+                    bottom: 1,
                 })?;
                 island.send_to_bottom()?;
                 island.show()?;
@@ -316,10 +316,17 @@ impl Shared {
             .ok();
         report("measure.clear", children.Clear());
         let size = size?;
-        log::info!("NGDIAG measured {}x{}", size.width, size.height);
-        // Nothing hosted is shorter than a pixel: a zero height means the template was not applied.
-        (size.width.is_finite() && size.height.is_finite() && size.height >= 1.)
-            .then(|| (size.width.max(0.), size.height))
+        log::info!(
+            "NGDIAG measured {}x{} at scale {:?}",
+            size.width,
+            size.height,
+            root.cast::<UIElement>()
+                .and_then(|root| root.XamlRoot())
+                .and_then(|root| root.RasterizationScale())
+        );
+        // Every hosted control has an extent; an empty one means XAML did not lay it out yet.
+        (size.width.is_finite() && size.height.is_finite() && size.width >= 1. && size.height >= 1.)
+            .then_some((size.width, size.height))
     }
 
     fn sync_theme(&self, appearance: Appearance) {
@@ -682,6 +689,7 @@ pub(crate) fn measured(
                 return None;
             }
             let element = build().map_err(|error| report(class, Err(error))).ok()?;
+            log::info!("NGDIAG measuring {class}");
             let Some(size) = host.inspect(|surface, _| surface.shared.measure(&element)) else {
                 // A template can land a frame late; measure again next frame, a few times at most.
                 MISSES.with_borrow_mut(|misses| *misses.entry(key).or_default() += 1);
