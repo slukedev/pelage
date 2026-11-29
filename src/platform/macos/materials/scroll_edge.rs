@@ -16,6 +16,8 @@ use objc2_foundation::{MainThreadMarker, NSArray, NSObject, NSPoint, NSRect, NSS
 
 #[cfg(feature = "private-api")]
 use super::private_api;
+use crate::core::element::NativeElement;
+use crate::platform::macos::host::NativeHost;
 use crate::platform::macos::host::{Layer, Slot, full_size, hosted_element};
 
 /// AppKit's scroll edge effect over GPUI content scrolled under the titlebar; size it to that area.
@@ -53,8 +55,12 @@ impl ScrollEdgeEffect {
         self.separator = shown;
         self
     }
+}
 
-    fn layout(&self) -> Style {
+impl NativeElement for ScrollEdgeEffect {
+    type Host = NativeHost;
+
+    fn layout(&self, _: &mut Window, _: &mut App) -> Style {
         full_size()
     }
 

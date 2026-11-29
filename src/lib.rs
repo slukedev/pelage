@@ -3,6 +3,8 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+#[deny(unsafe_code)]
+pub mod core;
 mod platform;
 
 #[cfg(target_os = "macos")]

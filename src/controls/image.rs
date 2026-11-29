@@ -11,6 +11,8 @@ use objc2_app_kit::{
 use objc2_foundation::{MainThreadMarker, NSObject, NSPoint, NSRect, NSSize, NSString};
 
 use crate::controls::{snap_origin, symbol_image};
+use crate::core::element::NativeElement;
+use crate::platform::macos::host::NativeHost;
 use crate::platform::macos::host::{Layer, Slot, hosted_element};
 use crate::platform::macos::system::color::to_nscolor;
 use crate::platform::macos::system::tokens::{Symbol, SystemColor, bitmap, ns_font_weight};
@@ -114,8 +116,12 @@ impl NativeImage {
             }),
         }
     }
+}
 
-    fn layout(&self) -> Style {
+impl NativeElement for NativeImage {
+    type Host = NativeHost;
+
+    fn layout(&self, _: &mut Window, _: &mut App) -> Style {
         let fitting = self.image().map(|image| image.size()).unwrap_or_default();
         Style {
             size: size(

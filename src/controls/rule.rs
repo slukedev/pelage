@@ -4,6 +4,8 @@ use objc2::{MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSBox, NSBoxType, NSResponder, NSTitlePosition, NSView};
 use objc2_foundation::{MainThreadMarker, NSObject, NSPoint, NSRect};
 
+use crate::core::element::NativeElement;
+use crate::platform::macos::host::NativeHost;
 use crate::platform::macos::host::{Layer, Slot, full_size, hosted_element};
 use crate::platform::macos::system::color::to_nscolor;
 use crate::platform::macos::system::tokens::SystemColor;
@@ -39,8 +41,12 @@ impl NativeRule {
         self.tint = Some(tint.into());
         self
     }
+}
 
-    fn layout(&self) -> Style {
+impl NativeElement for NativeRule {
+    type Host = NativeHost;
+
+    fn layout(&self, _: &mut Window, _: &mut App) -> Style {
         full_size()
     }
 

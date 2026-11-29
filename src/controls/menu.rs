@@ -32,6 +32,7 @@ use crate::controls::{
     hash_of, measured, nsstring_is, place_control, symbol_image, sync_control_size, sync_enabled,
     sync_font_size, with_width,
 };
+use crate::core::element::NativeElement;
 use crate::platform::macos::appkit::Container;
 use crate::platform::macos::host::{
     ControlSize, Layer, NativeDispatch, NativeHost, Slot, ValueKind, element_key, hosted_element,
@@ -931,7 +932,48 @@ impl NativePopup {
         }
     }
 
-    fn layout(&self) -> Style {
+    fn sync_face(&self, popup: &NSPopUpButton, active: bool) {
+        let found = popup
+            .subviews()
+            .iter()
+            .find_map(|view| view.downcast::<PopupFace>().ok());
+        if !self.tinted {
+            if let Some(face) = found {
+                face.removeFromSuperview();
+            }
+            return;
+        }
+        let Some(face) = found.or_else(|| PopupFace::new(popup)) else {
+            return;
+        };
+        sync_control_size(&face, self.control_size);
+        sync_enabled(&face, self.enabled);
+        let font = popup.font();
+        if face.font() != font {
+            face.setFont(font.as_deref());
+        }
+        let title = popup.titleOfSelectedItem().unwrap_or_default();
+        if face.title() != title {
+            face.setTitle(&title);
+        }
+        // The button's own tint follows its window's key state; the chevron is told it.
+        let tint = match (self.enabled, active) {
+            (false, _) => SystemColor::TertiaryLabel,
+            (true, true) => SystemColor::ControlAccent,
+            (true, false) => SystemColor::Label,
+        }
+        .ns_color();
+        let chevron = face.ivars();
+        if chevron.contentTintColor().as_ref() != Some(&tint) {
+            chevron.setContentTintColor(Some(&tint));
+        }
+    }
+}
+
+impl NativeElement for NativePopup {
+    type Host = NativeHost;
+
+    fn layout(&self, _: &mut Window, _: &mut App) -> Style {
         let inputs = (
             &self.entries,
             self.pull_down,
@@ -1018,43 +1060,6 @@ impl NativePopup {
             }),
             self.on_change.take(),
         );
-    }
-
-    fn sync_face(&self, popup: &NSPopUpButton, active: bool) {
-        let found = popup
-            .subviews()
-            .iter()
-            .find_map(|view| view.downcast::<PopupFace>().ok());
-        if !self.tinted {
-            if let Some(face) = found {
-                face.removeFromSuperview();
-            }
-            return;
-        }
-        let Some(face) = found.or_else(|| PopupFace::new(popup)) else {
-            return;
-        };
-        sync_control_size(&face, self.control_size);
-        sync_enabled(&face, self.enabled);
-        let font = popup.font();
-        if face.font() != font {
-            face.setFont(font.as_deref());
-        }
-        let title = popup.titleOfSelectedItem().unwrap_or_default();
-        if face.title() != title {
-            face.setTitle(&title);
-        }
-        // The button's own tint follows its window's key state; the chevron is told it.
-        let tint = match (self.enabled, active) {
-            (false, _) => SystemColor::TertiaryLabel,
-            (true, true) => SystemColor::ControlAccent,
-            (true, false) => SystemColor::Label,
-        }
-        .ns_color();
-        let chevron = face.ivars();
-        if chevron.contentTintColor().as_ref() != Some(&tint) {
-            chevron.setContentTintColor(Some(&tint));
-        }
     }
 }
 

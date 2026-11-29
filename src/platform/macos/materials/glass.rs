@@ -18,6 +18,7 @@ use objc2_foundation::{MainThreadMarker, NSPoint, NSRect};
 
 #[cfg(feature = "private-api")]
 use super::glass_private::{GlassInteractionState, GlassSubvariant, GlassVariant, Private};
+use crate::core::element::NativeElement;
 use crate::platform::macos::appkit::{Container, rects_equal, to_rect};
 use crate::platform::macos::host::{
     Layer, NativeHost, Slot, element_key, full_size, hosted_element,
@@ -97,8 +98,12 @@ impl Glass {
         self.clear = clear;
         self
     }
+}
 
-    fn layout(&self) -> Style {
+impl NativeElement for Glass {
+    type Host = NativeHost;
+
+    fn layout(&self, _: &mut Window, _: &mut App) -> Style {
         full_size()
     }
 

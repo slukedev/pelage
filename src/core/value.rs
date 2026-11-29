@@ -1,0 +1,101 @@
+use std::any::Any;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::rc::Rc;
+
+use gpui::{App, GlobalElementId, Window};
+
+pub fn element_key(id: Option<&GlobalElementId>) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    id.expect("native components always return an ElementId")
+        .hash(&mut hasher);
+    hasher.finish()
+}
+
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum Layer {
+    Above,
+    /// Beneath GPUI's view: GPUI paints over it and it never receives input.
+    Below,
+}
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, Default)]
+pub enum ControlSize {
+    Mini,
+    Small,
+    #[default]
+    Regular,
+    Large,
+    ExtraLarge,
+}
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
+pub enum CheckState {
+    Off,
+    On,
+    Mixed,
+}
+
+impl From<bool> for CheckState {
+    fn from(on: bool) -> Self {
+        if on { Self::On } else { Self::Off }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum NativeValue {
+    None,
+    Bool(bool),
+    Number(f64),
+    Int(i64),
+    Text(String),
+}
+
+/// `Int` is `integerValue`, which on a pop-up is the cell state rather than the selection.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum ValueKind {
+    None,
+    Bool,
+    Number,
+    Int,
+    Text,
+}
+
+pub type NativeHandler = Rc<dyn Fn(NativeValue, &mut Window, &mut App)>;
+pub type NativeDispatch = Rc<dyn Fn(Box<dyn Any>, &mut Window, &mut App)>;
+
+pub(crate) fn bool_handler(
+    handler: impl Fn(&bool, &mut Window, &mut App) + 'static,
+) -> NativeHandler {
+    Rc::new(move |value, window, cx| {
+        if let NativeValue::Bool(on) = value {
+            handler(&on, window, cx);
+        }
+    })
+}
+
+pub(crate) fn number_handler(
+    handler: impl Fn(&f64, &mut Window, &mut App) + 'static,
+) -> NativeHandler {
+    Rc::new(move |value, window, cx| {
+        if let NativeValue::Number(number) = value {
+            handler(&number, window, cx);
+        }
+    })
+}
+
+pub(crate) fn text_handler(
+    handler: impl Fn(&String, &mut Window, &mut App) + 'static,
+) -> NativeHandler {
+    Rc::new(move |value, window, cx| {
+        if let NativeValue::Text(text) = value {
+            handler(&text, window, cx);
+        }
+    })
+}
+
+pub(crate) fn hash_of(value: impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}

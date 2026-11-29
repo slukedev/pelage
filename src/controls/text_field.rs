@@ -19,9 +19,12 @@ use objc2_foundation::{
 use crate::controls::{
     measured, nsstring_is, sync_control_size, sync_enabled, sync_font_size, with_width,
 };
+use crate::core::element::NativeElement;
+use crate::core::value::text_handler;
+use crate::platform::macos::host::NativeHost;
 use crate::platform::macos::host::{
-    ControlSize, Layer, NativeDispatch, NativeHandler, NativeRead, NativeValue, Slot, Target,
-    ValueKind, hosted_element, wire,
+    ControlSize, Layer, NativeDispatch, NativeHandler, NativeRead, Slot, Target, ValueKind,
+    hosted_element, wire,
 };
 
 const CHANGE_CHANNEL: u64 = 0;
@@ -181,8 +184,12 @@ impl NativeTextField {
         self.font_size = Some(size);
         self
     }
+}
 
-    fn layout(&self) -> Style {
+impl NativeElement for NativeTextField {
+    type Host = NativeHost;
+
+    fn layout(&self, _: &mut Window, _: &mut App) -> Style {
         let inputs = (self.control_size, self.font_size.map(f32::to_bits));
         let style = measured(self.kind.class(), inputs, |mtm| {
             let field: Retained<NSTextField> = match self.kind {
@@ -327,14 +334,6 @@ fn command_read() -> NativeRead {
         let text: Retained<NSString> = unsafe { msg_send![sender, stringValue] };
         let command = LAST_COMMAND.with(|last| last.borrow().clone());
         Box::new((command, text.to_string()))
-    })
-}
-
-fn text_handler(handler: impl Fn(&String, &mut Window, &mut App) + 'static) -> NativeHandler {
-    Rc::new(move |value, window, cx| {
-        if let NativeValue::Text(text) = value {
-            handler(&text, window, cx);
-        }
     })
 }
 

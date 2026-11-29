@@ -15,6 +15,8 @@ use crate::controls::{
     bool_handler, measured, nsstring_is, place_control, snap_origin, symbol_image,
     sync_control_size, sync_enabled, sync_font_size, with_width,
 };
+use crate::core::element::NativeElement;
+use crate::platform::macos::host::NativeHost;
 use crate::platform::macos::host::{
     ControlSize, NativeDispatch, NativeHandler, NativeRead, NativeValue, Slot, ValueKind,
     hosted_element,
@@ -170,8 +172,12 @@ impl NativeCheckbox {
         }));
         self
     }
+}
 
-    fn layout(&self) -> Style {
+impl NativeElement for NativeCheckbox {
+    type Host = NativeHost;
+
+    fn layout(&self, _: &mut Window, _: &mut App) -> Style {
         intrinsic_layout(
             "NSButton.checkbox",
             NSButton::checkboxWithTitle_target_action,
@@ -241,8 +247,12 @@ impl NativeRadio {
         self.on_change = Some(bool_handler(handler));
         self
     }
+}
 
-    fn layout(&self) -> Style {
+impl NativeElement for NativeRadio {
+    type Host = NativeHost;
+
+    fn layout(&self, _: &mut Window, _: &mut App) -> Style {
         intrinsic_layout(
             "NSButton.radio",
             NSButton::radioButtonWithTitle_target_action,
@@ -452,8 +462,12 @@ impl NativeButton {
         let weight = ns_font_weight(self.weight.unwrap_or(FontWeight::NORMAL));
         Some(NSFont::systemFontOfSize_weight(size.to_f64(), weight))
     }
+}
 
-    fn layout(&self) -> Style {
+impl NativeElement for NativeButton {
+    type Host = NativeHost;
+
+    fn layout(&self, _: &mut Window, _: &mut App) -> Style {
         if let Some(side) = self.square {
             return Style {
                 size: size(px(side).into(), px(side).into()),
@@ -675,8 +689,12 @@ impl NativeSegmented {
         }));
         self
     }
+}
 
-    fn layout(&self) -> Style {
+impl NativeElement for NativeSegmented {
+    type Host = NativeHost;
+
+    fn layout(&self, _: &mut Window, _: &mut App) -> Style {
         let inputs = (&self.segments, &self.symbols, self.style, self.control_size);
         measured("NSSegmentedControl", inputs, |mtm| {
             let control = NSSegmentedControl::new(mtm);

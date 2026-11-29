@@ -12,6 +12,8 @@ use objc2_foundation::{
 };
 use objc2_quartz_core::{CALayer, CATransaction, kCACornerCurveContinuous};
 
+use crate::core::element::NativeElement;
+use crate::platform::macos::host::NativeHost;
 use crate::platform::macos::host::{Layer, Slot, full_size, hosted_element};
 use crate::platform::macos::system::color::to_nscolor;
 
@@ -271,8 +273,12 @@ impl CustomGlass {
         self.radius = Some(radius.to_f64() as f32);
         self
     }
+}
 
-    fn layout(&self) -> Style {
+impl NativeElement for CustomGlass {
+    type Host = NativeHost;
+
+    fn layout(&self, _: &mut Window, _: &mut App) -> Style {
         full_size()
     }
 

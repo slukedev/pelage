@@ -5,6 +5,8 @@ use gpui::{App, ElementId, Style, Window};
 use objc2_app_kit::NSSlider;
 
 use crate::controls::{measured, number_handler, place_control, sync_control_size, sync_enabled};
+use crate::core::element::NativeElement;
+use crate::platform::macos::host::NativeHost;
 use crate::platform::macos::host::{
     ControlSize, NativeHandler, NativeValue, Slot, ValueKind, hosted_element,
 };
@@ -77,8 +79,12 @@ impl NativeSlider {
         self.on_change = Some(number_handler(handler));
         self
     }
+}
 
-    fn layout(&self) -> Style {
+impl NativeElement for NativeSlider {
+    type Host = NativeHost;
+
+    fn layout(&self, _: &mut Window, _: &mut App) -> Style {
         let inputs = (self.control_size, self.vertical, self.ticks > 0);
         measured("NSSlider", inputs, |mtm| {
             let slider = NSSlider::new(mtm);

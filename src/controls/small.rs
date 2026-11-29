@@ -18,6 +18,8 @@ use objc2_foundation::{
 use crate::controls::{
     fitting_size_of, measured, nsstring_is, number_handler, place_control, sync_enabled,
 };
+use crate::core::element::NativeElement;
+use crate::platform::macos::host::NativeHost;
 use crate::platform::macos::host::{
     NativeDispatch, NativeHandler, NativeRead, Slot, ValueKind, hosted_element,
 };
@@ -93,8 +95,12 @@ impl NativeStepper {
         self.on_change = Some(number_handler(handler));
         self
     }
+}
 
-    fn layout(&self) -> Style {
+impl NativeElement for NativeStepper {
+    type Host = NativeHost;
+
+    fn layout(&self, _: &mut Window, _: &mut App) -> Style {
         measured("NSStepper", (), |mtm| NSStepper::new(mtm).fittingSize())
     }
 
@@ -186,8 +192,12 @@ impl NativeColorWell {
         self.on_change = Some(Rc::new(handler));
         self
     }
+}
 
-    fn layout(&self) -> Style {
+impl NativeElement for NativeColorWell {
+    type Host = NativeHost;
+
+    fn layout(&self, _: &mut Window, _: &mut App) -> Style {
         measured("NSColorWell", self.style as u8, |mtm| {
             NSColorWell::colorWellWithStyle(self.style.appkit(), mtm).fittingSize()
         })
@@ -306,8 +316,12 @@ impl NativeDatePicker {
             DatePickerStyle::Text => NSDatePickerStyle::TextField,
         }
     }
+}
 
-    fn layout(&self) -> Style {
+impl NativeElement for NativeDatePicker {
+    type Host = NativeHost;
+
+    fn layout(&self, _: &mut Window, _: &mut App) -> Style {
         let inputs = (self.style as u8, self.elements as u8);
         measured("NSDatePicker", inputs, |mtm| {
             let picker = NSDatePicker::new(mtm);
@@ -419,8 +433,12 @@ impl NativePathControl {
             PathStyle::PopUp => NSPathStyle::PopUp,
         }
     }
+}
 
-    fn layout(&self) -> Style {
+impl NativeElement for NativePathControl {
+    type Host = NativeHost;
+
+    fn layout(&self, _: &mut Window, _: &mut App) -> Style {
         let fitting = fitting_size_of("NSPathControl", self.style as u8, |mtm| {
             let control = NSPathControl::new(mtm);
             control.setPathStyle(self.appkit_style());

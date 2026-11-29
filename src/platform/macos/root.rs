@@ -3,70 +3,9 @@ use gpui::{
     StyleRefinement, Styled, TitlebarOptions, Window, WindowBackgroundAppearance, WindowOptions,
 };
 
+use crate::core::element::wrapper_element;
 use crate::platform::macos::appkit::focus_gpui;
 use crate::platform::macos::host::NativeHost;
-
-macro_rules! wrapper_element {
-    ($ty:ty $(, before_layout: $before:path)?) => {
-        impl gpui::Element for $ty {
-            type RequestLayoutState = ();
-            type PrepaintState = ();
-
-            fn id(&self) -> Option<gpui::ElementId> {
-                None
-            }
-
-            fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-                None
-            }
-
-            fn request_layout(
-                &mut self,
-                _: Option<&gpui::GlobalElementId>,
-                _: Option<&gpui::InspectorElementId>,
-                window: &mut gpui::Window,
-                cx: &mut gpui::App,
-            ) -> (gpui::LayoutId, ()) {
-                $($before(window, cx);)?
-                (self.child.request_layout(window, cx), ())
-            }
-
-            fn prepaint(
-                &mut self,
-                _: Option<&gpui::GlobalElementId>,
-                _: Option<&gpui::InspectorElementId>,
-                _: gpui::Bounds<gpui::Pixels>,
-                _: &mut (),
-                window: &mut gpui::Window,
-                cx: &mut gpui::App,
-            ) {
-                self.child.prepaint(window, cx);
-            }
-
-            fn paint(
-                &mut self,
-                _: Option<&gpui::GlobalElementId>,
-                _: Option<&gpui::InspectorElementId>,
-                bounds: gpui::Bounds<gpui::Pixels>,
-                _: &mut (),
-                _: &mut (),
-                window: &mut gpui::Window,
-                cx: &mut gpui::App,
-            ) {
-                <$ty>::paint(self, bounds, window, cx);
-            }
-        }
-
-        impl gpui::IntoElement for $ty {
-            type Element = Self;
-
-            fn into_element(self) -> Self {
-                self
-            }
-        }
-    };
-}
-pub(crate) use wrapper_element;
 
 pub fn native_root(child: impl IntoElement) -> NativeRoot {
     NativeRoot {

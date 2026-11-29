@@ -11,17 +11,18 @@ mod switch;
 mod text_field;
 
 use std::ffi::CStr;
-use std::hash::{DefaultHasher, Hash, Hasher};
-use std::rc::Rc;
+use std::hash::Hash;
 
-use gpui::{App, Length, Pixels, Style, Window, px, relative, size};
+use gpui::{Length, Style, px, relative, size};
 use objc2::Message;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSControl, NSControlSize, NSFont, NSImage, NSView};
 use objc2_foundation::{MainThreadMarker, NSSize, NSString};
 
+pub(crate) use crate::core::element::snap_origin;
+pub(crate) use crate::core::value::{bool_handler, hash_of, number_handler};
 use crate::platform::macos::appkit::fitting_size_keyed;
-use crate::platform::macos::host::{ControlSize, Layer, NativeHandler, NativeValue, Slot, wire};
+use crate::platform::macos::host::{ControlSize, Layer, Slot, wire};
 
 pub use button::{
     ButtonBezel, CheckState, NativeButton, NativeCheckbox, NativeRadio, NativeSegmented,
@@ -58,12 +59,6 @@ fn axis(reported: f64) -> Length {
     }
 }
 
-fn hash_of(value: impl Hash) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    value.hash(&mut hasher);
-    hasher.finish()
-}
-
 fn fitting_size_of(
     class: &'static str,
     inputs: impl Hash,
@@ -89,12 +84,6 @@ fn with_width(mut style: Style, width: Option<Length>) -> Style {
         style.size.width = width;
     }
     style
-}
-
-/// A fractional origin blurs a hosted control's strokes and glyphs.
-fn snap_origin(slot: &mut Slot, scale: f32) {
-    let snap = |v: Pixels| px((f32::from(v) * scale).round() / scale);
-    slot.bounds.origin = slot.bounds.origin.map(snap);
 }
 
 fn place_control<V>(slot: &Slot, new: impl FnOnce(MainThreadMarker) -> Retained<V>) -> Retained<V>
@@ -144,20 +133,4 @@ fn symbol_image(name: &str, description: Option<&str>) -> Option<Retained<NSImag
         &NSString::from_str(name),
         description.map(NSString::from_str).as_deref(),
     )
-}
-
-fn bool_handler(handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> NativeHandler {
-    Rc::new(move |value, window, cx| {
-        if let NativeValue::Bool(on) = value {
-            handler(&on, window, cx);
-        }
-    })
-}
-
-fn number_handler(handler: impl Fn(&f64, &mut Window, &mut App) + 'static) -> NativeHandler {
-    Rc::new(move |value, window, cx| {
-        if let NativeValue::Number(number) = value {
-            handler(&number, window, cx);
-        }
-    })
 }

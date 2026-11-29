@@ -7,6 +7,8 @@ use objc2_app_kit::{
 use crate::controls::{
     axis, fitting_size_of, measured, number_handler, place_control, sync_enabled,
 };
+use crate::core::element::NativeElement;
+use crate::platform::macos::host::NativeHost;
 use crate::platform::macos::host::{
     ControlSize, Layer, NativeHandler, Slot, ValueKind, hosted_element,
 };
@@ -64,8 +66,12 @@ impl NativeProgress {
         self.width = width.into();
         self
     }
+}
 
-    fn layout(&self) -> Style {
+impl NativeElement for NativeProgress {
+    type Host = NativeHost;
+
+    fn layout(&self, _: &mut Window, _: &mut App) -> Style {
         let fitting = fitting_size_of("NSProgressIndicator.bar", self.control_size, |mtm| {
             let bar = NSProgressIndicator::new(mtm);
             bar.setStyle(NSProgressIndicatorStyle::Bar);
@@ -134,8 +140,12 @@ impl NativeSpinner {
         self.control_size = control_size;
         self
     }
+}
 
-    fn layout(&self) -> Style {
+impl NativeElement for NativeSpinner {
+    type Host = NativeHost;
+
+    fn layout(&self, _: &mut Window, _: &mut App) -> Style {
         measured("NSProgressIndicator.spinning", self.control_size, |mtm| {
             let spinner = NSProgressIndicator::new(mtm);
             spinner.setStyle(NSProgressIndicatorStyle::Spinning);
@@ -235,8 +245,12 @@ impl NativeLevel {
         self.on_change = Some(number_handler(handler));
         self
     }
+}
 
-    fn layout(&self) -> Style {
+impl NativeElement for NativeLevel {
+    type Host = NativeHost;
+
+    fn layout(&self, _: &mut Window, _: &mut App) -> Style {
         let inputs = (self.style as u8, self.min.to_bits(), self.max.to_bits());
         let fitting = fitting_size_of("NSLevelIndicator", inputs, |mtm| {
             let probe = NSLevelIndicator::new(mtm);

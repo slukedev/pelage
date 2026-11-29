@@ -8,6 +8,8 @@ use objc2_app_kit::{
 use objc2_foundation::{MainThreadMarker, NSObject, NSPoint, NSString};
 
 use crate::controls::{fitting_size_of, nsstring_is};
+use crate::core::element::NativeElement;
+use crate::platform::macos::host::NativeHost;
 use crate::platform::macos::host::{Layer, Slot, hosted_element};
 use crate::platform::macos::system::tokens::{
     SystemColor, ns_font, ns_font_weight, system_font_family, system_font_size,
@@ -118,8 +120,12 @@ impl NativeLabel {
                 .expect("the system family always resolves")
         }
     }
+}
 
-    fn layout(&self) -> Style {
+impl NativeElement for NativeLabel {
+    type Host = NativeHost;
+
+    fn layout(&self, _: &mut Window, _: &mut App) -> Style {
         let height = if self.wraps {
             relative(1.).into()
         } else {

@@ -11,6 +11,8 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{MainThreadMarker, NSNotificationCenter, NSObject, NSPoint, NSRect, NSSize};
 
+use crate::core::element::NativeElement;
+use crate::platform::macos::host::NativeHost;
 use crate::platform::macos::host::{Layer, NativeRead, Slot, Target, full_size, hosted_element};
 
 const FLASH_EVERY: Duration = Duration::from_millis(500);
@@ -40,8 +42,12 @@ impl NativeScrollBars {
         self.horizontal = Some(handle.clone());
         self
     }
+}
 
-    fn layout(&self) -> Style {
+impl NativeElement for NativeScrollBars {
+    type Host = NativeHost;
+
+    fn layout(&self, _: &mut Window, _: &mut App) -> Style {
         full_size()
     }
 

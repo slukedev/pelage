@@ -6,6 +6,8 @@ use objc2_foundation::NSRect;
 use crate::controls::{
     CheckState, bool_handler, measured, place_control, sync_control_size, sync_enabled,
 };
+use crate::core::element::NativeElement;
+use crate::platform::macos::host::NativeHost;
 use crate::platform::macos::host::{ControlSize, NativeHandler, Slot, ValueKind, hosted_element};
 
 pub fn native_switch(id: impl Into<ElementId>, on: bool) -> NativeSwitch {
@@ -41,8 +43,12 @@ impl NativeSwitch {
         self.control_size = control_size;
         self
     }
+}
 
-    fn layout(&self) -> Style {
+impl NativeElement for NativeSwitch {
+    type Host = NativeHost;
+
+    fn layout(&self, _: &mut Window, _: &mut App) -> Style {
         measured("NSSwitch", self.control_size, |mtm| {
             // Out of a window, a switch reports its regular size at every control size.
             let window = unsafe {
