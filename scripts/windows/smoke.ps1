@@ -41,6 +41,11 @@ public static class Smoke {
         return GetForegroundWindow() == hwnd;
     }
 
+    public static void Key(byte vk) {
+        keybd_event(vk, 0, 0, UIntPtr.Zero);
+        keybd_event(vk, 0, 2, UIntPtr.Zero);
+    }
+
     public static void Close(IntPtr hwnd) {
         PostMessage(hwnd, 0x0010, UIntPtr.Zero, IntPtr.Zero);
     }
@@ -227,6 +232,24 @@ function Click-Element($element) {
     [Smoke]::Click([int]($box.X + $box.Width / 2), [int]($box.Y + $box.Height / 2))
 }
 
+# Tab from GPUI's own content goes to the navigation pane first, as in a WinUI app.
+function Check-Tab($app) {
+    $frame = [Smoke]::Frame($app.MainWindowHandle)
+    # Empty content, right of the controls and above the bottom edge: GPUI's, so GPUI takes the keyboard.
+    [Smoke]::Click($frame.Right - 60, $frame.Bottom - 40)
+    Start-Sleep -Milliseconds 300
+    [Smoke]::Key(0x09)
+    Start-Sleep -Milliseconds 500
+    $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+    $class = if ($focused) { $focused.Current.ClassName } else { "nothing" }
+    if ($class -like "*NavigationViewItem*") {
+        Note "ok    Tab from the content enters the pane at '$($focused.Current.Name)'"
+    } else {
+        $failures.Add("Tab from the content focused $class, not the pane")
+        Note "FAIL  Tab from the content focused $class '$($focused.Current.Name)'"
+    }
+}
+
 # Opens Help > About, a second window with a hosted button, and closes it with that button.
 function Check-About($app, $elements, [string]$log) {
     $help = Find-Control $elements "MenuBarItem" "Help"
@@ -331,6 +354,7 @@ if ($app -and $app.MainWindowHandle -ne [IntPtr]::Zero) {
     Click-Control $app $elements $log "sidebar row" "NavigationViewItem" "Toggles" "gallery: page"
     Start-Sleep -Milliseconds 500
     Save-Shots $app "windows-light-clicked"
+    Check-Tab $app
     Check-About $app $elements $log
     $null = [Smoke]::Activate($app.MainWindowHandle)
 

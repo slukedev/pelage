@@ -10,8 +10,9 @@ use ::windows::Win32::Graphics::Dwm::{
     DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
 };
 use ::windows::Win32::System::SystemInformation::OSVERSIONINFOW;
+use ::windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use ::windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, DefWindowProcW, GWLP_WNDPROC, SetWindowLongPtrW, WM_DESTROY, WNDPROC,
+    CallWindowProcW, DefWindowProcW, GWLP_WNDPROC, IsChild, SetWindowLongPtrW, WM_DESTROY, WNDPROC,
 };
 use gpui::{TitlebarOptions, WindowBackgroundAppearance, WindowOptions, px, size};
 
@@ -165,6 +166,15 @@ unsafe extern "system" fn destroying(
             .with_borrow_mut(|hooked| hooked.remove(&key))
             .map(|entry| entry.teardown)
             .unwrap_or_default();
+        // An island with the keyboard hands it to its parent as it closes, and GPUI cannot take it
+        // from inside the update that is removing this window.
+        // SAFETY: focus queries and a release of focus on this thread's own windows.
+        unsafe {
+            let focus = GetFocus();
+            if !focus.is_invalid() && IsChild(hwnd, focus).as_bool() {
+                let _ = SetFocus(None);
+            }
+        }
         for run in teardown {
             contain("window teardown", run);
         }
