@@ -59,7 +59,7 @@ src/
     mod.rs            the realizer contract
     macos/            AppKitSurface, NativeHost = Host<AppKitSurface>, controls/, chrome/, materials/,
                       menus, quicklook, services, surfaces, system/ (tokens, thumbnails, wording)
-    windows/          WinUI 3 island realizer, DWM, UISettings, IFileDialog (next)
+    windows/          WinUI 3 island realizer, DWM, UISettings; see docs/windows.md
     linux/            GPUI-drawn realizer, portals, header bar (next)
 crates/gpui-macos     vendored zed gpui_macos + patches
 crates/gpui-windows   vendored zed gpui_windows + patches (island z-order, message filter)
