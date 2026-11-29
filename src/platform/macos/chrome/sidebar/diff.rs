@@ -2,65 +2,8 @@ use objc2::rc::Retained;
 use objc2_app_kit::NSTableViewAnimationOptions;
 use objc2_foundation::{NSIndexSet, NSInteger, NSMutableIndexSet, NSPoint};
 
-use super::model::Model;
 use super::{Shared, SidebarDiff, SidebarState};
-
-pub(super) enum Plan {
-    Nothing,
-    Reload,
-    Content(Vec<u64>),
-    Structural {
-        content: Vec<u64>,
-        old_children: Vec<(Option<u64>, Vec<u64>)>,
-    },
-}
-
-pub(super) fn plan_diff(old: &Model, new: &Model) -> Plan {
-    if old.nodes.is_empty() {
-        return if new.nodes.is_empty() {
-            Plan::Nothing
-        } else {
-            Plan::Reload
-        };
-    }
-
-    let mut content = Vec::new();
-    let mut structural = old.roots.len() != new.roots.len() || old.nodes.len() != new.nodes.len();
-    if !structural {
-        structural = !old.child_keys(None).eq(new.child_keys(None));
-        for key in new.preorder() {
-            let (Some(old_node), Some(new_node)) = (old.node(key), new.node(key)) else {
-                structural = true;
-                break;
-            };
-            if old_node.content() != new_node.content() {
-                content.push(key);
-            }
-            structural = structural || !old.child_keys(Some(key)).eq(new.child_keys(Some(key)));
-        }
-    }
-
-    if structural {
-        let mut old_children = vec![(None, old.child_keys(None).collect())];
-        old_children.extend(
-            old.preorder()
-                .into_iter()
-                .filter(|&key| {
-                    new.node(key).is_some() && old.parent_key(key) == new.parent_key(key)
-                })
-                .map(|key| (Some(key), old.child_keys(Some(key)).collect())),
-        );
-        return Plan::Structural {
-            content,
-            old_children,
-        };
-    }
-    if content.is_empty() {
-        Plan::Nothing
-    } else {
-        Plan::Content(content)
-    }
-}
+use crate::core::sidebar::plan::Plan;
 
 pub(super) fn apply_diff(state: &SidebarState, plan: Plan) -> SidebarDiff {
     let outline = &state.shared.outline;

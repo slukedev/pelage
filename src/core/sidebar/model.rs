@@ -12,22 +12,22 @@ fn key_of(id: &str) -> u64 {
     hasher.finish()
 }
 
-pub(super) struct Node {
-    pub(super) key: u64,
-    pub(super) id: SharedString,
-    pub(super) title: SharedString,
-    pub(super) icon: Option<SidebarIcon>,
-    pub(super) badge: Option<i64>,
-    pub(super) eject: bool,
-    pub(super) drops: bool,
-    pub(super) muted: bool,
-    pub(super) group: bool,
-    pub(super) parent: Option<usize>,
-    pub(super) children: Vec<usize>,
+pub(crate) struct Node {
+    pub(crate) key: u64,
+    pub(crate) id: SharedString,
+    pub(crate) title: SharedString,
+    pub(crate) icon: Option<SidebarIcon>,
+    pub(crate) badge: Option<i64>,
+    pub(crate) eject: bool,
+    pub(crate) drops: bool,
+    pub(crate) muted: bool,
+    pub(crate) group: bool,
+    pub(crate) parent: Option<usize>,
+    pub(crate) children: Vec<usize>,
 }
 
 impl Node {
-    pub(super) fn content(&self) -> u64 {
+    pub(crate) fn content(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
         self.title.hash(&mut hasher);
         self.icon.hash(&mut hasher);
@@ -42,14 +42,14 @@ impl Node {
 }
 
 #[derive(Default)]
-pub(super) struct Model {
-    pub(super) nodes: Vec<Node>,
-    pub(super) roots: Vec<usize>,
+pub(crate) struct Model {
+    pub(crate) nodes: Vec<Node>,
+    pub(crate) roots: Vec<usize>,
     by_key: HashMap<u64, usize>,
 }
 
 impl Model {
-    pub(super) fn build(items: &[SidebarItem]) -> Self {
+    pub(crate) fn build(items: &[SidebarItem]) -> Self {
         let mut model = Model::default();
         model.roots = model.push_all(items, None);
         model
@@ -86,11 +86,11 @@ impl Model {
         out
     }
 
-    pub(super) fn node(&self, key: u64) -> Option<&Node> {
+    pub(crate) fn node(&self, key: u64) -> Option<&Node> {
         self.by_key.get(&key).map(|&i| &self.nodes[i])
     }
 
-    pub(super) fn children_of(&self, parent: Option<u64>) -> &[usize] {
+    pub(crate) fn children_of(&self, parent: Option<u64>) -> &[usize] {
         match parent {
             None => &self.roots,
             Some(key) => self
@@ -100,15 +100,15 @@ impl Model {
         }
     }
 
-    pub(super) fn child_keys(&self, parent: Option<u64>) -> impl Iterator<Item = u64> + '_ {
+    pub(crate) fn child_keys(&self, parent: Option<u64>) -> impl Iterator<Item = u64> + '_ {
         self.children_of(parent).iter().map(|&i| self.nodes[i].key)
     }
 
-    pub(super) fn parent_key(&self, key: u64) -> Option<u64> {
+    pub(crate) fn parent_key(&self, key: u64) -> Option<u64> {
         self.node(key)?.parent.map(|p| self.nodes[p].key)
     }
 
-    pub(super) fn move_child(&mut self, parent: Option<u64>, from: usize, to: usize) -> bool {
+    pub(crate) fn move_child(&mut self, parent: Option<u64>, from: usize, to: usize) -> bool {
         let list = match parent {
             None => &mut self.roots,
             Some(key) => match self.by_key.get(&key) {
@@ -124,7 +124,7 @@ impl Model {
         true
     }
 
-    pub(super) fn preorder(&self) -> Vec<u64> {
+    pub(crate) fn preorder(&self) -> Vec<u64> {
         let mut out = Vec::with_capacity(self.nodes.len());
         let mut stack: Vec<usize> = self.roots.iter().rev().copied().collect();
         while let Some(index) = stack.pop() {
@@ -134,11 +134,11 @@ impl Model {
         out
     }
 
-    pub(super) fn id_for(&self, key: u64) -> Option<SharedString> {
+    pub(crate) fn id_for(&self, key: u64) -> Option<SharedString> {
         self.node(key).map(|n| n.id.clone())
     }
 
-    pub(super) fn key_for_id(&self, id: &str) -> Option<u64> {
+    pub(crate) fn key_for_id(&self, id: &str) -> Option<u64> {
         let key = key_of(id);
         self.by_key.contains_key(&key).then_some(key)
     }

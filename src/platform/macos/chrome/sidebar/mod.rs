@@ -1,12 +1,10 @@
 mod cell;
 mod diff;
 mod dragdrop;
-mod model;
 mod source;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
@@ -38,112 +36,25 @@ use crate::Material;
 use crate::controls::MenuEntry;
 use crate::materials::RawMaterial;
 use crate::platform::macos::appkit::{Container, draw_now, gpui_view, rects_equal};
-use crate::tokens::{self, SystemColor};
+use crate::tokens::{self};
 
 use self::cell::{SidebarCell, row_view, tint_rows};
 pub use self::cell::{system_symbol, system_template};
-use self::diff::{SavedState, apply_diff, expand_groups, plan_diff, reveal};
+use self::diff::{SavedState, apply_diff, expand_groups, reveal};
 use self::dragdrop::{
     ROW_PASTEBOARD_TYPE, accept_row_drop, row_pasteboard_item, validate_row_drop,
 };
 pub use self::dragdrop::{drag_files, drag_files_deletable};
-use self::model::{Model, Node};
+use crate::core::sidebar::model::{Model, Node};
+use crate::core::sidebar::plan::plan_diff;
+pub use crate::core::sidebar::{
+    SidebarDiff, SidebarDrop, SidebarExpand, SidebarIcon, SidebarItem, SidebarMove, sidebar_group,
+    sidebar_item,
+};
 
 pub const BADGE_GAP: f64 = 6.0;
 
 pub const CORE_TYPES_BUNDLE: &str = "/System/Library/CoreServices/CoreTypes.bundle";
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum SidebarIcon {
-    Symbol(SharedString),
-    /// A symbol, else this CoreTypes resource.
-    SymbolOrResource(SharedString, SharedString),
-    SystemResource(SharedString),
-    Dot(Option<(u8, u8, u8)>),
-    Dots,
-    /// A template symbol in this colour wherever AppKit tints the row.
-    TintedSymbol(SharedString, SystemColor),
-}
-
-#[derive(Clone, Debug)]
-pub struct SidebarItem {
-    id: SharedString,
-    title: SharedString,
-    icon: Option<SidebarIcon>,
-    badge: Option<i64>,
-    eject: bool,
-    drops: bool,
-    muted: bool,
-    group: bool,
-    children: Vec<SidebarItem>,
-}
-
-pub fn sidebar_item(id: impl Into<SharedString>, title: impl Into<SharedString>) -> SidebarItem {
-    SidebarItem {
-        id: id.into(),
-        title: title.into(),
-        icon: None,
-        badge: None,
-        eject: false,
-        drops: false,
-        muted: false,
-        group: false,
-        children: Vec::new(),
-    }
-}
-
-pub fn sidebar_group(id: impl Into<SharedString>, title: impl Into<SharedString>) -> SidebarItem {
-    SidebarItem {
-        group: true,
-        ..sidebar_item(id, title)
-    }
-}
-
-impl SidebarItem {
-    pub fn symbol(self, name: impl Into<SharedString>) -> Self {
-        self.icon(SidebarIcon::Symbol(name.into()))
-    }
-
-    pub fn system_image(self, resource: impl Into<SharedString>) -> Self {
-        self.icon(SidebarIcon::SystemResource(resource.into()))
-    }
-
-    pub fn icon(mut self, icon: SidebarIcon) -> Self {
-        self.icon = Some(icon);
-        self
-    }
-
-    pub fn ejectable(mut self, ejectable: bool) -> Self {
-        self.eject = ejectable;
-        self
-    }
-
-    pub fn accepts_drops(mut self, accepts: bool) -> Self {
-        self.drops = accepts;
-        self
-    }
-
-    /// Inks a template icon grey rather than in the accent colour while its window is key.
-    pub fn muted(mut self, muted: bool) -> Self {
-        self.muted = muted;
-        self
-    }
-
-    pub fn badge(mut self, count: i64) -> Self {
-        self.badge = Some(count);
-        self
-    }
-
-    pub fn child(mut self, item: SidebarItem) -> Self {
-        self.children.push(item);
-        self
-    }
-
-    pub fn children(mut self, items: impl IntoIterator<Item = SidebarItem>) -> Self {
-        self.children.extend(items);
-        self
-    }
-}
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
 pub enum PaneAlign {
@@ -232,16 +143,6 @@ pub struct SidebarMetrics {
 
 impl Global for SidebarMetrics {}
 
-#[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
-pub struct SidebarDiff {
-    pub unchanged: bool,
-    pub reloaded_items: usize,
-    pub inserted: usize,
-    pub removed: usize,
-    pub moved: usize,
-    pub full_reloads: usize,
-}
-
 #[derive(Copy, Clone, PartialEq, Debug)]
 pub struct SidebarProbe {
     pub behavior: isize,
@@ -268,27 +169,6 @@ pub struct RowLayout {
     pub title: NSRect,
     pub badge: NSRect,
     pub level: isize,
-    pub expanded: bool,
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct SidebarDrop {
-    pub paths: Vec<PathBuf>,
-    pub group: SharedString,
-    pub index: usize,
-    pub onto: Option<SharedString>,
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct SidebarMove {
-    pub id: SharedString,
-    pub parent: Option<SharedString>,
-    pub index: usize,
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct SidebarExpand {
-    pub id: SharedString,
     pub expanded: bool,
 }
 

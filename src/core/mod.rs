@@ -6,5 +6,6 @@
 pub mod element;
 pub mod host;
 pub mod menu;
+pub mod sidebar;
 pub mod theme;
 pub mod value;

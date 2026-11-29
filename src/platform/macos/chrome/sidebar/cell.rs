@@ -17,8 +17,8 @@ use objc2_foundation::{
     MainThreadMarker, NSBundle, NSPoint, NSProcessInfo, NSRect, NSSize, NSString, ns_string,
 };
 
-use super::model::Node;
 use super::{BADGE_GAP, CORE_TYPES_BUNDLE, Shared, SidebarIcon, SidebarRowSize};
+use crate::core::sidebar::model::Node;
 
 pub(super) struct CellIvars {
     group: bool,
