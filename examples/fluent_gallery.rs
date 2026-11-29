@@ -355,6 +355,10 @@ fn main() {
         let window = cx
             .open_window(
                 gpui::WindowOptions {
+                    titlebar: Some(gpui::TitlebarOptions {
+                        title: Some("Gallery".into()),
+                        ..Default::default()
+                    }),
                     window_bounds: Some(WindowBounds::Windowed(Bounds {
                         origin: point(px(160.), px(120.)),
                         size: size(px(1100.), px(760.)),

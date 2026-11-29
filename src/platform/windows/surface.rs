@@ -25,7 +25,7 @@ use winui::bindings::{
     Canvas, E_FAIL, FlyoutBase, FlyoutShowMode, FlyoutShowOptions, FrameworkElement, Panel,
     Point as Point_, Size as XamlSize, UIElement, XamlSourceFocusNavigationReason,
 };
-use winui::windows_core::{Interface, Result};
+use winui::windows_core::{EventRevoker, Interface, Result};
 
 use crate::core::host::{Dispatch, Edge, Host, Read, Surface};
 use crate::core::theme::{Appearance, Theme};
@@ -136,12 +136,16 @@ pub(crate) struct Shared {
     gpui_focused: Cell<bool>,
     measuring: RefCell<Option<Measuring>>,
     anchor: RefCell<Option<Measuring>>,
+    cx: AsyncWindowContext,
     this: Weak<Shared>,
 }
 
 struct Measuring {
     island: winui::Island,
     root: Canvas,
+    /// XAML applies templates only once the island's content is loaded, a tick after it is shown.
+    loaded: Rc<Cell<bool>>,
+    _loaded: Option<EventRevoker>,
 }
 
 thread_local! {
@@ -230,21 +234,34 @@ impl Shared {
     }
 
     /// An island of the surface's own, made on first use: for measuring, or to anchor a context
-    /// menu at a point GPUI chose. XAML lays out only what an island shows on a display, so the
-    /// measuring island is shown: one transparent pixel in the corner, under every other island.
+    /// menu at a point GPUI chose. XAML lays out only what an island shows, so the measuring
+    /// island is shown: one transparent pixel in the corner, under every other island. Once its
+    /// content has loaded the window draws again, measuring what it could only estimate before.
     fn spare(&self, slot: &RefCell<Option<Measuring>>) -> Option<Canvas> {
         if let Some(spare) = slot.borrow().as_ref() {
             return Some(spare.root.clone());
         }
+        let measuring = std::ptr::eq(slot, &self.measuring);
         let made = (|| -> Result<Measuring> {
             let island = winui::Island::new(self.hwnd as winui::HWND)?;
             let root = Canvas::new()?;
+            let framework = root.cast::<FrameworkElement>()?;
             if let Some(appearance) = self.appearance.get() {
-                root.cast::<FrameworkElement>()?
-                    .SetRequestedTheme(element_theme(appearance))?;
+                framework.SetRequestedTheme(element_theme(appearance))?;
             }
+            let loaded = Rc::new(Cell::new(false));
+            let revoker = if measuring {
+                let (flag, cx) = (loaded.clone(), self.cx.clone());
+                Some(framework.Loaded(move |_, _| {
+                    if !flag.replace(true) {
+                        defer(&cx, |window, _| window.refresh());
+                    }
+                })?)
+            } else {
+                None
+            };
             island.set_content(&root)?;
-            if std::ptr::eq(slot, &self.measuring) {
+            if measuring {
                 island.move_and_resize(winui::RECT {
                     left: 0,
                     top: 0,
@@ -256,7 +273,12 @@ impl Shared {
             } else {
                 island.hide()?;
             }
-            Ok(Measuring { island, root })
+            Ok(Measuring {
+                island,
+                root,
+                loaded,
+                _loaded: revoker,
+            })
         })();
         match made {
             Ok(spare) => {
@@ -269,6 +291,16 @@ impl Shared {
                 None
             }
         }
+    }
+
+    /// Whether measuring gives XAML's answer yet; starts the measuring island the first time.
+    fn can_measure(&self) -> bool {
+        self.spare(&self.measuring).is_some()
+            && self
+                .measuring
+                .borrow()
+                .as_ref()
+                .is_some_and(|spare| spare.loaded.get())
     }
 
     fn measuring_root(&self) -> Option<Canvas> {
@@ -308,11 +340,16 @@ impl Shared {
             width: f32::INFINITY,
             height: f32::INFINITY,
         };
+        // Items controls realize their items in a second pass.
         let size = root
             .cast::<UIElement>()
-            .and_then(|root| root.UpdateLayout())
-            .and_then(|()| element.Measure(unbounded))
-            .and_then(|()| element.DesiredSize())
+            .and_then(|root| {
+                root.UpdateLayout()?;
+                element.Measure(unbounded)?;
+                root.UpdateLayout()?;
+                element.Measure(unbounded)?;
+                element.DesiredSize()
+            })
             .ok();
         report("measure.clear", children.Clear());
         let size = size?;
@@ -437,6 +474,7 @@ impl Surface for IslandSurface {
             gpui_focused: Cell::new(false),
             measuring: RefCell::new(None),
             anchor: RefCell::new(None),
+            cx: window.to_async(cx),
             this: this.clone(),
         });
         log::info!("NGDIAG surface apply_frame");
@@ -685,7 +723,9 @@ pub(crate) fn measured(
         .with_borrow(|cache| cache.get(&key).copied())
         .or_else(|| {
             let host = host(window, cx)?;
-            if MISSES.with_borrow(|misses| misses.get(&key).copied()) >= Some(RETRIES) {
+            if MISSES.with_borrow(|misses| misses.get(&key).copied()) >= Some(RETRIES)
+                || !host.inspect(|surface, _| surface.shared.can_measure())
+            {
                 return None;
             }
             let element = build().map_err(|error| report(class, Err(error))).ok()?;
