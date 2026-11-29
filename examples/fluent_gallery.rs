@@ -362,6 +362,7 @@ fn main() {
                     ..window_options()
                 },
                 |window, cx| {
+                    log::info!("NGDIAG window built");
                     let sidebar = NativeSidebar::install(window, cx, SidebarOptions::default());
                     sidebar.update(&[
                         sidebar_group("controls", "Controls").children([

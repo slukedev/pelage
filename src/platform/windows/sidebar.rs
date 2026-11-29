@@ -364,6 +364,7 @@ impl State {
 
 fn build(window: &mut Window, cx: &mut App, options: SidebarOptions) -> NativeSidebar {
     let hwnd = gpui_hwnd(window);
+    log::info!("NGDIAG sidebar build");
     let made = runtime::ensure(cx)
         .then(|| make_nav(hwnd, &options))
         .and_then(|made| made.map_err(|error| report("sidebar", Err(error))).ok());

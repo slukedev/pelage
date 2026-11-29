@@ -416,7 +416,9 @@ impl Surface for IslandSurface {
             anchor: RefCell::new(None),
             this: this.clone(),
         });
+        log::info!("NGDIAG surface apply_frame");
         window::apply_frame(shared.hwnd(), Theme::global(cx).appearance);
+        log::info!("NGDIAG surface apply_frame done");
         SURFACES.with_borrow_mut(|surfaces| {
             surfaces.retain(|_, surface| surface.strong_count() > 0);
             surfaces.insert(hwnd, Rc::downgrade(&shared));
