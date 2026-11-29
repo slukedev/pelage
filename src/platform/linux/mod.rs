@@ -13,3 +13,4 @@ pub(crate) mod root;
 pub(crate) mod settings;
 pub(crate) mod style;
 pub mod tokens;
+pub(crate) mod window_manager;

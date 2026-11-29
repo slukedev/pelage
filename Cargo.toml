@@ -61,6 +61,8 @@ jiff = { version = "1.0.3", default-features = false, features = ["std", "tz-sys
 log = "0.4"
 unicode-segmentation = "1.10"
 url = "2.5"
+# Asks X11 whether a window manager runs; without one nothing else draws a close button.
+x11rb = { version = "0.13", default-features = false }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 futures = "0.3"
