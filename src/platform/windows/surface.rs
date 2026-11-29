@@ -47,15 +47,17 @@ pub(crate) struct Events {
 }
 
 impl Events {
-    pub(crate) fn fire(&self, tag: u64, value: &dyn Any) {
+    /// Whether a handler was there to take it.
+    pub(crate) fn fire(&self, tag: u64, value: &dyn Any) -> bool {
         let Some(dispatch) = self.dispatch.upgrade() else {
-            return;
+            return false;
         };
         let Some((read, handler)) = dispatch.route(tag) else {
-            return;
+            return false;
         };
         let value = read(value);
         defer(&self.cx, move |window, cx| handler(value, window, cx));
+        true
     }
 }
 

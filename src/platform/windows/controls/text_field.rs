@@ -212,7 +212,7 @@ fn wire(
                     NativeValue::Text(String::new()),
                 );
             }
-            fire(&events, key, NativeValue::Text(now));
+            held.sent(fire(&events, key, NativeValue::Text(now)));
         })
     };
     let of = move |sender: Option<&IInspectable>| sender.and_then(|sender| Field::of(kind, sender));
@@ -257,7 +257,7 @@ fn wire(
                     .and_then(|item| read_text(&item));
                 if let Some(picked) = picked {
                     if held.user(picked.clone()) {
-                        fire(&events, key, NativeValue::Text(picked));
+                        held.sent(fire(&events, key, NativeValue::Text(picked)));
                     }
                 }
             })?);
@@ -404,7 +404,7 @@ impl NativeElement for NativeTextField {
         }
         // The app's text lags typing until each change's handler ran; see `Held`.
         if held.write(self.text.to_string()) {
-            report("field.text", field.set_text(&self.text));
+            report("field.text", held.quiet(|| field.set_text(&self.text)));
         }
         sync_enabled(&live.control, &mut shadow.enabled, self.enabled);
 

@@ -6,7 +6,7 @@ mod range;
 mod text_field;
 
 use std::any::Any;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{App, Window};
@@ -20,6 +20,7 @@ use crate::platform::windows::xaml::{changed, report};
 
 pub(crate) use crate::controls::with_width;
 pub(crate) use crate::core::element::{NativeElement, snap_origin};
+pub(crate) use crate::platform::windows::held::Held;
 pub(crate) use crate::platform::windows::surface::{WinHost, measured};
 pub(crate) use crate::platform::windows::xaml::text;
 
@@ -50,70 +51,12 @@ impl<X: Interface, S: Default> Live<X, S> {
     }
 }
 
-/// The value a control shows, as last written or as the user left it.
-///
-/// An event that reports what was just written is its own echo and is dropped. A user change is
-/// pending until its handler has run: until then the app's props still hold the old value, and
-/// writing it back would undo the drag or eat the keystroke.
-pub(crate) struct Held<V> {
-    value: Rc<RefCell<Option<V>>>,
-    pending: Rc<Cell<u32>>,
-}
-
-impl<V> Clone for Held<V> {
-    fn clone(&self) -> Self {
-        Self {
-            value: self.value.clone(),
-            pending: self.pending.clone(),
-        }
-    }
-}
-
-impl<V> Default for Held<V> {
-    fn default() -> Self {
-        Self {
-            value: Rc::default(),
-            pending: Rc::default(),
-        }
-    }
-}
-
-impl<V: PartialEq + Clone> Held<V> {
-    /// Whether `want` must be written, recording it first so the event the write raises is
-    /// recognised.
-    pub(crate) fn write(&self, want: V) -> bool {
-        self.pending.get() == 0 && changed(&mut self.value.borrow_mut(), want)
-    }
-
-    /// Whether `now` is the user's change rather than an echo; the control now shows it.
-    pub(crate) fn user(&self, now: V) -> bool {
-        let user = changed(&mut self.value.borrow_mut(), now);
-        if user {
-            self.pending.set(self.pending.get() + 1);
-        }
-        user
-    }
-
-    /// What the control shows after a change made in code that reports nothing.
-    pub(crate) fn record(&self, now: V) {
-        *self.value.borrow_mut() = Some(now);
-    }
-
-    pub(crate) fn forget(&self) {
-        self.value.borrow_mut().take();
-    }
-
-    pub(crate) fn shows<R>(&self, check: impl FnOnce(Option<&V>) -> R) -> R {
-        check(self.value.borrow().as_ref())
-    }
-}
-
-impl<V: 'static> Held<V> {
+impl<V: PartialEq + Clone + 'static> Held<V> {
     /// The app's handler, wrapped to settle the change it answers even when there is none.
     pub(crate) fn acking(&self, handler: Option<NativeHandler>) -> Option<NativeHandler> {
-        let pending = self.pending.clone();
+        let held = self.clone();
         Some(Rc::new(move |value, window, cx| {
-            pending.set(pending.get().saturating_sub(1));
+            held.ack();
             if let Some(handler) = &handler {
                 handler(value, window, cx);
             }
@@ -124,9 +67,9 @@ impl<V: 'static> Held<V> {
         &self,
         handler: Option<NativeDispatch>,
     ) -> Option<NativeDispatch> {
-        let pending = self.pending.clone();
+        let held = self.clone();
         Some(Rc::new(move |value, window, cx| {
-            pending.set(pending.get().saturating_sub(1));
+            held.ack();
             if let Some(handler) = &handler {
                 handler(value, window, cx);
             }
@@ -165,8 +108,9 @@ pub(crate) fn place<T: Clone + 'static>(
     placed
 }
 
-pub(crate) fn fire(events: &Events, key: u64, value: NativeValue) {
-    events.fire(key, &value as &dyn Any);
+/// Hands `value` to the slot's handler; `false` when it has none yet.
+pub(crate) fn fire(events: &Events, key: u64, value: NativeValue) -> bool {
+    events.fire(key, &value as &dyn Any)
 }
 
 pub(crate) fn sync_enabled(control: &Control, shadow: &mut Option<bool>, enabled: bool) {

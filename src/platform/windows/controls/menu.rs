@@ -232,7 +232,7 @@ impl NativePopup {
                         .and_then(|row| indices.borrow().get(row).copied())
                         .map_or(-1, |index| index as isize);
                     if index >= 0 && user.user(index) {
-                        events.fire(key, &index);
+                        user.sent(events.fire(key, &index));
                     }
                 })?;
             let (live, element) = Live::new(combo, vec![changed])?;
@@ -245,7 +245,7 @@ impl NativePopup {
             let rows = listed(&self.entries);
             *map.borrow_mut() = rows.iter().map(|(index, ..)| *index).collect();
             held.forget();
-            let result = (|| -> Result<()> {
+            let result = held.quiet(|| -> Result<()> {
                 let items = live.x.cast::<winui::bindings::ItemsControl>()?.Items()?;
                 items.Clear()?;
                 for (_, title, enabled) in &rows {
@@ -255,7 +255,7 @@ impl NativePopup {
                     items.Append(&item)?;
                 }
                 Ok(())
-            })();
+            });
             report("popup.items", result);
         }
         let wanted = self.selected as isize;
@@ -265,12 +265,12 @@ impl NativePopup {
                 .iter()
                 .position(|index| *index == self.selected);
             let row = row.map_or(-1, |row| row as i32);
-            report(
-                "popup.select",
+            let result = held.quiet(|| {
                 live.x
                     .cast::<Selector>()
-                    .and_then(|s| s.SetSelectedIndex(row)),
-            );
+                    .and_then(|s| s.SetSelectedIndex(row))
+            });
+            report("popup.select", result);
         }
         sync_enabled(&live.control, &mut shadow.enabled, self.enabled);
         slot.on_event(pass::<isize>(), held.acking_dispatch(handler));
@@ -301,7 +301,7 @@ impl NativePopup {
                 let pick: Rc<dyn Fn(usize)> = Rc::new(move |index| {
                     let index = index as isize;
                     user.user(index);
-                    events.fire(key, &index);
+                    user.sent(events.fire(key, &index));
                 });
                 build_menu(
                     &flyout.Items()?,

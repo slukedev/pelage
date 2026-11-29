@@ -181,7 +181,7 @@ impl NativeElement for NativeButton {
                             .and_then(|toggle| toggle.IsChecked().ok())
                             .unwrap_or(false);
                         user.user(now);
-                        fire(&events, key, NativeValue::None);
+                        user.sent(fire(&events, key, NativeValue::None));
                     })?;
                     let (live, element) = Live::new(button, vec![click])?;
                     Ok((Toggle(live, held), element))
@@ -190,7 +190,8 @@ impl NativeElement for NativeButton {
                 };
                 self.sync(&live.control, &mut live.shadow.borrow_mut());
                 if held.write(on) {
-                    report("toggle.checked", live.x.SetIsChecked(Some(on)));
+                    let result = held.quiet(|| live.x.SetIsChecked(Some(on)));
+                    report("toggle.checked", result);
                 }
                 slot.on_change(crate::core::value::ValueKind::None, held.acking(handler));
             }
@@ -296,7 +297,7 @@ impl NativeElement for NativeCheckbox {
                     };
                     let state = read_check(&checkbox);
                     if held.user(state) {
-                        fire(&events, key, NativeValue::Int(raw(state)));
+                        held.sent(fire(&events, key, NativeValue::Int(raw(state))));
                     }
                 }
             };
@@ -324,10 +325,11 @@ impl NativeElement for NativeCheckbox {
                 CheckState::Mixed => None,
                 state => Some(state == CheckState::On),
             };
-            let result = live
-                .x
-                .cast::<ToggleButton>()
-                .and_then(|toggle| toggle.SetIsChecked(checked));
+            let result = held.quiet(|| {
+                live.x
+                    .cast::<ToggleButton>()
+                    .and_then(|toggle| toggle.SetIsChecked(checked))
+            });
             report("checkbox.state", result);
         }
         sync_title(&live.control, &mut shadow.title, &self.title);
@@ -374,7 +376,7 @@ impl NativeElement for NativeRadio {
             let events = events.clone();
             let checked = radio.cast::<ToggleButton>()?.Checked(move |_, _| {
                 if user.user(true) {
-                    fire(&events, key, NativeValue::Bool(true));
+                    user.sent(fire(&events, key, NativeValue::Bool(true)));
                 }
             })?;
             let (live, element) = Live::new(radio, vec![checked])?;
@@ -383,10 +385,11 @@ impl NativeElement for NativeRadio {
             return;
         };
         if held.write(self.selected) {
-            let result = live
-                .x
-                .cast::<ToggleButton>()
-                .and_then(|toggle| toggle.SetIsChecked(Some(self.selected)));
+            let result = held.quiet(|| {
+                live.x
+                    .cast::<ToggleButton>()
+                    .and_then(|toggle| toggle.SetIsChecked(Some(self.selected)))
+            });
             report("radio.state", result);
         }
         let shadow = &mut *live.shadow.borrow_mut();
@@ -489,12 +492,12 @@ impl NativeElement for NativeSegmented {
                         return;
                     }
                     if let Some(index) = picked {
-                        fire(&events, key, NativeValue::Int(index as i64));
+                        user.sent(fire(&events, key, NativeValue::Int(index as i64)));
                     }
                     // A momentary segment shows no selection once it reported.
                     if mode.get() == TrackingMode::Momentary && picked.is_some() {
                         user.record(None);
-                        report("segments.clear", bar.SetSelectedItem(None));
+                        report("segments.clear", user.quiet(|| bar.SetSelectedItem(None)));
                     }
                 })?;
                 let (live, element) = Live::new(bar, vec![changed])?;
@@ -509,7 +512,7 @@ impl NativeElement for NativeSegmented {
         if changed(&mut shadow.segments, wanted) {
             report(
                 "segments.fill",
-                fill_segments(&live.x, &self.segments, &self.symbols),
+                held.quiet(|| fill_segments(&live.x, &self.segments, &self.symbols)),
             );
             held.forget();
             shadow.segments_enabled = None;
@@ -518,7 +521,7 @@ impl NativeElement for NativeSegmented {
             let wanted = (self.selected < self.segments.len().max(self.symbols.len()))
                 .then_some(self.selected);
             if held.write(wanted) {
-                let result = (|| -> Result<()> {
+                let result = held.quiet(|| -> Result<()> {
                     match wanted {
                         Some(index) => {
                             let item = live.x.Items()?.GetAt(index as u32)?;
@@ -526,7 +529,7 @@ impl NativeElement for NativeSegmented {
                         }
                         None => live.x.SetSelectedItem(None),
                     }
-                })();
+                });
                 report("segments.select", result);
             }
         }

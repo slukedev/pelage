@@ -85,7 +85,7 @@ impl NativeElement for NativeColorWell {
                     brush(value).and_then(|b| shown.SetBackground(&b)),
                 );
                 if user.user(bytes(value)) {
-                    events.fire(key, &value);
+                    user.sent(events.fire(key, &value));
                 }
             })?;
             let (live, element) = Live::new(button, vec![changed])?;
@@ -98,7 +98,10 @@ impl NativeElement for NativeColorWell {
             report("well.alpha", picker.SetIsAlphaEnabled(self.supports_alpha));
         }
         if held.write(bytes(self.color)) {
-            report("well.color", picker.SetColor(color(self.color)));
+            report(
+                "well.color",
+                held.quiet(|| picker.SetColor(color(self.color))),
+            );
             report(
                 "well.chip",
                 brush(self.color).and_then(|b| chip.SetBackground(&b)),
@@ -253,7 +256,7 @@ impl NativeElement for NativeDatePicker {
                 move |local: i64| {
                     let seconds = unix_from_ticks(local::to_utc(local));
                     if held.user(local) {
-                        events.fire(key, &seconds);
+                        held.sent(events.fire(key, &seconds));
                     }
                 }
             };
@@ -291,7 +294,7 @@ impl NativeElement for NativeDatePicker {
         };
         let local = local::from_utc(ticks_from_unix(self.seconds));
         if live.held.write(local) {
-            let result = (|| -> Result<()> {
+            let result = live.held.quiet(|| -> Result<()> {
                 if let Some(calendar) = &live.calendar {
                     calendar.SetDate(Some(DateTime {
                         universal_time: local::to_utc(local),
@@ -303,7 +306,7 @@ impl NativeElement for NativeDatePicker {
                     }))?;
                 }
                 Ok(())
-            })();
+            });
             report("date.value", result);
         }
         if live.enabled.replace(Some(self.enabled)) != Some(self.enabled) {

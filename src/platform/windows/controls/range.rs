@@ -70,7 +70,7 @@ impl NativeElement for NativeSwitch {
                     return;
                 };
                 if user.user(on) {
-                    fire(&events, key, NativeValue::Bool(on));
+                    user.sent(fire(&events, key, NativeValue::Bool(on)));
                 }
             })?;
             let (live, element) = Live::new(switch, vec![toggled])?;
@@ -79,7 +79,7 @@ impl NativeElement for NativeSwitch {
             return;
         };
         if held.write(self.on) {
-            report("switch.on", live.x.SetIsOn(self.on));
+            report("switch.on", held.quiet(|| live.x.SetIsOn(self.on)));
         }
         sync_enabled(
             &live.control,
@@ -146,7 +146,7 @@ impl NativeElement for NativeSlider {
                     return;
                 };
                 if user.user(bits(value)) {
-                    fire(&events, key, NativeValue::Number(value));
+                    user.sent(fire(&events, key, NativeValue::Number(value)));
                 }
             })?;
             let (live, element) = Live::new(slider, vec![changed])?;
@@ -156,7 +156,7 @@ impl NativeElement for NativeSlider {
         };
         let shadow = &mut *live.shadow.borrow_mut();
         let range = sane_range(self.min, self.max);
-        let result = (|| -> Result<()> {
+        let result = held.quiet(|| -> Result<()> {
             let base: RangeBase = live.x.cast()?;
             if changed(&mut shadow.vertical, self.vertical) {
                 let orientation = if self.vertical {
@@ -201,7 +201,7 @@ impl NativeElement for NativeSlider {
                 base.SetValue(value)?;
             }
             Ok(())
-        })();
+        });
         report("slider.sync", result);
         sync_enabled(&live.control, &mut shadow.enabled, self.enabled);
         slot.on_change(ValueKind::Number, held.acking(self.on_change.take()));
@@ -247,7 +247,7 @@ impl NativeElement for NativeStepper {
                     return;
                 };
                 if user.user(bits(value)) {
-                    fire(&events, key, NativeValue::Number(value));
+                    user.sent(fire(&events, key, NativeValue::Number(value)));
                 }
             })?;
             let (live, element) = Live::new(number, vec![changed])?;
@@ -262,7 +262,7 @@ impl NativeElement for NativeStepper {
         } else {
             1.
         };
-        let result = (|| -> Result<()> {
+        let result = held.quiet(|| -> Result<()> {
             if changed(
                 &mut shadow.range,
                 (bits(range.0), bits(range.1), bits(increment)),
@@ -278,7 +278,7 @@ impl NativeElement for NativeStepper {
                 live.x.SetValue(value)?;
             }
             Ok(())
-        })();
+        });
         report("stepper.sync", result);
         sync_enabled(&live.control, &mut shadow.enabled, self.enabled);
         slot.on_change(ValueKind::Number, held.acking(self.on_change.take()));
@@ -476,7 +476,7 @@ impl NativeElement for NativeLevel {
                     return;
                 };
                 if user.user(bits(value)) {
-                    fire(&events, key, NativeValue::Number(value));
+                    user.sent(fire(&events, key, NativeValue::Number(value)));
                 }
             })?;
             let (live, element) = Live::new(rating, vec![changed])?;
@@ -487,7 +487,7 @@ impl NativeElement for NativeLevel {
         let shadow = &mut *live.shadow.borrow_mut();
         let (min, max) = sane_range(self.min, self.max);
         let stars = max.clamp(1., 20.).round() as i32;
-        let result = (|| -> Result<()> {
+        let result = held.quiet(|| -> Result<()> {
             if changed(&mut shadow.max, stars) {
                 live.x.SetMaxRating(stars)?;
             }
@@ -499,7 +499,7 @@ impl NativeElement for NativeLevel {
                 live.x.SetValue(value)?;
             }
             Ok(())
-        })();
+        });
         report("rating.sync", result);
         sync_enabled(&live.control, &mut shadow.enabled, self.enabled);
         slot.on_change(ValueKind::Number, held.acking(self.on_change.take()));
