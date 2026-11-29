@@ -54,9 +54,10 @@ gpui_macos = { path = "crates/gpui-macos", features = ["font-kit"] }
 # Without x11 and wayland gpui_linux has no windowing backend: named here so apps get both.
 gpui_linux = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232", features = ["x11", "wayland"] }
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings", "file_chooser", "open_uri", "screenshot"] }
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 futures-channel = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+# The local zone from TZ or /etc/localtime, rules from /usr/share/zoneinfo; UTC if neither exists.
+jiff = { version = "1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 log = "0.4"
 unicode-segmentation = "1.10"
 url = "2.5"
