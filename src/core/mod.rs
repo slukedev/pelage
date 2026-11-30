@@ -17,6 +17,9 @@ pub mod haptics;
 pub mod host;
 pub mod menu;
 pub mod motion;
+// Placement math for a platform scroll view; only iOS hosts one.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub(crate) mod scroll;
 pub mod sidebar;
 pub mod theme;
 pub mod toast;

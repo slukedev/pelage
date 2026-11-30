@@ -1,7 +1,8 @@
 //! The gallery: every control family in realistic use, from one codebase on macOS, Windows and
 //! Linux. It is also the template to copy: no `cfg`, only the shared API.
 //!
-//! `NG_GALLERY_PAGE=<page>` opens a page at launch, `NG_QUIT_AFTER=<seconds>` quits on its own,
+//! `NG_GALLERY_PAGE=<page>` opens a page at launch (on iPhone, pushed over the list, with Back),
+//! `NG_QUIT_AFTER=<seconds>` quits on its own,
 //! and each handler logs one `gallery:` line at info level, so a smoke test can see it fire.
 
 use std::path::{Path, PathBuf};
@@ -10,24 +11,24 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, Div, FontFeatures, FontWeight, Hsla, Render,
-    Rgba, ScrollHandle, SharedString, Stateful, Task, UniformListScrollHandle, Window,
-    WindowBounds, WindowHandle, WindowOptions, actions, div, prelude::*, px, relative, size,
-    uniform_list,
+    Rgba, ScrollHandle, SharedString, Task, UniformListScrollHandle, Window, WindowBounds,
+    WindowHandle, WindowOptions, actions, div, prelude::*, px, relative, size, uniform_list,
 };
 use native_gpui::dialogs::{self, DialogError, OpenOptions, SaveOptions};
 use native_gpui::sidebar::{
-    NativeSidebar, SidebarMetrics, SidebarOptions, SidebarRowSize, sidebar_item,
+    NativeSidebar, SidebarItem, SidebarMetrics, SidebarOptions, SidebarRowSize, sidebar_group,
+    sidebar_item,
 };
 use native_gpui::tokens::{Appearance, SystemColor, accent, system_color, window_background};
 use native_gpui::{
-    Alert, AlertRole, Animation, ControlSize, DateElements, Debounce, Easing, FormRow, Latest,
-    LevelStyle, MenuCommand, MenuEntry, MenuOrigin, MenuSection, Motion, Spring, Theme, Toast,
-    TrackingMode, animate, extend_menu, form_button_row, form_row, form_section, install_menus,
-    native_button, native_color_well, native_combo_box, native_context_menu, native_date_picker,
-    native_form, native_level, native_progress, native_root, native_scroll_bars,
-    native_search_field, native_segmented, native_slider, native_spinner, native_stepper,
-    native_symbol, native_text_field, present_alert, replace_about_row, show_toast,
-    spawn_background, tokens, window_options,
+    Alert, AlertRole, Animation, ControlSize, DateElements, Debounce, Easing, FormRow, LabelAlign,
+    Latest, LevelStyle, MenuCommand, MenuEntry, MenuOrigin, MenuSection, Motion, NativeScroll,
+    Spring, Theme, Toast, TrackingMode, animate, extend_menu, form_button_row, form_row,
+    form_section, install_menus, native_button, native_color_well, native_combo_box,
+    native_context_menu, native_date_picker, native_form, native_label, native_level,
+    native_progress, native_root, native_scroll, native_search_field, native_segmented,
+    native_slider, native_spinner, native_stepper, native_symbol, native_text_field, present_alert,
+    replace_about_row, show_toast, spawn_background, tokens, window_options,
 };
 
 actions!(gallery, [About, Open, Save]);
@@ -534,30 +535,28 @@ impl Gallery {
 
     fn save_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         note("save");
-        let picked = dialogs::save_file(window, cx, SaveOptions::new().name("Gallery.txt"));
         let text = format!("{}\n", self.editor.headline);
+        let saved = dialogs::save_file_with(
+            window,
+            cx,
+            SaveOptions::new().name("Gallery.txt"),
+            move || text.into_bytes(),
+        );
         cx.spawn_in(window, async move |this, cx| {
-            let path = match picked.await {
-                Ok(Some(path)) => path,
-                Ok(None) => return,
-                Err(error) => {
-                    this.update_in(cx, |_, window, cx| failed(&error, window, cx))
-                        .ok();
-                    return;
+            let answer = saved.await;
+            note(format_args!(
+                "save -> {}",
+                if matches!(answer, Ok(Some(_))) {
+                    "saved"
+                } else {
+                    "none"
                 }
-            };
-            let target = path.clone();
-            let written = cx
-                .background_executor()
-                .spawn(async move { std::fs::write(&target, text) })
-                .await;
+            ));
             this.update_in(cx, |this, window, cx| {
-                match written {
-                    Ok(()) => {
-                        note(format_args!("saved {}", path.display()));
-                        this.saved_to = Some(path);
-                    }
-                    Err(error) => show_toast(Toast::new(format!("Not saved: {error}")), window, cx),
+                match answer {
+                    Ok(Some(path)) => this.saved_to = Some(path),
+                    Ok(None) => {}
+                    Err(error) => failed(&error, window, cx),
                 }
                 cx.notify();
             })
@@ -1243,10 +1242,8 @@ impl Gallery {
                 .child(secondary("No Results"))
                 .into_any_element()
         } else {
-            div()
-                .relative()
-                .flex_1()
-                .child(
+            native_scroll("files-scroll", &self.list.0.borrow().base_handle)
+                .container(
                     uniform_list(
                         "files",
                         self.shown.len(),
@@ -1261,9 +1258,7 @@ impl Gallery {
                     .pb(px(24.))
                     .track_scroll(&self.list),
                 )
-                .child(div().absolute().inset_0().child(
-                    native_scroll_bars("files-bars").vertical(&self.list.0.borrow().base_handle),
-                ))
+                .flex_1()
                 .into_any_element()
         };
 
@@ -1361,7 +1356,14 @@ impl Gallery {
                 form_row("document", "Document").control(
                     hstack()
                         .gap(px(12.))
-                        .child(div().truncate().child(opened))
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                native_label("opened", &opened)
+                                    .align(LabelAlign::Right)
+                                    .color(SystemColor::SecondaryLabel)
+                                    .truncates(true),
+                            ),
+                        )
                         .child(native_button("open", "Open…").on_click(
                             cx.listener(|this, _, window, cx| this.open_files(window, cx)),
                         )),
@@ -1371,7 +1373,14 @@ impl Gallery {
                 form_row("export", "Export").control(
                     hstack()
                         .gap(px(12.))
-                        .child(div().truncate().child(saved))
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                native_label("saved", &saved)
+                                    .align(LabelAlign::Right)
+                                    .color(SystemColor::SecondaryLabel)
+                                    .truncates(true),
+                            ),
+                        )
                         .child(native_button("save", "Save…").on_click(
                             cx.listener(|this, _, window, cx| this.save_file(window, cx)),
                         )),
@@ -1648,25 +1657,8 @@ fn column() -> Div {
         .gap(px(12.))
 }
 
-fn scrolled(handle: &ScrollHandle, page: AnyElement) -> Stateful<Div> {
-    div()
-        .id("page")
-        .relative()
-        .size_full()
-        .child(
-            div()
-                .id("page-scroll")
-                .size_full()
-                .overflow_y_scroll()
-                .track_scroll(handle)
-                .child(page),
-        )
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .child(native_scroll_bars("page-bars").vertical(handle)),
-        )
+fn scrolled(handle: &ScrollHandle, page: AnyElement) -> NativeScroll {
+    native_scroll("page", handle).child(page)
 }
 
 fn secondary(child: impl IntoElement) -> Div {
@@ -1860,10 +1852,7 @@ fn main() {
         let Ok(window) = cx.open_window(options, move |window, cx| {
             window.set_window_title("Gallery");
             let sidebar = NativeSidebar::install(window, cx, SidebarOptions::default());
-            sidebar.update(
-                &Page::ALL
-                    .map(|page| sidebar_item(page.title(), page.title()).symbol(page.symbol())),
-            );
+            sidebar.update(&sidebar_items());
             sidebar.set_selected(Some(page.title()));
             let gallery = cx.new(|_| Gallery {
                 sidebar: Some(sidebar.clone()),
@@ -1893,6 +1882,26 @@ fn main() {
         quit_after(cx);
         cx.activate(true);
     });
+}
+
+/// One row per page. For screenshots, `NG_GALLERY_GROUPS=1` puts them under a group and
+/// `NG_GALLERY_LONG_TITLES=1` repeats each title until it runs out of room.
+fn sidebar_items() -> Vec<SidebarItem> {
+    let flag = |name| std::env::var(name).is_ok_and(|value| value == "1");
+    let long = flag("NG_GALLERY_LONG_TITLES");
+    let rows = Page::ALL.map(|page| {
+        let title = if long {
+            [page.title(); 6].join(" ")
+        } else {
+            page.title().to_owned()
+        };
+        sidebar_item(page.title(), title).symbol(page.symbol())
+    });
+    if flag("NG_GALLERY_GROUPS") {
+        vec![sidebar_group("gallery", "Gallery").children(rows)]
+    } else {
+        rows.into()
+    }
 }
 
 fn on_window<A: gpui::Action>(

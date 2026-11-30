@@ -154,6 +154,9 @@ pub fn wire(control: &UIControl, target: &Target, key: u64, events: UIControlEve
 }
 
 thread_local! {
+    /// Where hosted views go instead of over GPUI's view, while [`NativeHost::within`] runs.
+    static PARENT: RefCell<Option<(Retained<UIView>, gpui::Point<Pixels>)>> =
+        const { RefCell::new(None) };
     /// The view each hosted view hands focus to, in paint order: Return moves through fields.
     static NEXT: RefCell<HashMap<usize, (ObjcWeak<UIView>, ObjcWeak<UIView>)>> =
         RefCell::new(HashMap::new());
@@ -183,6 +186,16 @@ pub struct UIKitSurface {
     below: Retained<UIView>,
     terminus: Retained<UIView>,
     target: Target,
+    native: Option<gpui_ios::NativeWindow>,
+}
+
+impl UIKitSurface {
+    /// A hosted view changed: present this frame with its CATransaction.
+    fn changed(&self) {
+        if let Some(native) = &self.native {
+            native.sync_next_present();
+        }
+    }
 }
 
 impl Surface for UIKitSurface {
@@ -219,6 +232,7 @@ impl Surface for UIKitSurface {
                 dispatch: Rc::downgrade(&dispatch),
                 cx: window.to_async(cx),
             },
+            native: gpui_ios::NativeWindow::from_window_handle(window),
         }
     }
 
@@ -252,6 +266,7 @@ impl Surface for UIKitSurface {
     }
 
     fn add(&self, parent: &Retained<UIView>, child: &Retained<UIView>) {
+        self.changed();
         parent.addSubview(child);
     }
 
@@ -262,6 +277,7 @@ impl Surface for UIKitSurface {
         edge: Edge,
         sibling: Option<&Retained<UIView>>,
     ) {
+        self.changed();
         match (edge, sibling) {
             (Edge::Above, Some(sibling)) => parent.insertSubview_aboveSubview(child, sibling),
             (Edge::Below, Some(sibling)) => parent.insertSubview_belowSubview(child, sibling),
@@ -280,10 +296,12 @@ impl Surface for UIKitSurface {
     }
 
     fn remove(&self, view: &Retained<UIView>) {
+        self.changed();
         view.removeFromSuperview();
     }
 
     fn set_frame(&self, view: &Retained<UIView>, frame: Bounds<Pixels>) {
+        self.changed();
         view.setFrame(to_rect(frame));
         let clip = if view.isKindOfClass(Container::class()) {
             Some(view.clone())
@@ -297,10 +315,12 @@ impl Surface for UIKitSurface {
     }
 
     fn set_hidden(&self, view: &Retained<UIView>, hidden: bool) {
+        self.changed();
         view.setHidden(hidden);
     }
 
     fn set_alpha(&self, view: &Retained<UIView>, alpha: f32) {
+        self.changed();
         view.setAlpha(alpha.into());
     }
 
@@ -384,7 +404,37 @@ impl NativeHost {
         mask: Bounds<Pixels>,
         new: impl FnOnce(MainThreadMarker, &Target) -> Retained<V>,
     ) -> Retained<V> {
-        self.place_in(key, layer, None, bounds, mask, new)
+        let parent = PARENT.with_borrow(|parent| parent.clone());
+        match parent {
+            // Inside a native container: its own coordinates, and only its bounds clip.
+            Some((parent, origin)) => {
+                let frame = parent.bounds().size;
+                let local = Bounds {
+                    origin: bounds.origin - origin,
+                    size: bounds.size,
+                };
+                let whole = Bounds {
+                    origin: gpui::Point::default(),
+                    size: gpui::size(gpui::px(frame.width as f32), gpui::px(frame.height as f32)),
+                };
+                self.place_in(key, layer, Some(&parent), local, whole, new)
+            }
+            None => self.place_in(key, layer, None, bounds, mask, new),
+        }
+    }
+
+    /// Places every view `paint` hosts inside `parent` instead of over GPUI's view, with `origin`
+    /// (in window coordinates) as the parent's top left: a list cell's control moves with the
+    /// cell. GPUI drawing in `paint` is not shown there; only hosted views are.
+    pub(crate) fn within<R>(
+        parent: &UIView,
+        origin: gpui::Point<Pixels>,
+        paint: impl FnOnce() -> R,
+    ) -> R {
+        let previous = PARENT.with_borrow_mut(|held| held.replace((parent.retain(), origin)));
+        let result = paint();
+        PARENT.set(previous);
+        result
     }
 
     pub fn place_in<V: Message + AsRef<UIView> + 'static>(

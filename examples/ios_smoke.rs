@@ -4,14 +4,29 @@
 //! `IOS_SMOKE_SCRIPT=1` (set through `SIMCTL_CHILD_IOS_SMOKE_SCRIPT=1` with simctl) replays a
 //! scroll, a tap and some typing through GPUI's own input dispatch in debug builds, so the
 //! simulator can be exercised without a person.
+//!
+//! Debug-build probes, each logged to stderr (`simctl launch --console-pty`):
+//! - `IOS_SMOKE_AX=1` adds a hosted UISwitch beside the title and dumps the view's
+//!   accessibility elements as VoiceOver sees them, before and after activating "Row 3";
+//! - `IOS_SMOKE_KEYS=1` logs every key, held repeat and modifier change GPUI receives;
+//! - `IOS_SMOKE_ROTATE=landscape|portrait` asks the scene for that orientation after launch;
+//! - `IOS_SMOKE_BUSY=1` asks for a frame every 50 ms, also while the scene is in the background;
+//! - `IOS_SMOKE_MEMORY=1` sends the app delegate a memory warning 5 s after launch;
+//! - `IOS_SMOKE_DEBUG=1` adds gpui_ios's debug lines (the keyboard inset per frame).
+//! - `IOS_SMOKE_FRAMES=1` logs the time between frames, for scroll pacing.
+//!
+//! Scroll variants: the list is a `native_scroll` (a real UIScrollView) unless
+//! `IOS_SMOKE_PLAIN=1` makes it a plain GPUI `overflow_y_scroll` div; `IOS_SMOKE_NESTED=1` makes
+//! the first row a sideways `native_scroll`, and `IOS_SMOKE_NESTED=plain` a plain GPUI one.
 
 use gpui::{
     App, Bounds, ClickEvent, Context, ElementInputHandler, Entity, EntityInputHandler, FocusHandle,
     Focusable, Hsla, KeyBinding, Pixels, PlatformInput, Point, ShapedLine, SharedString, TextRun,
     TouchDragEvent, TouchEvent, TouchId, TouchPhase, UTF16Selection, UniformListScrollHandle,
-    Window, WindowAppearance, WindowOptions, actions, canvas, div, fill, point, prelude::*, px,
-    rgb, size, uniform_list,
+    Window, WindowAppearance, WindowOptions, accesskit::Role, actions, canvas, div, fill, point,
+    prelude::*, px, rgb, size, uniform_list,
 };
+use native_gpui::native_scroll;
 use std::ops::Range;
 
 actions!(ios_smoke, [Backspace, Done]);
@@ -249,6 +264,9 @@ impl Render for Field {
         let tint = palette.tint;
         div()
             .id("field")
+            .role(Role::SearchInput)
+            .aria_label("Search")
+            .aria_value(self.text.clone())
             .key_context("Field")
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::backspace))
@@ -322,9 +340,52 @@ struct Smoke {
     pressed: Option<usize>,
     selected: Option<usize>,
     scroll: UniformListScrollHandle,
+    chips: gpui::ScrollHandle,
 }
 
 impl Smoke {
+    fn chips(&self, palette: &Palette) -> gpui::AnyElement {
+        let strip = div()
+            .flex_none()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(16.))
+            .children((1..=16).map(|chip| {
+                div()
+                    .flex_none()
+                    .px(px(14.))
+                    .py(px(6.))
+                    .rounded_full()
+                    .bg(palette.background)
+                    .text_size(px(15.))
+                    .child(format!("Chip {chip}"))
+            }));
+        if std::env::var("IOS_SMOKE_NESTED").as_deref() == Ok("plain") {
+            return div()
+                .w_full()
+                .h(px(ROW_HEIGHT))
+                .bg(palette.card)
+                .child(
+                    div()
+                        .id("chips")
+                        .size_full()
+                        .overflow_x_scroll()
+                        .flex()
+                        .child(strip),
+                )
+                .into_any_element();
+        }
+        native_scroll("chips", &self.chips)
+            .horizontal()
+            .w_full()
+            .h(px(ROW_HEIGHT))
+            .bg(palette.card)
+            .child(strip)
+            .into_any_element()
+    }
+
     fn row(&self, index: usize, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let background = if self.pressed == Some(index) {
             palette.pressed
@@ -335,6 +396,9 @@ impl Smoke {
         let this = cx.entity().downgrade();
         div()
             .id(index)
+            .role(Role::Button)
+            .aria_label(format!("Row {}", index + 1))
+            .aria_selected(selected)
             .w_full()
             .h(px(ROW_HEIGHT))
             .px(px(16.))
@@ -406,8 +470,24 @@ impl Render for Smoke {
         let top = visible.top();
         let bottom = viewport.height - visible.bottom();
         let entity = cx.entity();
-        div()
-            .size_full()
+        let root = div().id("smoke");
+        #[cfg(debug_assertions)]
+        let root = if std::env::var_os("IOS_SMOKE_KEYS").is_some() {
+            root.on_key_down(|event, _, _| {
+                log::info!(
+                    "ios_smoke key down {:?} held={}",
+                    event.keystroke,
+                    event.is_held
+                )
+            })
+            .on_key_up(|event, _, _| log::info!("ios_smoke key up {:?}", event.keystroke))
+            .on_modifiers_changed(|event, _, _| {
+                log::info!("ios_smoke modifiers {:?}", event.modifiers)
+            })
+        } else {
+            root
+        };
+        root.size_full()
             .bg(palette.background)
             .text_color(palette.label)
             .pt(top)
@@ -420,6 +500,9 @@ impl Render for Smoke {
             }))
             .child(
                 div()
+                    .id("title")
+                    .role(Role::Heading)
+                    .aria_label("Smoke")
                     .px(px(16.))
                     .pt(px(8.))
                     .pb(px(8.))
@@ -428,19 +511,66 @@ impl Render for Smoke {
                     .child("Smoke"),
             )
             .child(self.field.clone())
-            .child(
-                uniform_list("rows", ROWS, move |range, window, cx| {
-                    let palette = Palette::new(window.appearance());
-                    entity.update(cx, |this, cx| {
-                        range.map(|index| this.row(index, &palette, cx)).collect()
-                    })
-                })
-                .track_scroll(&self.scroll)
-                .mt(px(16.))
-                .flex_1()
-                .pb(bottom),
-            )
+            .child(if std::env::var_os("IOS_SMOKE_PLAIN").is_some() {
+                // A plain GPUI scroll container, outside any native scroll: GPUI's own touch path.
+                div()
+                    .id("plain")
+                    .overflow_y_scroll()
+                    .mt(px(16.))
+                    .flex_1()
+                    .pb(bottom)
+                    .children((0..60).map(|index| match index {
+                        0 if std::env::var_os("IOS_SMOKE_NESTED").is_some() => self.chips(&palette),
+                        _ => self.row(index, &palette, cx).into_any_element(),
+                    }))
+                    .into_any_element()
+            } else {
+                native_scroll("rows-scroll", &self.scroll.0.borrow().base_handle)
+                    .container(
+                        uniform_list("rows", ROWS, move |range, window, cx| {
+                            let palette = Palette::new(window.appearance());
+                            let nested = std::env::var_os("IOS_SMOKE_NESTED").is_some();
+                            entity.update(cx, |this, cx| {
+                                range
+                                    .map(|index| match index {
+                                        0 if nested => this.chips(&palette),
+                                        _ => this.row(index, &palette, cx).into_any_element(),
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
+                        })
+                        .track_scroll(&self.scroll)
+                        .size_full()
+                        .pb(bottom),
+                    )
+                    .mt(px(16.))
+                    .flex_1()
+                    .into_any_element()
+            })
+            .children(frame_log())
     }
+}
+
+/// `IOS_SMOKE_FRAMES=1`, debug builds: logs the time since the previous frame, for pacing.
+fn frame_log() -> Option<impl IntoElement> {
+    if !cfg!(debug_assertions) || std::env::var_os("IOS_SMOKE_FRAMES").is_none() {
+        return None;
+    }
+    thread_local! {
+        static LAST: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+    }
+    Some(canvas(
+        |_, _, _| {},
+        |_, _, _, _| {
+            let now = std::time::Instant::now();
+            if let Some(last) = LAST.replace(Some(now)) {
+                log::info!(
+                    "ios_smoke frame {:.2} ms",
+                    (now - last).as_secs_f64() * 1000.
+                );
+            }
+        },
+    ))
 }
 
 #[cfg(debug_assertions)]
@@ -489,7 +619,249 @@ fn replay(window: &mut Window, cx: &mut App, field: Entity<Field>) {
     .detach();
 }
 
+#[cfg(debug_assertions)]
+mod probe {
+    use objc2::{
+        AnyThread, MainThreadMarker, MainThreadOnly, msg_send, rc::Retained, runtime::AnyObject,
+    };
+    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+    use objc2_foundation::{NSArray, NSString};
+    use objc2_ui_kit::{UIInterfaceOrientationMask, UISwitch, UIView, UIWindowScene};
+
+    struct Stderr;
+
+    impl log::Log for Stderr {
+        fn enabled(&self, metadata: &log::Metadata) -> bool {
+            metadata.level() <= log::Level::Info
+                || (std::env::var_os("IOS_SMOKE_DEBUG").is_some()
+                    && metadata.target().starts_with("gpui_ios"))
+        }
+
+        fn log(&self, record: &log::Record) {
+            if self.enabled(record.metadata()) {
+                eprintln!("{} {}: {}", record.level(), record.target(), record.args());
+            }
+        }
+
+        fn flush(&self) {}
+    }
+
+    pub fn init_log() {
+        if log::set_boxed_logger(Box::new(Stderr)).is_ok() {
+            log::set_max_level(log::LevelFilter::Debug);
+        }
+    }
+
+    pub fn host_switch(view: &UIView) {
+        let mtm = MainThreadMarker::from(view);
+        let width = view.bounds().size.width;
+        let top = view.safeAreaInsets().top;
+        let frame = CGRect::new(
+            CGPoint::new(width - 16. - 51., top + 14.),
+            CGSize::new(51., 31.),
+        );
+        let switch = UISwitch::initWithFrame(UISwitch::alloc(mtm), frame);
+        // SAFETY: `setAccessibilityLabel:` takes an NSString.
+        let _: () =
+            unsafe { msg_send![&*switch, setAccessibilityLabel: &*NSString::from_str("Hosted")] };
+        view.addSubview(&switch);
+    }
+
+    fn traits(bits: u64) -> String {
+        // SAFETY: reading immutable UIKit constants.
+        let names = unsafe {
+            use objc2_ui_kit::*;
+            [
+                (UIAccessibilityTraitButton, "button"),
+                (UIAccessibilityTraitHeader, "header"),
+                (UIAccessibilityTraitStaticText, "staticText"),
+                (UIAccessibilityTraitSelected, "selected"),
+                (UIAccessibilityTraitNotEnabled, "notEnabled"),
+                (UIAccessibilityTraitAdjustable, "adjustable"),
+                (UIAccessibilityTraitSearchField, "searchField"),
+                (UIAccessibilityTraitToggleButton, "toggle"),
+                (UIAccessibilityTraitLink, "link"),
+            ]
+        };
+        names
+            .iter()
+            .filter(|(bit, _)| bits & bit != 0)
+            .map(|(_, name)| *name)
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    /// One line per element: class, element or container, label, value, traits, screen frame,
+    /// and whether its `accessibilityContainer` is the object that listed it.
+    pub fn dump(
+        object: &AnyObject,
+        parent: Option<&AnyObject>,
+        depth: usize,
+        lines: &mut Vec<String>,
+    ) {
+        // SAFETY: these are UIAccessibility getters every NSObject answers.
+        let (element, label, value, bits, frame, container, children) = unsafe {
+            let element: bool = msg_send![object, isAccessibilityElement];
+            let label: Option<Retained<NSString>> = msg_send![object, accessibilityLabel];
+            let value: Option<Retained<NSString>> = msg_send![object, accessibilityValue];
+            let bits: u64 = msg_send![object, accessibilityTraits];
+            let frame: CGRect = msg_send![object, accessibilityFrame];
+            let container: Option<Retained<AnyObject>> = msg_send![object, accessibilityContainer];
+            let children: Option<Retained<NSArray<AnyObject>>> =
+                msg_send![object, accessibilityElements];
+            (element, label, value, bits, frame, container, children)
+        };
+        let consistent = match (parent, &container) {
+            (Some(parent), Some(container)) => std::ptr::eq(parent, &**container),
+            (None, _) => true,
+            _ => false,
+        };
+        lines.push(format!(
+            "{}{} {} label={:?} value={:?} traits=[{}] frame=({:.0},{:.0},{:.0},{:.0}){}",
+            "  ".repeat(depth),
+            object.class().name().to_string_lossy(),
+            if element { "element" } else { "container" },
+            label.map(|l| l.to_string()),
+            value.map(|v| v.to_string()),
+            traits(bits),
+            frame.origin.x,
+            frame.origin.y,
+            frame.size.width,
+            frame.size.height,
+            if consistent {
+                ""
+            } else {
+                " CONTAINER-MISMATCH"
+            },
+        ));
+        if element || depth > 6 {
+            return;
+        }
+        for child in children.iter().flat_map(|children| children.to_vec()) {
+            dump(&child, Some(object), depth + 1, lines);
+        }
+    }
+
+    pub fn dump_view(view: &UIView, title: &str) {
+        let mut lines = Vec::new();
+        dump(view, None, 0, &mut lines);
+        log::info!(
+            "ios_smoke ax {title} ({} lines)\n{}",
+            lines.len(),
+            lines.join("\n")
+        );
+    }
+
+    /// Double-taps the element labelled `label` the way VoiceOver does.
+    pub fn activate(view: &UIView, label: &str) -> bool {
+        // SAFETY: as in `dump`; `accessibilityActivate` takes no arguments.
+        unsafe {
+            let children: Option<Retained<NSArray<AnyObject>>> =
+                msg_send![view, accessibilityElements];
+            for child in children.iter().flat_map(|c| c.to_vec()) {
+                let name: Option<Retained<NSString>> = msg_send![&*child, accessibilityLabel];
+                if name.is_some_and(|name| name.to_string() == label) {
+                    return msg_send![&*child, accessibilityActivate];
+                }
+            }
+        }
+        false
+    }
+
+    /// What the system does on memory pressure: the app delegate's memory warning.
+    pub fn memory_warning() {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let application = objc2_ui_kit::UIApplication::sharedApplication(mtm);
+        // SAFETY: `delegate` and `applicationDidReceiveMemoryWarning:` are public UIKit API; the
+        // delegate is gpui_ios's, which implements the method.
+        unsafe {
+            let delegate: Option<Retained<AnyObject>> = msg_send![&*application, delegate];
+            if let Some(delegate) = delegate {
+                let _: () =
+                    msg_send![&*delegate, applicationDidReceiveMemoryWarning: &*application];
+                log::info!("ios_smoke memory warning sent");
+            }
+        }
+    }
+
+    pub fn rotate(view: &UIView, landscape: bool) {
+        let Some(scene) = view.window().and_then(|window| window.windowScene()) else {
+            return;
+        };
+        let mask = if landscape {
+            UIInterfaceOrientationMask::LandscapeRight
+        } else {
+            UIInterfaceOrientationMask::Portrait
+        };
+        rotate_scene(&scene, mask);
+    }
+
+    fn rotate_scene(scene: &UIWindowScene, mask: UIInterfaceOrientationMask) {
+        let preferences =
+            objc2_ui_kit::UIWindowSceneGeometryPreferencesIOS::initWithInterfaceOrientations(
+                objc2_ui_kit::UIWindowSceneGeometryPreferencesIOS::alloc(),
+                mask,
+            );
+        scene.requestGeometryUpdateWithPreferences_errorHandler(&preferences, None);
+    }
+}
+
+#[cfg(debug_assertions)]
+fn probes(window: &mut Window, cx: &mut App) {
+    let Some(native) = gpui_ios::NativeWindow::from_window_handle(window) else {
+        return;
+    };
+    let view = native.view();
+    let executor = cx.background_executor().clone();
+    if std::env::var_os("IOS_SMOKE_BUSY").is_some() {
+        let handle = window.window_handle();
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |cx| {
+            loop {
+                executor.timer(std::time::Duration::from_millis(50)).await;
+                if handle.update(cx, |_, window, _| window.refresh()).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+    if std::env::var_os("IOS_SMOKE_MEMORY").is_some() {
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |_| {
+            executor.timer(std::time::Duration::from_secs(5)).await;
+            probe::memory_warning();
+        })
+        .detach();
+    }
+    let ax = std::env::var_os("IOS_SMOKE_AX").is_some();
+    let rotate = std::env::var("IOS_SMOKE_ROTATE").ok();
+    if !ax && rotate.is_none() {
+        return;
+    }
+    cx.spawn(async move |_| {
+        executor.timer(std::time::Duration::from_millis(1500)).await;
+        if let Some(rotate) = rotate {
+            probe::rotate(&view, rotate == "landscape");
+            return;
+        }
+        probe::host_switch(&view);
+        probe::dump_view(&view, "first query");
+        executor.timer(std::time::Duration::from_millis(1000)).await;
+        probe::dump_view(&view, "after GPUI's tree");
+        let activated = probe::activate(&view, "Row 3");
+        log::info!("ios_smoke ax activate Row 3 -> {activated}");
+        executor.timer(std::time::Duration::from_millis(800)).await;
+        probe::dump_view(&view, "after activating Row 3");
+    })
+    .detach();
+}
+
 fn main() {
+    #[cfg(debug_assertions)]
+    probe::init_log();
     gpui_platform::application().run(|cx: &mut App| {
         cx.bind_keys([
             KeyBinding::new("backspace", Backspace, Some("Field")),
@@ -506,10 +878,13 @@ fn main() {
                         pressed: None,
                         selected: None,
                         scroll: UniformListScrollHandle::new(),
+                        chips: gpui::ScrollHandle::new(),
                     }
                 })
             })
             .expect("open the smoke window");
+        #[cfg(debug_assertions)]
+        window.update(cx, |_, window, cx| probes(window, cx)).ok();
         #[cfg(debug_assertions)]
         if std::env::var_os("IOS_SMOKE_SCRIPT").is_some() {
             window

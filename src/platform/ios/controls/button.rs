@@ -78,9 +78,7 @@ impl Face {
     fn configuration(&self, mtm: MainThreadMarker) -> Retained<UIButtonConfiguration> {
         let configuration = match self.style {
             ButtonStyle::Plain => UIButtonConfiguration::plainButtonConfiguration(mtm),
-            ButtonStyle::Gray => UIButtonConfiguration::grayButtonConfiguration(mtm),
             ButtonStyle::Tinted => UIButtonConfiguration::tintedButtonConfiguration(mtm),
-            ButtonStyle::Filled => UIButtonConfiguration::filledButtonConfiguration(mtm),
             ButtonStyle::Glass => UIButtonConfiguration::glassButtonConfiguration(mtm),
             ButtonStyle::ProminentGlass => {
                 UIButtonConfiguration::prominentGlassButtonConfiguration(mtm)
@@ -165,7 +163,12 @@ fn attributed(text: &str, font: &objc2_ui_kit::UIFont) -> Retained<NSAttributedS
 impl NativeButton {
     fn face(&self) -> Face {
         let mut face = Face::new(
-            button_style(self.bezel, self.default_button, self.on, a11y::has_offer()),
+            button_style(
+                self.bezel,
+                self.default_button,
+                self.on,
+                a11y::has_offer() || crate::platform::ios::feedback::in_form_row(),
+            ),
             &self.title,
             self.control_size,
         );

@@ -1,20 +1,20 @@
-//! The source list. Phase two shows it as a navigation list that pushes, as iPhone apps do; until
-//! then it keeps the model and the selection, and shows nothing. Content starts at
-//! the safe area, which [`native_root`](crate::native_root) publishes as [`SidebarMetrics`].
+//! The source list, as iPhone shows one: a root list that pushes the selected item's page, as
+//! Settings, Mail and Notes do. The app's selection is the source of truth: selecting pushes and
+//! deselecting pops. Content starts below the bar and inside the safe area, which
+//! [`native_root`](crate::native_root) publishes as [`SidebarMetrics`].
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{AnyWindowHandle, App, Global, Pixels, SharedString, Window, px};
 
 use crate::controls::MenuEntry;
-use crate::core::sidebar::model::Model;
-use crate::core::sidebar::plan::{Plan, plan_diff};
 pub use crate::core::sidebar::{
     PaneAlign, SidebarDiff, SidebarDrop, SidebarExpand, SidebarIcon, SidebarItem, SidebarMetrics,
     SidebarMove, SidebarRowSize, sidebar_group, sidebar_item,
 };
+use crate::platform::ios::navigation::Navigation;
 
 #[derive(Clone, Debug)]
 pub struct SidebarOptions {
@@ -32,7 +32,7 @@ pub struct SidebarOptions {
     pub align: PaneAlign,
     /// macOS only; ignored elsewhere.
     pub adopt_below_layer: bool,
-    /// macOS only; ignored elsewhere.
+    /// macOS only; ignored elsewhere. iPhone lists reorder in an Edit mode the app does not have.
     pub reorderable: bool,
     /// macOS only; ignored elsewhere.
     pub content_min_thickness: Pixels,
@@ -60,11 +60,8 @@ impl Default for SidebarOptions {
 }
 
 struct State {
-    model: RefCell<Model>,
-    selected: RefCell<Option<SharedString>>,
-    expanded: RefCell<HashMap<SharedString, bool>>,
+    navigation: Navigation,
     collapsed: Cell<bool>,
-    expand_groups: Cell<bool>,
     row_size: Cell<SidebarRowSize>,
     thickness: Cell<Pixels>,
 }
@@ -83,11 +80,8 @@ impl NativeSidebar {
             return existing;
         }
         let sidebar = Self(Rc::new(State {
-            model: RefCell::new(Model::build(&[])),
-            selected: RefCell::new(None),
-            expanded: RefCell::new(HashMap::new()),
+            navigation: Navigation::new(window, cx, options.expand_groups),
             collapsed: Cell::new(options.collapsed),
-            expand_groups: Cell::new(options.expand_groups),
             row_size: Cell::new(options.row_size),
             thickness: Cell::new(options.thickness),
         }));
@@ -112,31 +106,33 @@ impl NativeSidebar {
             .cloned()
     }
 
-    pub fn update(&self, items: &[SidebarItem]) -> SidebarDiff {
-        let next = Model::build(items);
-        let plan = plan_diff(&self.0.model.borrow(), &next);
-        *self.0.model.borrow_mut() = next;
-        let mut diff = SidebarDiff::default();
-        match plan {
-            Plan::Nothing => diff.unchanged = true,
-            Plan::Content(keys) => diff.reloaded_items = keys.len(),
-            Plan::Reload | Plan::Structural { .. } => diff.full_reloads = 1,
-        }
-        diff
+    pub(crate) fn navigation(&self) -> &Navigation {
+        &self.0.navigation
     }
 
+    pub fn update(&self, items: &[SidebarItem]) -> SidebarDiff {
+        self.0.navigation.update(items)
+    }
+
+    /// Selecting pushes the item's page; `None` pops back to the list.
     pub fn set_selected(&self, id: Option<&str>) {
-        *self.0.selected.borrow_mut() = id.map(|id| SharedString::from(id.to_owned()));
+        self.0.navigation.set_selected(id);
     }
 
     pub fn selected(&self) -> Option<SharedString> {
-        self.0.selected.borrow().clone()
+        self.0.navigation.selected()
     }
 
-    /// Called when the navigation list of phase two picks a row; nothing picks one yet.
-    pub fn on_select(&self, _: impl Fn(&Option<SharedString>, &mut Window, &mut App) + 'static) {}
+    /// Called a turn after a row is tapped, with the row's id, and with `None` after a person goes
+    /// back to the list.
+    pub fn on_select(
+        &self,
+        handler: impl Fn(&Option<SharedString>, &mut Window, &mut App) + 'static,
+    ) {
+        self.0.navigation.on_select(Rc::new(handler));
+    }
 
-    /// Row menus come with the navigation list in phase two; ignored until then.
+    /// Row menus are not shown on iPhone yet; ignored.
     pub fn on_menu(
         &self,
         _: impl Fn(&SharedString) -> Vec<MenuEntry> + 'static,
@@ -156,7 +152,9 @@ impl NativeSidebar {
     /// macOS only; ignored elsewhere.
     pub fn on_eject(&self, _: impl Fn(&SharedString, &mut Window, &mut App) + 'static) {}
 
-    pub fn on_expand(&self, _: impl Fn(&SidebarExpand, &mut Window, &mut App) + 'static) {}
+    pub fn on_expand(&self, handler: impl Fn(&SidebarExpand, &mut Window, &mut App) + 'static) {
+        self.0.navigation.on_expand(Rc::new(handler));
+    }
 
     pub fn toggle(&self) {
         self.set_collapsed(!self.is_collapsed());
@@ -214,34 +212,28 @@ impl NativeSidebar {
     }
 
     pub fn set_expand_groups(&self, expand: bool) {
-        self.0.expand_groups.set(expand);
+        self.0.navigation.set_expand_groups(expand);
     }
 
     pub fn expands_groups(&self) -> bool {
-        self.0.expand_groups.get()
+        self.0.navigation.expands_groups()
     }
 
     pub fn set_expanded(&self, id: &str, expanded: bool) {
-        self.0
-            .expanded
-            .borrow_mut()
-            .insert(SharedString::from(id.to_owned()), expanded);
+        self.0.navigation.set_expanded(id, expanded);
     }
 
     pub fn is_expanded(&self, id: &str) -> bool {
-        self.0
-            .expanded
-            .borrow()
-            .get(id)
-            .copied()
-            .unwrap_or(self.0.expand_groups.get())
+        self.0.navigation.is_expanded(id)
     }
 
     pub fn scroll_offset(&self) -> f32 {
-        0.
+        self.0.navigation.scroll_offset()
     }
 
-    pub fn scroll_to(&self, _: f32) {}
+    pub fn scroll_to(&self, offset: f32) {
+        self.0.navigation.scroll_to(offset);
+    }
 
     pub fn metrics(&self) -> SidebarMetrics {
         SidebarMetrics::default()

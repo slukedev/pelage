@@ -18,10 +18,13 @@ pub(crate) type ToastCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// A brief note at the bottom of the window about something that just happened, with at most
-/// one action, such as Undo. Shown by [`native_root`](crate::native_root).
+/// A brief note about something that just happened, with at most one action, such as Undo.
+/// Shown by [`native_root`](crate::native_root).
 ///
-/// - macOS: a HUD capsule on a material, bottom center, moving with the system spring.
+/// - macOS: a Liquid Glass capsule (`NSGlassEffectView`), bottom center, moving with the system
+///   spring.
+/// - iOS: a `UIGlassEffect` capsule at the top center, under the Dynamic Island; a swipe up
+///   dismisses it.
 /// - Windows: a WinUI `InfoBar`, bottom center.
 /// - Linux: an `AdwToast`, sliding up from the bottom.
 #[derive(Clone)]

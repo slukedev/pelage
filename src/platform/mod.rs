@@ -47,7 +47,7 @@ pub(crate) mod ios;
 pub(crate) mod linux;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) mod shell_dialogs;
 // The Windows realizer's pure parts compile everywhere so their tests run on any host.
 #[cfg(any(target_os = "windows", test))]

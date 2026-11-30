@@ -31,7 +31,7 @@ use crate::platform::ios::plan::{TextStyle, min_touch_height};
 use crate::platform::ios::system::tokens::ui_system_color;
 use crate::platform::ios::uikit::guarded;
 
-type Pick = Rc<dyn Fn(usize)>;
+pub(crate) type Pick = Rc<dyn Fn(usize)>;
 
 /// `entries` as menu elements, each row reporting its depth-first index, separators and
 /// submenu rows counted as `NSMenu` counts them. Separators split the rows into inline groups.
@@ -270,7 +270,7 @@ fn none_read() -> crate::platform::ios::host::NativeRead {
 }
 
 /// The child, and for a menu that opens on a tap, a clear button over it whose menu is its
-/// primary action. A long-press menu on GPUI content is not shown yet.
+/// primary action; otherwise a long press opens it, as `context_menu` shows it.
 impl Element for NativeContextMenu {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -316,12 +316,12 @@ impl Element for NativeContextMenu {
         cx: &mut App,
     ) {
         self.child.paint(window, cx);
-        if !self.on_click {
-            return;
-        }
         let Some(id) = id else {
             return;
         };
+        if !self.on_click {
+            return self.paint_region(id, bounds, window, cx);
+        }
         let entries = match &self.build {
             Some(build) => build(bounds.origin, window, cx),
             None => std::mem::take(&mut self.entries),
@@ -348,6 +348,52 @@ impl Element for NativeContextMenu {
             let children = menu_elements(mtm, &entries, 0, &pick);
             button.setMenu(Some(&UIMenu::menuWithChildren(&children, mtm)));
         }
+        let picked = self.on_select.take().map(|handler| -> NativeDispatch {
+            Rc::new(move |value, window, cx| {
+                if let Ok(index) = value.downcast::<usize>() {
+                    handler(&index, window, cx);
+                }
+            })
+        });
+        host.on_event(key, none_read(), picked);
+    }
+}
+
+impl NativeContextMenu {
+    /// A long press over the child opens the menu, with the system's lift.
+    fn paint_region(
+        &mut self,
+        id: &GlobalElementId,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let entries = match &self.build {
+            Some(build) => build(bounds.origin, window, cx),
+            None => std::mem::take(&mut self.entries),
+        };
+        let host = NativeHost::get(window, cx);
+        let key = element_key(Some(id));
+        let send = host.with_target(|target| target.sender(key));
+        let pick: Pick = Rc::new(move |index| send(Box::new(index) as Box<dyn Any>));
+        let async_cx = window.to_async(cx);
+        let closed = self.on_close.take().map(|handler| -> Rc<dyn Fn()> {
+            Rc::new(move || {
+                let handler = handler.clone();
+                crate::platform::ios::host::defer(&async_cx, move |window, cx| handler(window, cx));
+            })
+        });
+        crate::platform::ios::context_menu::region(
+            key,
+            bounds,
+            crate::platform::ios::context_menu::RegionMenu {
+                entries,
+                pick,
+                closed,
+            },
+            window,
+            cx,
+        );
         let picked = self.on_select.take().map(|handler| -> NativeDispatch {
             Rc::new(move |value, window, cx| {
                 if let Ok(index) = value.downcast::<usize>() {

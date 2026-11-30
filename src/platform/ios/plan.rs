@@ -11,16 +11,15 @@ use crate::core::value::{CheckState, ControlSize};
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
 pub enum ButtonStyle {
     Plain,
-    Gray,
     Tinted,
-    Filled,
     Glass,
     ProminentGlass,
 }
 
-/// The default button is the prominent one; a push-on-push-off button that is on is tinted;
-/// toolbar and accessory bezels are plain, as iOS draws bar items, and so is an automatic
-/// button in a form row, as Settings draws a row's action; everything else is gray.
+/// Glass is for buttons floating over content: a glass bezel stays glass, prominent when it is
+/// the default. Inside a page a button is a tinted capsule; inside a form row it is plain tinted
+/// text, as Settings draws a row's action, and so are bar and accessory bezels. A
+/// push-on-push-off button that is on is tinted wherever it is.
 pub fn button_style(
     bezel: ButtonBezel,
     default_button: bool,
@@ -31,19 +30,18 @@ pub fn button_style(
     match bezel {
         B::Glass if default_button => ButtonStyle::ProminentGlass,
         B::Glass => ButtonStyle::Glass,
-        _ if default_button => ButtonStyle::Filled,
         _ if on == Some(true) => ButtonStyle::Tinted,
-        B::Automatic if in_form => ButtonStyle::Plain,
         B::Toolbar | B::AccessoryBar | B::AccessoryBarAction | B::Disclosure | B::HelpButton => {
             ButtonStyle::Plain
         }
-        B::Badge => ButtonStyle::Tinted,
-        B::Automatic
+        _ if in_form => ButtonStyle::Plain,
+        B::Badge
+        | B::Automatic
         | B::Push
         | B::FlexiblePush
         | B::SmallSquare
         | B::Circular
-        | B::PushDisclosure => ButtonStyle::Gray,
+        | B::PushDisclosure => ButtonStyle::Tinted,
     }
 }
 
@@ -310,11 +308,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_default_button_is_prominent_and_glass_stays_glass() {
-        assert_eq!(
-            button_style(ButtonBezel::Automatic, true, None, false),
-            ButtonStyle::Filled
-        );
+    fn glass_stays_glass_and_is_prominent_only_as_the_default() {
         assert_eq!(
             button_style(ButtonBezel::Glass, true, None, false),
             ButtonStyle::ProminentGlass
@@ -323,6 +317,23 @@ mod tests {
             button_style(ButtonBezel::Glass, false, Some(true), false),
             ButtonStyle::Glass
         );
+    }
+
+    #[test]
+    fn an_in_page_button_is_a_tinted_capsule_never_gray_or_glass() {
+        for bezel in [
+            ButtonBezel::Automatic,
+            ButtonBezel::Push,
+            ButtonBezel::Circular,
+        ] {
+            for default_button in [false, true] {
+                assert_eq!(
+                    button_style(bezel, default_button, None, false),
+                    ButtonStyle::Tinted,
+                    "{bezel:?} default {default_button}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -336,31 +347,27 @@ mod tests {
             ButtonStyle::Plain
         );
         assert_eq!(
-            button_style(ButtonBezel::Push, false, Some(false), false),
-            ButtonStyle::Gray
+            button_style(ButtonBezel::Automatic, false, Some(true), true),
+            ButtonStyle::Tinted
         );
     }
 
     #[test]
-    fn a_form_rows_button_is_plain_unless_it_is_the_default() {
+    fn a_form_rows_button_is_plain_text_even_as_the_default() {
         assert_eq!(
             button_style(ButtonBezel::Automatic, false, None, true),
             ButtonStyle::Plain
         );
         assert_eq!(
-            button_style(ButtonBezel::Automatic, false, None, false),
-            ButtonStyle::Gray
-        );
-        assert_eq!(
             button_style(ButtonBezel::Automatic, true, None, true),
-            ButtonStyle::Filled
+            ButtonStyle::Plain
         );
     }
 
     #[test]
     fn only_a_plain_button_is_grown_to_the_touch_height() {
         assert_eq!(touch_height(ButtonStyle::Plain, ControlSize::Regular), 44.);
-        assert_eq!(touch_height(ButtonStyle::Gray, ControlSize::Regular), 0.);
+        assert_eq!(touch_height(ButtonStyle::Tinted, ControlSize::Regular), 0.);
     }
 
     #[test]

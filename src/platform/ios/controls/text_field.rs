@@ -159,6 +159,15 @@ impl NativeElement for NativeTextField {
         if field.borderStyle() != wanted_border {
             field.setBorderStyle(wanted_border);
         }
+        // A field in a form row reads as the row's value, trailing, as Settings shows a name.
+        let alignment = if self.borderless && crate::platform::ios::feedback::in_form_row() {
+            objc2_ui_kit::NSTextAlignment::Right
+        } else {
+            objc2_ui_kit::NSTextAlignment::Natural
+        };
+        if field.textAlignment() != alignment {
+            field.setTextAlignment(alignment);
+        }
         sync_enabled(&field, self.enabled);
         sync_accessible_label(&field, self.accessible_label.as_ref(), "");
         let placeholder_matches = field

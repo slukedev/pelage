@@ -9,6 +9,7 @@ use crate::core::element::wrapper_element;
 use crate::core::sidebar::SidebarMetrics;
 use crate::platform::ios::haptics;
 use crate::platform::ios::host::NativeHost;
+use crate::platform::ios::navigation::{content_top, navigation_page, set_root_title};
 use crate::platform::ios::system::tokens;
 use crate::platform::ios::uikit::focus_gpui;
 
@@ -19,9 +20,12 @@ pub fn native_root(child: impl IntoElement) -> NativeRoot {
             .relative()
             .size_full()
             .bg(tokens::window_background())
-            .child(child)
+            .child(navigation_page(
+                div().size_full().child(child).into_any_element(),
+            ))
             .child(toast_layer())
             .into_any_element(),
+        title: None,
     }
 }
 
@@ -87,11 +91,14 @@ wrapper_element!(NativeOpacity);
 
 pub struct NativeRoot {
     child: AnyElement,
+    title: Option<SharedString>,
 }
 
 impl NativeRoot {
-    /// Linux only, the header bar's title; set the window's title elsewhere.
-    pub fn title(self, _: impl Into<SharedString>) -> Self {
+    /// Linux's header bar title, and on iPhone the large title of the sidebar's root list; set
+    /// the window's title elsewhere.
+    pub fn title(mut self, title: impl Into<SharedString>) -> Self {
+        self.title = Some(title.into());
         self
     }
 
@@ -118,26 +125,29 @@ impl NativeRoot {
     fn paint(&mut self, _: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         // A touch on GPUI's content takes the keyboard from hosted fields, and wakes the haptic
         // engine so feedback the touch leads to lands without latency.
-        window.on_mouse_event(|_: &MouseDownEvent, phase, window, _| {
+        window.on_mouse_event(|event: &MouseDownEvent, phase, window, _| {
             if phase == DispatchPhase::Capture {
+                crate::platform::ios::feedback::touched(event.position);
                 focus_gpui(window);
                 haptics::prepare_recent(window);
             }
         });
+        set_root_title(window, cx, self.title.clone());
         self.child.paint(window, cx);
         NativeHost::get(window, cx).commit();
+        crate::platform::ios::menus::sync(window, cx);
         publish_safe_area(window, cx);
     }
 }
 
 /// The safe area and keyboard as [`SidebarMetrics`], where content on every platform starts:
-/// an iPhone's sidebar is a pushed list, so the insets are the system's alone.
+/// an iPhone's sidebar is a pushed list, so the insets are the system's and its bar's.
 fn publish_safe_area(window: &mut Window, cx: &mut App) {
     let viewport = window.viewport_size();
     let visible = window.fully_visible_bounds();
     let metrics = SidebarMetrics {
         left: visible.left(),
-        top: visible.top(),
+        top: content_top(window, cx).map_or(visible.top(), |top| top.max(visible.top())),
         right: viewport.width - visible.right(),
         bottom: viewport.height - visible.bottom(),
         thickness: px(0.),

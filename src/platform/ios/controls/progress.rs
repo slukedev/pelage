@@ -3,20 +3,25 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 use gpui::{App, Style, Window, px, size};
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send};
-use objc2_core_foundation::{CGPoint, CGRect};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{MainThreadMarker, NSObject};
 use objc2_quartz_core::{CAShapeLayer, kCALineCapRound};
 use objc2_ui_kit::{
-    UIActivityIndicatorView, UIActivityIndicatorViewStyle, UIBezierPath, UIColor, UIEvent,
-    UIProgressView, UIProgressViewStyle, UIResponder, UITraitEnvironment, UIView,
+    NSObjectUIAccessibility, UIActivityIndicatorView, UIActivityIndicatorViewStyle, UIBezierPath,
+    UIColor, UIEvent, UIImageView, UILayoutConstraintAxis, UIProgressView, UIProgressViewStyle,
+    UIResponder, UIStackView, UIStackViewAlignment, UIStackViewDistribution, UITraitEnvironment,
+    UIView,
 };
 
 use crate::controls::progress::*;
 use crate::core::element::NativeElement;
 use crate::core::theme::SystemColor;
-use crate::platform::ios::controls::{axis, fitting_size_of, measured, snap_origin};
+use crate::core::value::ControlSize;
+use crate::platform::ios::controls::{axis, fitting_size_of, measured, snap_origin, symbol_image};
 use crate::platform::ios::host::{Layer, NativeHost, Slot, hosted_element};
 use crate::platform::ios::plan::level_tint;
+use crate::platform::ios::plan::{TextStyle, min_touch_height};
+use crate::platform::ios::rules::{Star, star, star_count};
 use crate::platform::ios::system::tokens::ui_system_color;
 
 fn bar(mtm: MainThreadMarker) -> Retained<UIProgressView> {
@@ -186,12 +191,24 @@ impl Ring {
     }
 }
 
-/// A bar tinted green, yellow or red by the warning and critical values. Every style draws as
-/// this bar, iOS having no level indicator; an editable level is read-only.
+/// A rating as SF Symbol stars, to the half star; every other style as a bar tinted green, yellow
+/// or red by the warning and critical values, iOS having no level indicator. An editable level
+/// is read-only.
 impl NativeElement for NativeLevel {
     type Host = NativeHost;
 
     fn layout(&self, _: &mut Window, _: &mut App) -> Style {
+        if self.style == LevelStyle::Rating {
+            let star = star_size();
+            let count = star_count(self.min, self.max) as f64;
+            return Style {
+                size: size(
+                    px((star.width * count + STAR_GAP * (count - 1.)) as f32).into(),
+                    px((star.height as f32).max(min_touch_height(ControlSize::default()))).into(),
+                ),
+                ..Default::default()
+            };
+        }
         Style {
             size: size(
                 self.width.unwrap_or_else(|| axis(0.)),
@@ -203,6 +220,9 @@ impl NativeElement for NativeLevel {
 
     fn paint(&mut self, mut slot: Slot, window: &mut Window, _: &mut App) {
         snap_origin(&mut slot, window.scale_factor());
+        if self.style == LevelStyle::Rating {
+            return self.paint_stars(slot, window);
+        }
         let bar = slot.place(Layer::Above, |mtm, _| bar(mtm));
         let span = self.max - self.min;
         let fraction = if span > 0. {
@@ -222,3 +242,56 @@ impl NativeElement for NativeLevel {
 }
 
 hosted_element!(NativeLevel);
+
+const STAR_GAP: f64 = 2.;
+
+fn star_size() -> CGSize {
+    fitting_size_of("NGRatingStar", (), |_| {
+        symbol_image(Star::Full.symbol(), TextStyle::Body).map_or(CGSize::new(20., 20.), |image| {
+            // SAFETY: the size of an image just made, read once.
+            unsafe { image.size() }
+        })
+    })
+}
+
+impl NativeLevel {
+    fn paint_stars(&self, slot: Slot, window: &mut Window) {
+        let count = star_count(self.min, self.max);
+        let stack = slot.place(Layer::Above, |mtm, _| {
+            let stack = UIStackView::new(mtm);
+            stack.setAxis(UILayoutConstraintAxis::Horizontal);
+            stack.setSpacing(STAR_GAP);
+            stack.setAlignment(UIStackViewAlignment::Center);
+            stack.setDistribution(UIStackViewDistribution::EqualSpacing);
+            stack.setIsAccessibilityElement(true, mtm);
+            stack
+        });
+        let value = (self.value * 2.).round() / 2.;
+        if !super::stale(
+            window,
+            &slot,
+            &stack,
+            (count, value.to_bits(), self.min.to_bits(), self.enabled),
+        ) {
+            return;
+        }
+        let mtm = MainThreadMarker::from(&*stack);
+        for view in stack.arrangedSubviews().iter() {
+            view.removeFromSuperview();
+        }
+        let tint = ui_system_color(if self.enabled {
+            SystemColor::SystemOrange
+        } else {
+            SystemColor::TertiaryLabel
+        });
+        for index in 0..count {
+            let image = symbol_image(star(self.value, self.min, index).symbol(), TextStyle::Body);
+            let view = UIImageView::initWithImage(UIImageView::alloc(mtm), image.as_deref());
+            // SAFETY: a colour, which the view copies.
+            unsafe { view.setTintColor(Some(&tint)) };
+            stack.addArrangedSubview(&view);
+        }
+        let label = format!("{} of {}", value - self.min, count);
+        stack.setAccessibilityLabel(Some(&objc2_foundation::NSString::from_str(&label)), mtm);
+    }
+}

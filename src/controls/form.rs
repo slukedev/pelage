@@ -14,6 +14,10 @@ pub(crate) type RowHandler<V> = Rc<dyn Fn(&V, &mut Window, &mut App)>;
 /// - macOS: System Settings' grouped form, about 640 px wide at most.
 /// - Windows: Settings cards, as WinUI's `SettingsCard`, 1000 px wide at most.
 /// - Linux: `AdwPreferencesGroup` boxed lists in an `AdwClamp` of 600 px.
+/// - iOS: a `UICollectionView` inset-grouped list, as Settings is built, with each row's control
+///   inside its cell. It scrolls itself and fills the window below where it starts; inside a
+///   [`native_scroll`](crate::native_scroll) it takes the scrolling and the scroll yields.
+///   Content GPUI draws in a row, rather than a native control, does not show there.
 pub fn native_form(id: impl Into<ElementId>) -> NativeForm {
     NativeForm {
         id: id.into(),

@@ -4,8 +4,12 @@
 #   scripts/ios/bundle.sh <example> [--sim|--device] [--release] [--binary <path>]
 #
 # --sim (default) builds for aarch64-apple-ios-sim and signs ad hoc, which the simulator accepts.
-# --device builds for aarch64-apple-ios and signs with $IOS_SIGN_IDENTITY; put the provisioning
-#   profile at $IOS_PROVISIONING_PROFILE to embed it.
+# --device builds for aarch64-apple-ios and signs with your team: $IOS_SIGN_IDENTITY names the
+#   certificate (`security find-identity -v -p codesigning` lists them) and
+#   $IOS_PROVISIONING_PROFILE is a development profile for that team covering the bundle ID. The
+#   profile is embedded and its entitlements are signed in.
+# The bundle ID is $IOS_BUNDLE_ID_PREFIX.<example>, the prefix dev.sluke.nativegpui by default;
+#   a device build for another team needs a prefix of that team's.
 # --binary bundles an executable built elsewhere instead of running cargo.
 # Uses $CARGO_TARGET_DIR when set. Runs offline: nothing here touches the network.
 set -euo pipefail
@@ -57,7 +61,9 @@ fi
 [[ -f $binary ]] || { printf 'bundle: no executable at %s\n' "$binary" >&2; exit 1; }
 
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml" | head -n 1)
-bundle_id="dev.sluke.nativegpui.${example//_/-}"
+prefix=${IOS_BUNDLE_ID_PREFIX:-dev.sluke.nativegpui}
+[[ $prefix =~ ^[A-Za-z0-9.-]+$ ]] || { printf 'bundle: bad bundle ID prefix %s\n' "$prefix" >&2; exit 2; }
+bundle_id="$prefix.${example//_/-}"
 app="$out_dir/$example.app"
 mkdir -p "$out_dir"
 rm -rf "$app"
@@ -115,13 +121,27 @@ if [[ $platform == sim ]]; then
 ENTITLEMENTS
     entitlements=(--entitlements "$plist")
   fi
-  codesign --force --sign - --timestamp=none "${entitlements[@]}" "$app" >&2
+  # macOS bash 3.2 calls an empty array unbound under `set -u`; expand it only when set.
+  codesign --force --sign - --timestamp=none ${entitlements[@]+"${entitlements[@]}"} "$app" >&2
 else
   [[ -n ${IOS_SIGN_IDENTITY:-} ]] || { printf 'bundle: set IOS_SIGN_IDENTITY to sign for a device\n' >&2; exit 1; }
-  if [[ -n ${IOS_PROVISIONING_PROFILE:-} ]]; then
-    cp "$IOS_PROVISIONING_PROFILE" "$app/embedded.mobileprovision"
+  profile_path=${IOS_PROVISIONING_PROFILE:-}
+  [[ -f $profile_path ]] || { printf 'bundle: set IOS_PROVISIONING_PROFILE to a provisioning profile\n' >&2; exit 1; }
+  decoded="$out_dir/$example.mobileprovision.plist"
+  entitlements="$out_dir/$example.device.entitlements"
+  security cms -D -i "$profile_path" >"$decoded"
+  plutil -extract Entitlements xml1 -o "$entitlements" "$decoded"
+  # The profile covers this app if its application identifier is TEAM.<bundle ID> or TEAM.*.
+  app_id=$(plutil -extract application-identifier raw -o - "$entitlements")
+  team=${app_id%%.*}
+  allowed=${app_id#*.}
+  if [[ $allowed != "$bundle_id" && ! ( $allowed == *'*' && $bundle_id == "${allowed%'*'}"* ) ]]; then
+    printf 'bundle: the profile is for %s, not %s; set IOS_BUNDLE_ID_PREFIX\n' "$allowed" "$bundle_id" >&2
+    exit 1
   fi
-  codesign --force --sign "$IOS_SIGN_IDENTITY" --timestamp=none "$app" >&2
+  plutil -replace application-identifier -string "$team.$bundle_id" "$entitlements"
+  cp "$profile_path" "$app/embedded.mobileprovision"
+  codesign --force --sign "$IOS_SIGN_IDENTITY" --timestamp=none --entitlements "$entitlements" "$app" >&2
 fi
 
 printf '%s\n' "$app"
