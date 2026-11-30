@@ -1,8 +1,9 @@
 use std::any::Any;
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::ptr::{self, NonNull};
 use std::rc::{Rc, Weak};
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use gpui::{App, AsyncWindowContext, Bounds, Pixels, Window};
@@ -20,7 +21,7 @@ pub(crate) use crate::core::element::{full_size, hosted_element};
 use crate::core::host::{Dispatch, Edge, Host, Read, Surface};
 pub use crate::core::value::{Layer, NativeDispatch, NativeHandler, NativeValue, ValueKind};
 use crate::platform::ios::system::tokens;
-use crate::platform::ios::uikit::{Container, gpui_view, guarded, send_forwarded, to_rect};
+use crate::platform::ios::uikit::{Container, gpui_view, guard, send_forwarded, to_rect};
 
 /// Runs inside the UIKit action, while the control still holds the value the user just set.
 pub type NativeRead = Read<AnyObject>;
@@ -98,28 +99,25 @@ impl Target {
         let dispatch = self.dispatch.clone();
         let cx = self.cx.clone();
         let block = RcBlock::new(move |action: NonNull<UIAction>| {
-            guarded(
-                || (),
-                || {
-                    // SAFETY: UIKit passes the live action that is firing.
-                    let action = unsafe { action.as_ref() };
-                    let Some(sender) = action.sender() else {
-                        return;
-                    };
-                    let Some(view) = sender.downcast_ref::<UIView>() else {
-                        return;
-                    };
-                    before(view);
-                    let Some(dispatch) = dispatch.upgrade() else {
-                        return;
-                    };
-                    let Some((read, handler)) = dispatch.route(view.tag() as u64 ^ channel) else {
-                        return;
-                    };
-                    let value = read(&sender);
-                    defer(&cx, move |window, cx| handler(value, window, cx));
-                },
-            )
+            guard(|| {
+                // SAFETY: UIKit passes the live action that is firing.
+                let action = unsafe { action.as_ref() };
+                let Some(sender) = action.sender() else {
+                    return;
+                };
+                let Some(view) = sender.downcast_ref::<UIView>() else {
+                    return;
+                };
+                before(view);
+                let Some(dispatch) = dispatch.upgrade() else {
+                    return;
+                };
+                let Some((read, handler)) = dispatch.route(view.tag() as u64 ^ channel) else {
+                    return;
+                };
+                let value = read(&sender);
+                defer(&cx, move |window, cx| handler(value, window, cx));
+            })
         });
         // SAFETY: the block is valid for the call, and UIKit copies it into the action.
         unsafe { UIAction::actionWithHandler(RcBlock::as_ptr(&block), mtm) }
@@ -157,6 +155,8 @@ thread_local! {
     /// Where hosted views go instead of over GPUI's view, while [`NativeHost::within`] runs.
     static PARENT: RefCell<Option<(Retained<UIView>, gpui::Point<Pixels>)>> =
         const { RefCell::new(None) };
+    /// What [`NativeHost::within`] has placed in its parent so far: the bounds around them all.
+    static PLACED: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
     /// The view each hosted view hands focus to, in paint order: Return moves through fields.
     static NEXT: RefCell<HashMap<usize, (ObjcWeak<UIView>, ObjcWeak<UIView>)>> =
         RefCell::new(HashMap::new());
@@ -187,13 +187,29 @@ pub struct UIKitSurface {
     terminus: Retained<UIView>,
     target: Target,
     native: Option<gpui_ios::NativeWindow>,
+    /// When a hosted view last only moved.
+    last_move: Cell<Option<Instant>>,
 }
+
+/// Moves closer together than this are one burst, such as views following a scroll.
+const MOVE_BURST: Duration = Duration::from_millis(50);
 
 impl UIKitSurface {
     /// A hosted view changed: present this frame with its CATransaction.
     fn changed(&self) {
         if let Some(native) = &self.native {
             native.sync_next_present();
+        }
+    }
+
+    /// A hosted view only moved. The first frame of a burst of moves presents with the
+    /// transaction; the rest present straight from the GPU, so a scroll that carries hosted
+    /// views does not wait on the main thread every frame.
+    fn moved(&self) {
+        let now = Instant::now();
+        let last = self.last_move.replace(Some(now));
+        if last.is_none_or(|last| now.saturating_duration_since(last) > MOVE_BURST) {
+            self.changed();
         }
     }
 }
@@ -233,6 +249,7 @@ impl Surface for UIKitSurface {
                 cx: window.to_async(cx),
             },
             native: gpui_ios::NativeWindow::from_window_handle(window),
+            last_move: Cell::new(None),
         }
     }
 
@@ -301,8 +318,13 @@ impl Surface for UIKitSurface {
     }
 
     fn set_frame(&self, view: &Retained<UIView>, frame: Bounds<Pixels>) {
-        self.changed();
-        view.setFrame(to_rect(frame));
+        let rect = to_rect(frame);
+        if view.frame().size == rect.size {
+            self.moved();
+        } else {
+            self.changed();
+        }
+        view.setFrame(rect);
         let clip = if view.isKindOfClass(Container::class()) {
             Some(view.clone())
         } else {
@@ -413,6 +435,7 @@ impl NativeHost {
                     origin: bounds.origin - origin,
                     size: bounds.size,
                 };
+                PLACED.set(Some(PLACED.get().map_or(local, |all| all.union(&local))));
                 let whole = Bounds {
                     origin: gpui::Point::default(),
                     size: gpui::size(gpui::px(frame.width as f32), gpui::px(frame.height as f32)),
@@ -425,16 +448,18 @@ impl NativeHost {
 
     /// Places every view `paint` hosts inside `parent` instead of over GPUI's view, with `origin`
     /// (in window coordinates) as the parent's top left: a list cell's control moves with the
-    /// cell. GPUI drawing in `paint` is not shown there; only hosted views are.
-    pub(crate) fn within<R>(
+    /// cell. Returns the bounds around the views it placed there, in the parent's coordinates.
+    pub(crate) fn within(
         parent: &UIView,
         origin: gpui::Point<Pixels>,
-        paint: impl FnOnce() -> R,
-    ) -> R {
+        paint: impl FnOnce(),
+    ) -> Option<Bounds<Pixels>> {
         let previous = PARENT.with_borrow_mut(|held| held.replace((parent.retain(), origin)));
-        let result = paint();
+        let before = PLACED.replace(None);
+        paint();
+        let placed = PLACED.replace(before);
         PARENT.set(previous);
-        result
+        placed
     }
 
     pub fn place_in<V: Message + AsRef<UIView> + 'static>(

@@ -12,11 +12,16 @@ use objc2_foundation::{MainThreadMarker, NSObject};
 use objc2_ui_kit::{UIEvent, UIResponder, UIView, UIViewAutoresizing};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-/// Runs app code that UIKit calls synchronously. objc2 methods and blocks are `C-unwind`, so a
-/// panic would unwind through UIKit's frames, which are not unwind-safe; it stops here and UIKit
-/// gets `fallback`. The panic hook has already reported it.
-pub(crate) fn guarded<R>(fallback: impl FnOnce() -> R, run: impl FnOnce() -> R) -> R {
-    catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| fallback())
+/// Runs app code that UIKit calls, aborting on a panic: unwinding through UIKit is undefined, and
+/// realizer state a panic left half-updated is not safe to keep using.
+pub(crate) fn guard<R>(run: impl FnOnce() -> R) -> R {
+    match catch_unwind(AssertUnwindSafe(run)) {
+        Ok(value) => value,
+        Err(_) => {
+            eprintln!("native-gpui: panic in a UIKit callback; aborting");
+            std::process::abort()
+        }
+    }
 }
 
 define_class!(
@@ -124,9 +129,17 @@ pub fn fitting_size_keyed(
     }
     let mtm = MainThreadMarker::new().expect("fitting_size is main-thread only");
     let size = measure(mtm);
-    FITTING.with_borrow_mut(|cache| cache.insert((class, key), size));
+    FITTING.with_borrow_mut(|cache| {
+        // Keyed by content, so text that keeps changing would grow it without end.
+        if cache.len() >= FITTING_LIMIT {
+            cache.clear();
+        }
+        cache.insert((class, key), size)
+    });
     size
 }
+
+const FITTING_LIMIT: usize = 512;
 
 /// Every cached size is stale: Dynamic Type, Bold Text or the display scale changed.
 pub(crate) fn forget_fitting_sizes() {

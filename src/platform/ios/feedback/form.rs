@@ -3,36 +3,45 @@
 //! source that changes only what changed. It scrolls itself; inside a `native_scroll` it takes
 //! the page's scrolling and the scroll around it yields.
 //!
-//! Each row's control is still the shared builder's hosted UIKit control, realized inside a
-//! container view of the row's own, which the row's cell carries as its trailing accessory: a
-//! control is keyed by its row, never by a reused cell, and moves with the cell natively.
+//! Each row's control is the shared builder's hosted UIKit control, realized inside a container
+//! view of the row's own that the row's cell lays out as Settings lays out a value: trailing at
+//! the cell's layout margin, under the title at accessibility sizes, across a row without a
+//! title. A control is keyed by its row, never by a reused cell, and moves with the cell natively.
+//!
+//! A row whose control is GPUI drawing rather than hosted views keeps UIKit's own cell and
+//! background; the cell is masked clear over the control's frame, and GPUI draws the card's fill
+//! and the content there, at the cell's live frame. While such a row is on screen the list draws
+//! GPUI inside its own scroll callbacks, so the drawing moves in the same transaction as the cell.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ptr::NonNull;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use block2::RcBlock;
 use gpui::{
     AnyElement, App, AsyncWindowContext, AvailableSpace, Bounds, ContentMask, Element, ElementId,
-    GlobalElementId, InspectorElementId, InteractiveElement, IntoElement, LayoutId, ParentElement,
-    Pixels, Point, SharedString, Style, Styled, Window, div, prelude::FluentBuilder, px, relative,
+    GlobalElementId, Hsla, InspectorElementId, InteractiveElement, IntoElement, LayoutId,
+    ParentElement, Pixels, Point, SharedString, Style, Styled, Window, div, fill, px, relative,
     size,
 };
-use objc2::rc::Retained;
+use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{ClassType, DefinedClass, MainThreadOnly, define_class, msg_send};
-use objc2_core_foundation::{CGRect, CGSize};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{MainThreadMarker, NSArray, NSIndexPath, NSObject, NSString};
 use objc2_ui_kit::{
-    NSDiffableDataSourceSnapshot, NSIndexPathUIKitAdditions, UICellAccessory,
-    UICellAccessoryCustomView, UICellAccessoryDisclosureIndicator, UICellAccessoryPlacement,
-    UICollectionElementKindSectionFooter, UICollectionElementKindSectionHeader,
-    UICollectionLayoutListAppearance, UICollectionLayoutListConfiguration,
-    UICollectionLayoutListFooterMode, UICollectionLayoutListHeaderMode, UICollectionView,
-    UICollectionViewCompositionalLayout, UICollectionViewDelegate,
-    UICollectionViewDiffableDataSource, UICollectionViewListCell, UIImage,
-    UIListContentConfiguration, UIResponder, UIScrollViewDelegate, UIView,
+    NSDiffableDataSourceSnapshot, NSDirectionalEdgeInsets, NSIndexPathUIKitAdditions,
+    UICellAccessory, UICellAccessoryCustomView, UICellAccessoryDisclosureIndicator,
+    UICellAccessoryPlacement, UICollectionElementKindSectionFooter,
+    UICollectionElementKindSectionHeader, UICollectionLayoutListAppearance,
+    UICollectionLayoutListConfiguration, UICollectionLayoutListFooterMode,
+    UICollectionLayoutListHeaderMode, UICollectionReusableView, UICollectionView,
+    UICollectionViewCell, UICollectionViewCompositionalLayout, UICollectionViewDelegate,
+    UICollectionViewDiffableDataSource, UICollectionViewLayoutAttributes, UICollectionViewListCell,
+    UIColor, UIContentSizeCategoryIsAccessibilityCategory, UIImage, UIListContentConfiguration,
+    UIResponder, UIScrollView, UIScrollViewDelegate, UITraitCollection, UITraitEnvironment,
+    UIUserInterfaceLayoutDirection, UIView,
 };
 
 use crate::controls::form::{Disclosure, FormRow, FormSection, NativeForm, RowHandler, RowKind};
@@ -40,17 +49,31 @@ use crate::controls::{native_popup, native_secure_field, native_switch, native_t
 use crate::core::element::ComposedElement;
 use crate::core::theme::SystemColor;
 use crate::core::value::{element_key, hash_of};
+use crate::platform::ios::form_layout::{self, Margins, Placement};
 use crate::platform::ios::host::{Layer, NativeHost, defer};
+use crate::platform::ios::system::color::from_uicolor;
 use crate::platform::ios::system::tokens::ui_system_color;
-use crate::platform::ios::uikit::guarded;
+use crate::platform::ios::uikit::{fitting_size_keyed, gpui_view, guard};
 
 thread_local! {
-    static IN_ROW: Cell<bool> = const { Cell::new(false) };
+    static IN_ROW: Cell<Option<Placement>> = const { Cell::new(None) };
 }
 
 /// Whether a control is being realized inside a form row, where a button is plain tinted text.
 pub(crate) fn in_form_row() -> bool {
+    IN_ROW.get().is_some()
+}
+
+/// Where the form row a control is being realized in places it, if it is in one.
+pub(crate) fn form_row_placement() -> Option<Placement> {
     IN_ROW.get()
+}
+
+fn in_row<R>(placement: Placement, run: impl FnOnce() -> R) -> R {
+    let previous = IN_ROW.replace(Some(placement));
+    let result = run();
+    IN_ROW.set(previous);
+    result
 }
 
 type Activate = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -74,8 +97,17 @@ struct Row {
     activate: Option<Activate>,
 }
 
+/// How a row's control is laid into its cell this frame.
+#[derive(Copy, Clone, PartialEq)]
+struct Laid {
+    size: (f64, f64),
+    placement: Placement,
+    /// GPUI draws it: the cell is clear over its frame.
+    drawn: bool,
+}
+
 impl Row {
-    fn look(&self, control: Option<(f64, f64)>) -> u64 {
+    fn look(&self, control: Option<Laid>) -> u64 {
         hash_of((
             &self.title,
             &self.subtitle,
@@ -85,7 +117,14 @@ impl Row {
             self.depth,
             self.disclosure,
             self.activate.is_some(),
-            control.map(|(w, h)| (w.to_bits(), h.to_bits())),
+            control.map(|laid| {
+                (
+                    laid.size.0.to_bits(),
+                    laid.size.1.to_bits(),
+                    laid.placement,
+                    laid.drawn,
+                )
+            }),
         ))
     }
 }
@@ -97,18 +136,67 @@ struct SectionLook {
     rows: Vec<String>,
 }
 
+/// What the cells report back to GPUI as they lay out.
+#[derive(Default)]
+struct Metrics {
+    /// A row's width between its layout margins.
+    room: Cell<f64>,
+    cx: RefCell<Option<AsyncWindowContext>>,
+}
+
+impl Metrics {
+    fn report_room(&self, room: f64) {
+        if (self.room.replace(room) - room).abs() > 0.5 {
+            if let Some(cx) = self.cx.borrow().as_ref() {
+                defer(cx, |window, _| window.refresh());
+            }
+        }
+    }
+}
+
 /// A form's rows, sections and controls, shared by the GPUI element and UIKit's callbacks.
 #[derive(Default)]
 struct Model {
     sections: Vec<SectionLook>,
     rows: HashMap<String, Row>,
-    /// Each row's control container and its size, by row id: a reused cell takes the
+    /// Each row's control container and how it is laid, by row id: a reused cell takes the
     /// container of the row it now shows.
-    containers: HashMap<String, (Retained<UIView>, Cell<(f64, f64)>)>,
+    containers: HashMap<String, (Retained<UIView>, Laid)>,
     suffixes: HashMap<String, Retained<UIView>>,
     looks: HashMap<String, u64>,
     section_looks: Vec<u64>,
     cx: Option<AsyncWindowContext>,
+    native: Option<gpui_ios::NativeWindow>,
+    /// Rows whose control painted no hosted view last frame: GPUI draws them.
+    drawn: HashSet<String>,
+    /// What UIKit was last handed, hashed.
+    digest: Option<u64>,
+    /// Where each row's control lay within its room last frame.
+    offsets: HashMap<String, Point<Pixels>>,
+}
+
+/// Everything about `sections` that UIKit shows, so an unchanged frame is skipped whole.
+fn form_digest(sections: &[Prepared], laid: &HashMap<String, Laid>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for prepared in sections {
+        prepared.id.hash(&mut hasher);
+        prepared.section.title.hash(&mut hasher);
+        prepared.section.description.hash(&mut hasher);
+        for (id, row) in &prepared.rows {
+            id.hash(&mut hasher);
+            row.look(laid.get(id).copied()).hash(&mut hasher);
+        }
+    }
+    // A map's order changes from frame to frame: the headers are summed, not chained.
+    let headers =
+        laid.iter()
+            .filter(|(id, _)| id.ends_with("/header"))
+            .fold(0u64, |sum, (id, laid)| {
+                sum.wrapping_add(hash_of((id, laid.size.0.to_bits(), laid.size.1.to_bits())))
+            });
+    headers.hash(&mut hasher);
+    hasher.finish()
 }
 
 impl ComposedElement for NativeForm {
@@ -119,20 +207,34 @@ impl ComposedElement for NativeForm {
             controls: Vec::new(),
         };
         let mut seen = HashSet::new();
+        let accessibility = accessibility_size(&gpui_view(window).traitCollection());
         for (index, mut section) in std::mem::take(&mut self.sections).into_iter().enumerate() {
             let id = format!("section-{index}");
             let mut rows = Vec::new();
             for row in std::mem::take(&mut section.rows) {
-                flatten(row, 0, &mut seen, &mut rows, &mut list.controls, window, cx);
+                flatten(
+                    row,
+                    0,
+                    accessibility,
+                    &mut seen,
+                    &mut rows,
+                    &mut list.controls,
+                    window,
+                    cx,
+                );
             }
             if let Some(suffix) = section.header_suffix.take() {
                 list.controls.push(Control {
                     key: format!("{id}/header"),
                     element: suffix,
-                    width: None,
                     title: SharedString::default(),
+                    header: true,
+                    extent: Rc::default(),
+                    placement: Placement::Trailing,
                     origin: Point::default(),
                     size: gpui::Size::default(),
+                    hole: None,
+                    offset: Point::default(),
                 });
             }
             list.sections.push(Prepared { id, section, rows });
@@ -151,17 +253,26 @@ struct Prepared {
 struct Control {
     key: String,
     element: AnyElement,
-    /// A field takes this share of the row; other controls their own size.
-    width: Option<f32>,
-    /// The row's title, which the control's share of the row leaves room for.
+    /// The row's title, which the control's room leaves space for.
     title: SharedString,
+    /// A section header's suffix, which sits beside the header's own title.
+    header: bool,
+    /// Where the control itself lies in its room, once laid out.
+    extent: Rc<Cell<Bounds<Pixels>>>,
+    placement: Placement,
     origin: Point<Pixels>,
     size: gpui::Size<Pixels>,
+    /// Its container's frame in the window, while GPUI draws it.
+    hole: Option<Bounds<Pixels>>,
+    /// Where the control lies from `origin`: the container starts there.
+    offset: Point<Pixels>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn flatten(
     row: FormRow,
     depth: usize,
+    accessibility: bool,
     seen: &mut HashSet<String>,
     out: &mut Vec<(String, Row)>,
     controls: &mut Vec<Control>,
@@ -187,7 +298,7 @@ fn flatten(
     } else {
         Tone::Label
     };
-    let mut control: Option<(AnyElement, Option<f32>)> = None;
+    let mut control: Option<AnyElement> = None;
     let mut activate: Option<Activate> = None;
     let mut disclosure = false;
     let mut disclosed = Vec::new();
@@ -196,38 +307,34 @@ fn flatten(
             control: element,
             on_activate,
         } => {
-            // A composed control gets a definite share of the row to lay its parts out in.
-            let share = Some(if title.is_empty() { 1. } else { 0.6 });
-            control = element.map(|element| (element, share));
+            control = element;
             if let Some(handler) = on_activate {
                 activate = Some(Rc::new(move |window, cx| handler(&(), window, cx)));
                 disclosure = true;
             }
         }
         RowKind::Switch { on, on_change } => {
-            control = Some((
+            control = Some(
                 native_switch("switch", on)
                     .enabled(enabled)
                     .accessible_label(title.clone())
                     .on_change(move |on, window, cx| on_change(on, window, cx))
                     .into_any_element(),
-                None,
-            ));
+            );
         }
         RowKind::Popup {
             items,
             selected,
             on_change,
         } => {
-            control = Some((
+            control = Some(
                 native_popup("popup", selected)
                     .items(items.iter().map(|item| item.to_string()))
                     .enabled(enabled)
                     .accessible_label(title.clone())
                     .on_change(move |index, window, cx| on_change(index, window, cx))
                     .into_any_element(),
-                None,
-            ));
+            );
         }
         RowKind::Entry {
             text,
@@ -239,7 +346,7 @@ fn flatten(
             } else {
                 native_text_field("field", &text)
             };
-            control = Some((
+            control = Some(
                 field
                     .placeholder(title.clone())
                     .borderless()
@@ -247,8 +354,7 @@ fn flatten(
                     .enabled(enabled)
                     .on_change(move |text, window, cx| on_change(text, window, cx))
                     .into_any_element(),
-                Some(0.55),
-            ));
+            );
         }
         RowKind::Expander {
             rows,
@@ -276,18 +382,31 @@ fn flatten(
             activate = Some(Rc::new(move |window, cx| on_click(&(), window, cx)));
         }
     }
-    if let Some((element, width)) = control {
+    if let Some(element) = control {
+        let placement = form_layout::placement(!title.is_empty(), accessibility);
+        let extent = Rc::new(Cell::new(Bounds::default()));
         controls.push(Control {
             key: key.clone(),
+            // Laid out across the row's room: a control of its own size keeps it, anything else
+            // (a field, a composed row) takes the room. The cell then places what it took.
             element: div()
                 .id(ElementId::Name(key.clone().into()))
-                .when(width.is_some(), |this| this.w_full())
-                .child(element)
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(Extent {
+                    child: element,
+                    bounds: extent.clone(),
+                })
                 .into_any_element(),
-            width,
+            extent,
             title: title.clone(),
+            header: false,
+            placement,
             origin: Point::default(),
             size: gpui::Size::default(),
+            hole: None,
+            offset: Point::default(),
         });
     }
     out.push((
@@ -304,7 +423,79 @@ fn flatten(
         },
     ));
     for row in disclosed {
-        flatten(row, depth + 1, seen, out, controls, window, cx);
+        flatten(
+            row,
+            depth + 1,
+            accessibility,
+            seen,
+            out,
+            controls,
+            window,
+            cx,
+        );
+    }
+}
+
+/// Records where its child is laid out, and is otherwise its child.
+struct Extent {
+    child: AnyElement,
+    bounds: Rc<Cell<Bounds<Pixels>>>,
+}
+
+impl IntoElement for Extent {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Extent {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.bounds.set(bounds);
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
     }
 }
 
@@ -320,6 +511,13 @@ impl IntoElement for FormList {
     fn into_element(self) -> Self {
         self
     }
+}
+
+/// What the element keeps between frames: where it started, and the list it realized.
+#[derive(Default)]
+struct Held {
+    top: Pixels,
+    list: Option<Retained<List>>,
 }
 
 /// The list fills what is left of the window below where it starts, so a page scroll around it
@@ -345,9 +543,9 @@ impl Element for FormList {
     ) -> (LayoutId, ()) {
         let viewport = window.viewport_size().height;
         let top = id.map_or(px(0.), |id| {
-            window.with_element_state::<Pixels, _>(id, |top, _| {
-                let top = top.unwrap_or_default();
-                (top, top)
+            window.with_element_state::<Held, _>(id, |held, _| {
+                let held = held.unwrap_or_default();
+                (held.top, held)
             })
         });
         let style = Style {
@@ -359,35 +557,69 @@ impl Element for FormList {
 
     fn prepaint(
         &mut self,
-        _: Option<&GlobalElementId>,
+        id: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _: &mut (),
         window: &mut Window,
         cx: &mut App,
     ) {
-        let width = bounds.size.width;
-        IN_ROW.set(true);
+        let list = id.and_then(|id| {
+            window.with_element_state::<Held, _>(id, |held, _| {
+                let held = held.unwrap_or_default();
+                (held.list.clone(), held)
+            })
+        });
+        let reported = list
+            .as_ref()
+            .map_or(0., |list| list.ivars().metrics.room.get());
+        let inside = if reported > 0. {
+            reported
+        } else {
+            f64::from(bounds.size.width) - ROW_MARGINS
+        };
         window.with_content_mask(Some(ContentMask::default()), |window| {
             for control in &mut self.controls {
-                // A composed control takes the row's width inside its margins, less its title.
-                let inside = width - px(ROW_MARGINS);
-                let available = match control.width {
-                    Some(_) if control.title.is_empty() => AvailableSpace::Definite(inside),
-                    Some(_) => AvailableSpace::Definite(
-                        (inside - title_width(&control.title)).max(px(80.)),
-                    ),
-                    None => AvailableSpace::MaxContent,
-                };
-                control.size = control.element.layout_as_root(
-                    gpui::size(available, AvailableSpace::MinContent),
-                    window,
-                    cx,
-                );
-                control.element.prepaint_at(control.origin, window, cx);
+                let room = (!control.header).then(|| {
+                    px(
+                        form_layout::room(control.placement, inside, title_width(&control.title))
+                            as f32,
+                    )
+                });
+                control.hole = list
+                    .as_ref()
+                    .and_then(|list| list.live_frame(&control.key, window));
+                let offset = list
+                    .as_ref()
+                    .and_then(|list| {
+                        list.ivars()
+                            .model
+                            .borrow()
+                            .offsets
+                            .get(&control.key)
+                            .copied()
+                    })
+                    .unwrap_or_default();
+                control.origin = control
+                    .hole
+                    .map(|hole| hole.origin - offset)
+                    .unwrap_or_default();
+                let width = room.map_or(AvailableSpace::MaxContent, AvailableSpace::Definite);
+                in_row(control.placement, || {
+                    control.size = control.element.layout_as_root(
+                        gpui::size(width, AvailableSpace::MinContent),
+                        window,
+                        cx,
+                    );
+                    control.element.prepaint_at(control.origin, window, cx);
+                });
+                if !control.header {
+                    let extent = control.extent.get();
+                    control.offset = extent.origin - control.origin;
+                    control.size = extent.size;
+                }
             }
         });
-        IN_ROW.set(false);
     }
 
     fn paint(
@@ -400,98 +632,235 @@ impl Element for FormList {
         window: &mut Window,
         cx: &mut App,
     ) {
-        if let Some(id) = id {
-            let top = bounds.origin.y;
-            let moved =
-                window.with_element_state::<Pixels, _>(id, |held, _| (held != Some(top), top));
-            if moved {
-                window.refresh();
-            }
-        }
-        crate::platform::ios::scroll::yield_to_inner();
         let host = NativeHost::get(window, cx);
-        let mask = window.content_mask().bounds;
+        // The list runs to the window's bottom edge, under the home indicator, as a page's list
+        // does: its own content insets keep the last row clear of it, not a clip.
+        let mut mask = window.content_mask().bounds;
+        mask.size.height = mask
+            .size
+            .height
+            .max(window.viewport_size().height - mask.origin.y);
         let list = host.place(element_key(id), Layer::Above, bounds, mask, |mtm, _| {
             List::new(mtm)
         });
+        if let Some(id) = id {
+            let top = bounds.origin.y;
+            let moved = window.with_element_state::<Held, _>(id, |held, _| {
+                let moved = held.as_ref().is_none_or(|held| held.top != top);
+                (
+                    moved,
+                    Held {
+                        top,
+                        list: Some(list.clone()),
+                    },
+                )
+            });
+            if moved {
+                redraw(window, cx);
+            }
+        }
+        crate::platform::ios::scroll::yield_to_inner();
         let model = list.ivars().model.clone();
-        model.borrow_mut().cx = Some(window.to_async(cx));
+        {
+            let mut model = model.borrow_mut();
+            model.cx = Some(window.to_async(cx));
+            if model.native.is_none() {
+                model.native = gpui_ios::NativeWindow::from_window_handle(window);
+            }
+        }
+        list.ivars().metrics.cx.replace(Some(window.to_async(cx)));
         let mtm = MainThreadMarker::from(&*list);
 
+        let drawn_before = model.borrow().drawn.clone();
+        let colors = (!drawn_before.is_empty()).then(|| list.fills());
+        list.set_clear(colors.is_some());
+        if let Some((page, _)) = colors {
+            window.paint_quad(fill(bounds, page));
+        }
+
         // Controls first, so every cell UIKit configures finds its row's container ready.
-        let mut sizes = HashMap::new();
-        IN_ROW.set(true);
-        window.with_content_mask(Some(ContentMask::default()), |window| {
-            for control in &mut self.controls {
-                let container = {
-                    let mut model = model.borrow_mut();
-                    if control.key.ends_with("/header") {
-                        model
-                            .suffixes
-                            .entry(control.key.clone())
-                            .or_insert_with(|| container_view(mtm))
-                            .clone()
-                    } else {
-                        model
-                            .containers
-                            .entry(control.key.clone())
-                            .or_insert_with(|| (container_view(mtm), Cell::new((0., 0.))))
-                            .0
-                            .clone()
-                    }
-                };
-                let laid = Bounds {
-                    origin: control.origin,
-                    size: control.size,
-                };
-                let size = CGSize::new(
-                    f64::from(laid.size.width).ceil(),
-                    f64::from(laid.size.height).ceil(),
-                );
-                // The cell places the container; only its size is the row's to set.
-                let mut frame = container.frame();
-                if frame.size != size {
-                    frame.size = size;
-                    container.setFrame(frame);
+        let mut laid = HashMap::new();
+        let mut drawn = HashSet::new();
+        let mut drew_any = false;
+        for control in &mut self.controls {
+            let header = control.header;
+            let container = {
+                let mut model = model.borrow_mut();
+                if header {
+                    model
+                        .suffixes
+                        .entry(control.key.clone())
+                        .or_insert_with(|| container_view(mtm))
+                        .clone()
+                } else {
+                    model
+                        .containers
+                        .entry(control.key.clone())
+                        .or_insert_with(|| {
+                            (
+                                container_view(mtm),
+                                Laid {
+                                    size: (0., 0.),
+                                    placement: Placement::Trailing,
+                                    drawn: false,
+                                },
+                            )
+                        })
+                        .0
+                        .clone()
                 }
-                sizes.insert(control.key.clone(), (size.width, size.height));
-                NativeHost::within(&container, control.origin, || {
-                    control.element.paint(window, cx)
-                });
+            };
+            let size = CGSize::new(
+                f64::from(control.size.width).ceil(),
+                f64::from(control.size.height).ceil(),
+            );
+            // The cell places the container; only its size is the row's to set.
+            let mut frame = container.frame();
+            if frame.size != size {
+                frame.size = size;
+                container.setFrame(frame);
             }
-        });
-        IN_ROW.set(false);
-        list.apply(std::mem::take(&mut self.sections), sizes);
+            let was_drawn = drawn_before.contains(&control.key);
+            let shown = was_drawn && container.window().is_some();
+            let at = control.origin + control.offset;
+            // The container's own frame, on the pixel grid the cell's fill is cut on.
+            let hole = control
+                .hole
+                .unwrap_or(Bounds {
+                    origin: at,
+                    size: control.size,
+                })
+                .intersect(&bounds);
+            let content = if shown {
+                if let Some((_, card)) = colors {
+                    window.paint_quad(fill(hole, card));
+                }
+                // GPUI cannot draw past the mask around the list (a scroll's safe area): there
+                // the cell keeps its own fill.
+                let drawable = hole.intersect(&window.content_mask().bounds);
+                cut_hole(&container, drawable, &gpui_view(window));
+                drew_any = true;
+                ContentMask { bounds: hole }
+            } else {
+                ContentMask::default()
+            };
+            let placed = window.with_content_mask(Some(content), |window| {
+                in_row(control.placement, || {
+                    NativeHost::within(&container, at, || control.element.paint(window, cx))
+                })
+            });
+            let rect = |bounds: Bounds<Pixels>| {
+                (
+                    f64::from(bounds.origin.x),
+                    f64::from(bounds.origin.y),
+                    f64::from(bounds.size.width),
+                    f64::from(bounds.size.height),
+                )
+            };
+            let extent = Bounds {
+                origin: Point::default(),
+                size: control.size,
+            };
+            let is_drawn = !header && !form_layout::covers(placed.map(rect), rect(extent));
+            if is_drawn {
+                drawn.insert(control.key.clone());
+            }
+            if is_drawn != was_drawn {
+                redraw(window, cx);
+            }
+            laid.insert(
+                control.key.clone(),
+                Laid {
+                    size: (size.width, size.height),
+                    placement: control.placement,
+                    drawn: is_drawn,
+                },
+            );
+        }
+        {
+            let mut model = model.borrow_mut();
+            model.drawn = drawn;
+            model.offsets = self
+                .controls
+                .iter()
+                .map(|control| (control.key.clone(), control.offset))
+                .collect();
+            if drew_any {
+                if let Some(native) = &model.native {
+                    native.sync_next_present();
+                }
+            }
+        }
+        list.apply(std::mem::take(&mut self.sections), laid);
     }
 }
 
-/// How wide UIKit sets `title` in a row, with the gap it keeps before an accessory.
-fn title_width(title: &str) -> Pixels {
+/// Opens the fill of the cell holding `container` over `hole`, in GPUI's view.
+fn cut_hole(container: &UIView, hole: Bounds<Pixels>, root: &UIView) {
+    let Some(content) = container.superview() else {
+        return;
+    };
+    let Some(cell) = content
+        .superview()
+        .and_then(|cell| cell.downcast::<FormCell>().ok())
+    else {
+        return;
+    };
+    let rect = CGRect::new(
+        CGPoint::new(hole.origin.x.into(), hole.origin.y.into()),
+        CGSize::new(
+            f64::from(hole.size.width).max(0.),
+            f64::from(hole.size.height).max(0.),
+        ),
+    );
+    cell.set_hole(Some(content.convertRect_fromView(rect, Some(root))));
+}
+
+/// Asks for another frame from paint, where `Window::refresh` does nothing.
+fn redraw(window: &Window, cx: &App) {
+    defer(&window.to_async(cx), |window, _| window.refresh());
+}
+
+fn accessibility_size(traits: &UITraitCollection) -> bool {
+    // SAFETY: reading a trait collection's content size category, a UIKit string constant.
+    let category = unsafe { traits.preferredContentSizeCategory() };
+    UIContentSizeCategoryIsAccessibilityCategory(&category)
+}
+
+/// How wide UIKit sets `title` in a row, measured once per title and text size.
+fn title_width(title: &str) -> f64 {
     if title.is_empty() {
-        return px(0.);
+        return 0.;
     }
-    let Some(mtm) = MainThreadMarker::new() else {
-        return px(0.);
-    };
-    let label = objc2_ui_kit::UILabel::new(mtm);
-    // SAFETY: the body font, which the label copies.
-    unsafe {
-        label.setFont(Some(&objc2_ui_kit::UIFont::preferredFontForTextStyle(
-            objc2_ui_kit::UIFontTextStyleBody,
-        )))
-    };
-    label.setText(Some(&NSString::from_str(title)));
-    let fits = label.sizeThatFits(CGSize::new(f64::MAX, f64::MAX));
-    px(fits.width.ceil() as f32 + 16.)
+    fitting_size_keyed("NGFormTitle", hash_of(title), |mtm| {
+        let label = objc2_ui_kit::UILabel::new(mtm);
+        // SAFETY: the body font, which the label copies.
+        unsafe {
+            label.setFont(Some(&objc2_ui_kit::UIFont::preferredFontForTextStyle(
+                objc2_ui_kit::UIFontTextStyleBody,
+            )))
+        };
+        label.setText(Some(&NSString::from_str(title)));
+        label.sizeThatFits(CGSize::new(f64::MAX, f64::MAX))
+    })
+    .width
+    .ceil()
 }
 
 fn container_view(mtm: MainThreadMarker) -> Retained<UIView> {
     UIView::initWithFrame(UIView::alloc(mtm), CGRect::ZERO)
 }
 
+/// Settings' resolved colors under `traits`: the page behind the cards, and a card.
+fn resolved(color: Retained<UIColor>, traits: &UITraitCollection) -> Hsla {
+    from_uicolor(&color.resolvedColorWithTraitCollection(traits)).unwrap_or_default()
+}
+
 struct ListIvars {
     model: Rc<RefCell<Model>>,
+    metrics: Rc<Metrics>,
     source: RefCell<Option<Retained<UICollectionViewDiffableDataSource<NSString, NSString>>>>,
+    clear: Cell<bool>,
 }
 
 define_class!(
@@ -509,42 +878,43 @@ define_class!(
 
     unsafe impl NSObjectProtocol for List {}
 
-    unsafe impl UIScrollViewDelegate for List {}
+    unsafe impl UIScrollViewDelegate for List {
+        #[unsafe(method(scrollViewDidScroll:))]
+        fn did_scroll(&self, _: &UIScrollView) {
+            guard(|| self.follow());
+        }
+    }
 
     unsafe impl UICollectionViewDelegate for List {
         #[unsafe(method(collectionView:shouldHighlightItemAtIndexPath:))]
         fn should_highlight(&self, _: &UICollectionView, path: &NSIndexPath) -> bool {
-            guarded(
-                || false,
-                || {
-                    self.row_at(path, |row| row.activate.is_some())
-                        .unwrap_or(false)
-                },
-            )
+            guard(|| {
+                self.row_at(path, |row| row.activate.is_some())
+                    .unwrap_or(false)
+            })
         }
 
         #[unsafe(method(collectionView:didSelectItemAtIndexPath:))]
         fn did_select(&self, view: &UICollectionView, path: &NSIndexPath) {
-            guarded(
-                || (),
-                || {
-                    view.deselectItemAtIndexPath_animated(path, true);
-                    let activate = self.row_at(path, |row| row.activate.clone()).flatten();
-                    let cx = self.ivars().model.borrow().cx.clone();
-                    if let (Some(activate), Some(cx)) = (activate, cx) {
-                        defer(&cx, move |window, cx| activate(window, cx));
-                    }
-                },
-            )
+            guard(|| {
+                view.deselectItemAtIndexPath_animated(path, true);
+                let activate = self.row_at(path, |row| row.activate.clone()).flatten();
+                let cx = self.ivars().model.borrow().cx.clone();
+                if let (Some(activate), Some(cx)) = (activate, cx) {
+                    defer(&cx, move |window, cx| activate(window, cx));
+                }
+            })
         }
     }
 );
 
 const ROW: &str = "row";
+const CARD_MARGIN: f64 = 20.;
 /// Marks a control container laid straight into a cell's content view.
-const WHOLE_ROW: isize = 0x4E47;
-/// The inset-grouped list's card margins and a cell's layout margins, both sides.
-const ROW_MARGINS: f32 = 2. * (16. + 20.);
+const HOSTED: isize = 0x4E47;
+/// The inset-grouped list's card margins and a cell's layout margins, both sides: the room a
+/// row has until its cells report their own.
+const ROW_MARGINS: f64 = 2. * (20. + 16.);
 const HEADER: &str = "header";
 const FOOTER: &str = "footer";
 
@@ -556,20 +926,25 @@ impl List {
         );
         configuration.setHeaderMode(UICollectionLayoutListHeaderMode::Supplementary);
         configuration.setFooterMode(UICollectionLayoutListFooterMode::Supplementary);
+        // The page color is a background view, so a list with GPUI-drawn rows can hide it.
+        configuration.setBackgroundColor(Some(&UIColor::clearColor()));
         let layout =
             UICollectionViewCompositionalLayout::layoutWithListConfiguration(&configuration);
         let this = Self::alloc(mtm).set_ivars(ListIvars {
             model: Rc::new(RefCell::new(Model::default())),
+            metrics: Rc::new(Metrics::default()),
             source: RefCell::new(None),
+            clear: Cell::new(false),
         });
         // SAFETY: UICollectionView's designated initializer, with a list layout.
         let this: Retained<Self> = unsafe {
             msg_send![super(this), initWithFrame: CGRect::ZERO, collectionViewLayout: &*layout]
         };
-        // SAFETY: registering UIKit's own list cell class under fixed identifiers.
+        // SAFETY: registering UIKit's own list cell class, and its subclass for rows, under
+        // fixed identifiers.
         unsafe {
             this.registerClass_forCellWithReuseIdentifier(
-                Some(UICollectionViewListCell::class()),
+                Some(FormCell::class()),
                 &NSString::from_str(ROW),
             );
             for (kind, name) in [
@@ -583,17 +958,27 @@ impl List {
                 );
             }
         }
+        let page = UIView::initWithFrame(UIView::alloc(mtm), CGRect::ZERO);
+        page.setBackgroundColor(Some(&UIColor::systemGroupedBackgroundColor()));
+        this.setBackgroundView(Some(&page));
+        this.setBackgroundColor(Some(&UIColor::clearColor()));
         this.setScrollsToTop(true);
+        // Settings keeps its cards 20 pt from the screen's edges, where a bare list would use 16.
+        let mut margins = this.directionalLayoutMargins();
+        margins.leading = CARD_MARGIN;
+        margins.trailing = CARD_MARGIN;
+        this.setDirectionalLayoutMargins(margins);
         this.setKeyboardDismissMode(objc2_ui_kit::UIScrollViewKeyboardDismissMode::Interactive);
         // SAFETY: the list is its own delegate and outlives being one.
         unsafe { this.setDelegate(Some(ProtocolObject::from_ref(&*this))) };
 
         let model = Rc::downgrade(&this.ivars().model);
+        let metrics = Rc::downgrade(&this.ivars().metrics);
         let cells = RcBlock::new(
             move |view: NonNull<UICollectionView>,
                   path: NonNull<NSIndexPath>,
                   item: NonNull<AnyObject>| {
-                guarded(std::ptr::null_mut, || {
+                guard(|| {
                     // SAFETY: UIKit passes its live collection view, index path and item.
                     let (view, path, item) =
                         unsafe { (view.as_ref(), path.as_ref(), item.as_ref()) };
@@ -601,12 +986,12 @@ impl List {
                         &NSString::from_str(ROW),
                         path,
                     );
-                    if let (Some(model), Some(id), Some(list_cell)) = (
+                    if let (Some(model), Some(id), Some(form_cell)) = (
                         model.upgrade(),
                         item.downcast_ref::<NSString>(),
-                        cell.downcast_ref::<UICollectionViewListCell>(),
+                        cell.downcast_ref::<FormCell>(),
                     ) {
-                        configure_row(list_cell, &model.borrow(), &id.to_string());
+                        configure_row(form_cell, &model.borrow(), &id.to_string(), &metrics);
                     }
                     Retained::autorelease_return(cell)
                 })
@@ -625,7 +1010,7 @@ impl List {
             move |view: NonNull<UICollectionView>,
                   kind: NonNull<NSString>,
                   path: NonNull<NSIndexPath>| {
-                guarded(std::ptr::null_mut, || {
+                guard(|| {
                     // SAFETY: UIKit passes its live collection view, the kind and an index path.
                     let (view, kind, path) =
                         unsafe { (view.as_ref(), kind.as_ref(), path.as_ref()) };
@@ -666,10 +1051,76 @@ impl List {
         model.rows.get(&id.to_string()).map(read)
     }
 
+    /// Where GPUI draws the row's control: its container's frame in GPUI's view, while the row
+    /// is GPUI's to draw and its cell is on screen.
+    fn live_frame(&self, key: &str, window: &Window) -> Option<Bounds<Pixels>> {
+        let model = self.ivars().model.borrow();
+        if !model.drawn.contains(key) {
+            return None;
+        }
+        let (container, _) = model.containers.get(key)?;
+        container.window()?;
+        let frame = container.convertRect_toView(container.bounds(), Some(&gpui_view(window)));
+        Some(Bounds {
+            origin: gpui::point(px(frame.origin.x as f32), px(frame.origin.y as f32)),
+            size: gpui::size(px(frame.size.width as f32), px(frame.size.height as f32)),
+        })
+    }
+
+    /// The page and card colors, resolved as the list resolves its own.
+    fn fills(&self) -> (Hsla, Hsla) {
+        let traits = self.traitCollection();
+        (
+            resolved(UIColor::systemGroupedBackgroundColor(), &traits),
+            resolved(UIColor::secondarySystemGroupedBackgroundColor(), &traits),
+        )
+    }
+
+    /// A list with GPUI-drawn rows shows GPUI through its own background, which GPUI paints.
+    fn set_clear(&self, clear: bool) {
+        if self.ivars().clear.replace(clear) == clear {
+            return;
+        }
+        if let Some(page) = self.backgroundView() {
+            page.setHidden(clear);
+        }
+    }
+
+    /// The list scrolled: GPUI-drawn rows follow their cells in this same transaction.
+    fn follow(&self) {
+        let (cx, native) = {
+            let model = self.ivars().model.borrow();
+            if model.drawn.is_empty() {
+                return;
+            }
+            (model.cx.clone(), model.native.clone())
+        };
+        let Some(mut cx) = cx else {
+            return;
+        };
+        if cx.update(|window, _| window.refresh()).is_ok() {
+            if let Some(native) = native {
+                native.draw_now();
+            }
+        } else {
+            defer(&cx, |window, _| window.refresh());
+        }
+    }
+
     /// Hands UIKit the new rows: a new snapshot when rows or sections come or go, otherwise
     /// only the rows and sections whose look changed are configured again.
-    fn apply(&self, sections: Vec<Prepared>, sizes: HashMap<String, (f64, f64)>) {
+    fn apply(&self, sections: Vec<Prepared>, laid: HashMap<String, Laid>) {
         let mut model = self.ivars().model.borrow_mut();
+        // Most frames change nothing UIKit shows: the rows' handlers are new, nothing else.
+        let digest = form_digest(&sections, &laid);
+        if model.digest == Some(digest) {
+            model.rows = sections
+                .into_iter()
+                .flat_map(|prepared| prepared.rows)
+                .collect();
+            return;
+        }
+        model.digest = Some(digest);
         let structure = |sections: &[SectionLook]| {
             sections
                 .iter()
@@ -684,15 +1135,17 @@ impl List {
         for prepared in sections {
             let mut ids = Vec::new();
             for (id, row) in prepared.rows {
-                looks.insert(id.clone(), row.look(sizes.get(&id).copied()));
+                looks.insert(id.clone(), row.look(laid.get(&id).copied()));
                 ids.push(id.clone());
                 rows.insert(id, row);
             }
-            let header_size = sizes.get(&format!("{}/header", prepared.id)).copied();
+            let header = laid
+                .get(&format!("{}/header", prepared.id))
+                .map(|laid| (laid.size.0.to_bits(), laid.size.1.to_bits()));
             section_looks.push(hash_of((
                 &prepared.section.title,
                 &prepared.section.description,
-                header_size.map(|(w, h)| (w.to_bits(), h.to_bits())),
+                header,
             )));
             new_sections.push(SectionLook {
                 id: prepared.id,
@@ -721,6 +1174,11 @@ impl List {
             containers, rows, ..
         } = &mut *model;
         containers.retain(|id, _| rows.contains_key(id));
+        for (id, held) in containers.iter_mut() {
+            if let Some(laid) = laid.get(id) {
+                held.1 = *laid;
+            }
+        }
         drop(model);
         let Some(source) = self.ivars().source.borrow().clone() else {
             return;
@@ -777,7 +1235,188 @@ impl List {
     }
 }
 
-fn configure_row(cell: &UICollectionViewListCell, model: &Model, id: &str) {
+/// The control a cell lays out, and how.
+struct Hosted {
+    container: Retained<UIView>,
+    laid: Laid,
+    /// The margin under a stacked row's title, before the control's room was added to it.
+    text_bottom: f64,
+    metrics: Weak<Metrics>,
+}
+
+#[derive(Default)]
+struct CellIvars {
+    hosted: RefCell<Option<Hosted>>,
+    /// The card's fill around a GPUI-drawn control, while the row has one.
+    fill: RefCell<Option<Retained<UIView>>>,
+}
+
+define_class!(
+    /// A list cell that lays its row's control out as UIKit lays out a value.
+    #[unsafe(super(
+        UICollectionViewListCell,
+        UICollectionViewCell,
+        UICollectionReusableView,
+        UIView,
+        UIResponder,
+        NSObject
+    ))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "NGFormCell"]
+    #[ivars = CellIvars]
+    struct FormCell;
+
+    impl FormCell {
+        /// UIKit makes reused cells itself, through this initializer.
+        #[unsafe(method_id(initWithFrame:))]
+        fn init_with_frame(this: Allocated<Self>, frame: CGRect) -> Retained<Self> {
+            let this = this.set_ivars(CellIvars::default());
+            // SAFETY: UICollectionViewCell's designated initializer, with UIKit's own frame.
+            unsafe { msg_send![super(this), initWithFrame: frame] }
+        }
+
+        #[unsafe(method(layoutSubviews))]
+        fn layout_subviews(&self) {
+            // SAFETY: UIKit's own layout pass runs first, as overrides of it must.
+            let _: () = unsafe { msg_send![super(self), layoutSubviews] };
+            guard(|| self.lay_control());
+        }
+
+        #[unsafe(method_id(preferredLayoutAttributesFittingAttributes:))]
+        fn preferred_attributes(
+            &self,
+            attributes: &UICollectionViewLayoutAttributes,
+        ) -> Retained<UICollectionViewLayoutAttributes> {
+            // SAFETY: forwards UIKit's own argument to the superclass, which returns attributes.
+            let fitted: Retained<UICollectionViewLayoutAttributes> = unsafe {
+                msg_send![super(self), preferredLayoutAttributesFittingAttributes: attributes]
+            };
+            guard(|| {
+                    if let Some(hosted) = self.ivars().hosted.borrow().as_ref() {
+                        let mut size = fitted.size();
+                        let height = form_layout::row_height(
+                            hosted.laid.placement,
+                            size.height,
+                            hosted.laid.size.1,
+                        );
+                        if height > size.height {
+                            size.height = height.ceil();
+                            fitted.setSize(size);
+                        }
+                    }
+                },
+            );
+            fitted
+        }
+    }
+);
+
+impl FormCell {
+    fn lay_control(&self) {
+        let held = self.ivars().hosted.borrow();
+        let Some(hosted) = held.as_ref() else {
+            return;
+        };
+        let content = self.contentView();
+        if !hosted
+            .container
+            .superview()
+            .is_some_and(|parent| std::ptr::eq(&*parent, &*content))
+        {
+            return;
+        }
+        let insets: NSDirectionalEdgeInsets = self.directionalLayoutMargins();
+        let margins = Margins {
+            top: insets.top,
+            leading: insets.leading,
+            bottom: insets.bottom,
+            trailing: insets.trailing,
+        };
+        let bounds = content.bounds();
+        let right_to_left = self.effectiveUserInterfaceLayoutDirection()
+            == UIUserInterfaceLayoutDirection::RightToLeft;
+        let frame = form_layout::control_frame(
+            hosted.laid.placement,
+            (bounds.size.width, bounds.size.height),
+            margins,
+            hosted.laid.size,
+            hosted.text_bottom,
+            right_to_left,
+        );
+        let frame = form_layout::snap(frame, self.contentScaleFactor());
+        let rect = CGRect::new(
+            CGPoint::new(frame.x, frame.y),
+            CGSize::new(frame.width, frame.height),
+        );
+        if hosted.container.frame() != rect {
+            hosted.container.setFrame(rect);
+        }
+        if let Some(metrics) = hosted.metrics.upgrade() {
+            metrics.report_room(bounds.size.width - margins.leading - margins.trailing);
+        }
+        let hole = hosted.laid.drawn.then_some(rect);
+        drop(held);
+        self.set_hole(hole);
+    }
+
+    /// Opens the card's fill over `hole` (in the content view's coordinates), so GPUI shows
+    /// through under the row's content.
+    fn set_hole(&self, hole: Option<CGRect>) {
+        let Some(hole) = hole else {
+            return;
+        };
+        let Some(fill) = self.ivars().fill.borrow().clone() else {
+            return;
+        };
+        let local = self.contentView().convertRect_toView(hole, Some(&fill));
+        let bounds = fill.bounds();
+        let strips = form_layout::hole(
+            form_layout::Frame {
+                x: local.origin.x,
+                y: local.origin.y,
+                width: local.size.width,
+                height: local.size.height,
+            },
+            (bounds.size.width, bounds.size.height),
+        );
+        for (view, strip) in fill.subviews().iter().zip(strips) {
+            let frame = CGRect::new(
+                CGPoint::new(strip.x, strip.y),
+                CGSize::new(strip.width, strip.height),
+            );
+            if view.frame() != frame {
+                view.setFrame(frame);
+            }
+        }
+    }
+
+    /// UIKit's own background for the row, its fill made of four strips around the GPUI-drawn
+    /// control when there is one, so the card keeps UIKit's corners and grouping.
+    fn set_background(&self, drawn: bool) {
+        let mtm = MainThreadMarker::from(self);
+        let had = self.ivars().fill.borrow().is_some();
+        if drawn == had {
+            return;
+        }
+        let background = self.defaultBackgroundConfiguration();
+        if drawn {
+            let fill = UIView::initWithFrame(UIView::alloc(mtm), CGRect::ZERO);
+            for _ in 0..4 {
+                let strip = UIView::initWithFrame(UIView::alloc(mtm), CGRect::ZERO);
+                strip.setBackgroundColor(Some(&UIColor::secondarySystemGroupedBackgroundColor()));
+                fill.addSubview(&strip);
+            }
+            background.setBackgroundColor(Some(&UIColor::clearColor()));
+            background.setCustomView(Some(&fill));
+            self.ivars().fill.replace(Some(fill));
+        } else {
+            self.ivars().fill.replace(None);
+        }
+        self.setBackgroundConfiguration(Some(&background));
+    }
+}
+
+fn configure_row(cell: &FormCell, model: &Model, id: &str, metrics: &Weak<Metrics>) {
     let mtm = MainThreadMarker::from(cell);
     let Some(row) = model.rows.get(id) else {
         return;
@@ -804,50 +1443,37 @@ fn configure_row(cell: &UICollectionViewListCell, model: &Model, id: &str) {
     }
     // A container a reused cell held for another row goes back to that row.
     for view in cell.contentView().subviews().iter() {
-        if view.tag() == WHOLE_ROW {
+        if view.tag() == HOSTED {
             view.removeFromSuperview();
         }
     }
+    let hosted = model.containers.get(id).map(|(container, laid)| {
+        let text_bottom = content.directionalLayoutMargins().bottom;
+        if laid.placement == Placement::Stacked {
+            let mut margins = content.directionalLayoutMargins();
+            margins.bottom = form_layout::stacked_bottom(text_bottom, laid.size.1);
+            content.setDirectionalLayoutMargins(margins);
+        }
+        Hosted {
+            container: container.clone(),
+            laid: *laid,
+            text_bottom,
+            metrics: metrics.clone(),
+        }
+    });
     let whole = row.title.is_empty() && row.icon.is_none();
     if whole {
         cell.setContentConfiguration(None);
     } else {
         cell.setContentConfiguration(Some(ProtocolObject::from_ref(&*content)));
     }
-    // The row's control sits in the content view: across the row when it has no title, else
-    // at the trailing margin, centered on the row, as Settings places a row's control.
-    if let Some((container, _)) = model.containers.get(id) {
-        let content = cell.contentView();
-        let margins = content.layoutMargins();
-        let bounds = content.bounds();
-        let size = container.frame().size;
-        let width = if whole {
-            bounds.size.width - margins.left - margins.right
-        } else {
-            size.width
-        };
-        let x = if whole {
-            margins.left
-        } else {
-            bounds.size.width - margins.right - width
-        };
-        container.setTag(WHOLE_ROW);
-        container.setFrame(CGRect::new(
-            objc2_core_foundation::CGPoint::new(x, (bounds.size.height - size.height) / 2.),
-            CGSize::new(width, size.height),
-        ));
-        let sides = if whole {
-            objc2_ui_kit::UIViewAutoresizing::FlexibleWidth
-        } else {
-            objc2_ui_kit::UIViewAutoresizing::FlexibleLeftMargin
-        };
-        container.setAutoresizingMask(
-            sides
-                | objc2_ui_kit::UIViewAutoresizing::FlexibleTopMargin
-                | objc2_ui_kit::UIViewAutoresizing::FlexibleBottomMargin,
-        );
-        content.addSubview(container);
+    if let Some(hosted) = &hosted {
+        hosted.container.setTag(HOSTED);
+        cell.contentView().addSubview(&hosted.container);
     }
+    cell.set_background(hosted.as_ref().is_some_and(|hosted| hosted.laid.drawn));
+    cell.ivars().hosted.replace(hosted);
+    cell.setNeedsLayout();
     cell.setIndentationLevel(row.depth as isize);
     let mut accessories: Vec<Retained<UICellAccessory>> = Vec::new();
     if row.disclosure {

@@ -9,6 +9,7 @@ mod slider;
 mod small;
 mod switch;
 mod text_field;
+mod toggles;
 
 use std::ffi::CStr;
 use std::hash::Hash;
@@ -92,6 +93,36 @@ fn sync_enabled(control: &UIControl, enabled: bool) {
 /// The app's name, else its form row's for a control without a `title`; with neither, UIKit
 /// derives one, as it does from a title.
 fn sync_accessible_label(view: &UIView, own: Option<&SharedString>, title: &str) {
+    // Reading a view's label is costly once VoiceOver's machinery is loaded: what was last
+    // written is remembered here instead.
+    let wanted_hash = hash_of((own, title));
+    let address = std::ptr::from_ref(view) as usize;
+    let written = LABELS.with_borrow(|labels| {
+        labels.get(&address).is_some_and(|(held, hash)| {
+            *hash == wanted_hash && held.load().is_some_and(|held| std::ptr::eq(&*held, view))
+        })
+    });
+    if written {
+        return;
+    }
+    write_accessible_label(view, own, title);
+    LABELS.with_borrow_mut(|labels| {
+        if labels.len() >= LABELS_PRUNE_AT {
+            labels.retain(|_, (held, _)| held.load().is_some());
+        }
+        labels.insert(address, (objc2::rc::Weak::from(view), wanted_hash));
+    });
+}
+
+thread_local! {
+    /// The label each view was last given, as a hash of its inputs.
+    static LABELS: std::cell::RefCell<std::collections::HashMap<usize, (objc2::rc::Weak<UIView>, u64)>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+const LABELS_PRUNE_AT: usize = 512;
+
+fn write_accessible_label(view: &UIView, own: Option<&SharedString>, title: &str) {
     let mtm = MainThreadMarker::from(view);
     let current = view.accessibilityLabel(mtm);
     let Some(wanted) = titled_name(own, title) else {

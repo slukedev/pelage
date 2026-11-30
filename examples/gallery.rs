@@ -21,10 +21,10 @@ use native_gpui::sidebar::{
 };
 use native_gpui::tokens::{Appearance, SystemColor, accent, system_color, window_background};
 use native_gpui::{
-    Alert, AlertRole, Animation, ControlSize, DateElements, Debounce, Easing, FormRow, LabelAlign,
-    Latest, LevelStyle, MenuCommand, MenuEntry, MenuOrigin, MenuSection, Motion, NativeScroll,
-    Spring, Theme, Toast, TrackingMode, animate, extend_menu, form_button_row, form_row,
-    form_section, install_menus, native_button, native_color_well, native_combo_box,
+    Alert, AlertRole, Animation, ControlSize, DateElements, Debounce, Easing, FormRow, FormSection,
+    LabelAlign, Latest, LevelStyle, MenuCommand, MenuEntry, MenuOrigin, MenuSection, Motion,
+    NativeScroll, Spring, Theme, Toast, TrackingMode, animate, extend_menu, form_button_row,
+    form_row, form_section, install_menus, native_button, native_color_well, native_combo_box,
     native_context_menu, native_date_picker, native_form, native_label, native_level,
     native_progress, native_root, native_scroll, native_search_field, native_segmented,
     native_slider, native_spinner, native_stepper, native_symbol, native_text_field, present_alert,
@@ -218,14 +218,24 @@ struct Lane {
 }
 
 impl Lane {
+    /// Where the puck is drawn this frame, asking for the next while it moves. Paint only.
     fn at(&self, window: &Window) -> f32 {
         match &self.animation {
-            Some(animation) => {
-                let progress = animate(window, animation);
-                self.from + (self.to - self.from) * progress
-            }
+            Some(animation) => self.between(animate(window, animation)),
             None => self.to,
         }
+    }
+
+    /// Where the puck is now, outside paint: a tap mid-flight starts from there.
+    fn now(&self) -> f32 {
+        match &self.animation {
+            Some(animation) => self.between(animation.progress(Instant::now())),
+            None => self.to,
+        }
+    }
+
+    fn between(&self, progress: f32) -> f32 {
+        self.from + (self.to - self.from) * progress
     }
 }
 
@@ -634,10 +644,10 @@ impl Gallery {
         .detach();
     }
 
-    fn play(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn play(&mut self, cx: &mut Context<Self>) {
         let reduced = self.reduce_motion || Theme::global(cx).reduced_motion;
         for lane in &mut self.lanes {
-            lane.from = lane.at(window);
+            lane.from = lane.now();
             lane.to = if lane.to < 0.5 { 1. } else { 0. };
             lane.animation = Some(Animation::new(lane.easing, reduced));
         }
@@ -792,19 +802,24 @@ impl Gallery {
             )
             .row(
                 form_row("storage", "Storage").control(
-                    hstack().gap(px(12.)).child(tabular("74 of 128 GB")).child(
-                        native_level("storage", 74.)
-                            .width(px(96.))
-                            .style(LevelStyle::ContinuousCapacity)
-                            .range(0., 128.)
-                            .warning_value(96.)
-                            .critical_value(120.),
-                    ),
+                    hstack()
+                        .justify_end()
+                        .gap(px(12.))
+                        .child(tabular("74 of 128 GB"))
+                        .child(
+                            native_level("storage", 74.)
+                                .width(px(96.))
+                                .style(LevelStyle::ContinuousCapacity)
+                                .range(0., 128.)
+                                .warning_value(96.)
+                                .critical_value(120.),
+                        ),
                 ),
             );
 
         let status = match (self.backup, self.backed_up) {
             (Some(0.), _) => hstack()
+                .justify_end()
                 .gap(px(8.))
                 .child(native_spinner("backup-spinner").control_size(ControlSize::Small))
                 .child("Preparing")
@@ -813,8 +828,16 @@ impl Gallery {
                 .w(px(120.))
                 .child(native_progress("backup-progress", fraction))
                 .into_any_element(),
-            (None, true) => div().child("Just now").into_any_element(),
-            (None, false) => div().child("Never").into_any_element(),
+            (None, true) => hstack()
+                .justify_end()
+                .text_color(system_color(SystemColor::SecondaryLabel))
+                .child("Just now")
+                .into_any_element(),
+            (None, false) => hstack()
+                .justify_end()
+                .text_color(system_color(SystemColor::SecondaryLabel))
+                .child("Never")
+                .into_any_element(),
         };
         let backup = form_section()
             .title("Backup")
@@ -958,7 +981,12 @@ impl Gallery {
                 }),
             ));
 
-        native_form("text").section(account).section(headline)
+        let form = native_form("text").section(account).section(headline);
+        if std::env::var("NG_GALLERY_LONG_FORM").is_ok_and(|value| value == "1") {
+            form.sections(long_form())
+        } else {
+            form
+        }
     }
 
     fn pickers(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1502,7 +1530,7 @@ impl Gallery {
             .header_suffix(
                 native_button("play", "Play")
                     .default_button(true)
-                    .on_click(cx.listener(|this, _, window, cx| this.play(window, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.play(cx))),
             )
             .rows(rows)
             .row(form_row("reduce", "Reduce Motion").switch(
@@ -1882,6 +1910,33 @@ fn main() {
         quit_after(cx);
         cx.activate(true);
     });
+}
+
+/// `NG_GALLERY_LONG_FORM=1` adds this to the Text page: enough rows of every kind to fling
+/// through, each control named for its row so a control in the wrong row shows.
+fn long_form() -> Vec<FormSection> {
+    (1..=8)
+        .map(|group| {
+            form_section()
+                .title(format!("Group {group}"))
+                .rows((1..=8).map(move |at| {
+                    let n = (group - 1) * 8 + at;
+                    let id = ("long", n);
+                    match n % 4 {
+                        0 => form_row(id, format!("Switch {n}")).switch(n % 3 == 0, |_, _, _| {}),
+                        1 => form_row(id, format!("Choice {n}")).popup(
+                            ["One", "Two", "Three"],
+                            n % 3,
+                            |_, _, _| {},
+                        ),
+                        2 => form_row(id, format!("Field {n}"))
+                            .entry(format!("Value {n}"), |_, _, _| {}),
+                        _ => form_row(id, format!("Segments {n}"))
+                            .control(native_segmented(id, n % 3).segments(["A", "B", "C"])),
+                    }
+                }))
+        })
+        .collect()
 }
 
 /// One row per page. For screenshots, `NG_GALLERY_GROUPS=1` puts them under a group and

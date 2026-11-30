@@ -55,6 +55,8 @@ struct Face {
     foreground: Option<SystemColor>,
     /// A fixed-size title is scaled once, so a new text size needs a new face.
     text_size: u64,
+    /// Text in a form row ends at the row's margin, as a row's value does.
+    flush: bool,
 }
 
 impl Face {
@@ -72,6 +74,7 @@ impl Face {
             tint: None,
             foreground: None,
             text_size: fitting_generation(),
+            flush: false,
         }
     }
 
@@ -123,6 +126,9 @@ impl Face {
         }
         if let Some(foreground) = self.foreground {
             configuration.setBaseForegroundColor(Some(&ui_system_color(foreground)));
+        }
+        if self.flush {
+            super::menu::flush_sides(&configuration);
         }
         configuration
     }
@@ -176,6 +182,8 @@ impl NativeButton {
         face.symbol_only = self.symbol_only;
         face.font_size = self.font_size.map(|size| f32::from(size).to_bits());
         face.weight = self.weight.map(|weight| weight.0.to_bits());
+        face.flush =
+            face.style == ButtonStyle::Plain && crate::platform::ios::feedback::in_form_row();
         face
     }
 }
@@ -356,6 +364,9 @@ impl NativeElement for NativeSegmented {
     type Host = NativeHost;
 
     fn layout(&self, _: &mut Window, _: &mut App) -> Style {
+        if self.tracking == TrackingMode::SelectAny {
+            return super::toggles::layout(self);
+        }
         let inputs = (&self.segments, &self.symbols);
         measured("UISegmentedControl", inputs, 0., |mtm| {
             let control = UISegmentedControl::new(mtm);
@@ -366,14 +377,17 @@ impl NativeElement for NativeSegmented {
 
     fn paint(&mut self, mut slot: Slot, window: &mut Window, _: &mut App) {
         snap_origin(&mut slot, window.scale_factor());
+        if self.tracking == TrackingMode::SelectAny {
+            super::toggles::paint(self, slot, window);
+            return;
+        }
         let control = place_control(
             &slot,
             UIControlEvents::ValueChanged,
             UISegmentedControl::new,
         );
-        // iOS selects one segment at most: any-of and momentary controls report each tap and
-        // keep no selection, so the app's own state stays the truth.
-        let momentary = self.tracking != TrackingMode::SelectOne;
+        // A momentary control reports each tap and keeps no selection.
+        let momentary = self.tracking == TrackingMode::Momentary;
         let segments = Segments {
             segments: &self.segments,
             symbols: &self.symbols,
@@ -407,7 +421,11 @@ impl NativeElement for NativeSegmented {
 
 hosted_element!(NativeSegmented);
 
-fn fill_segments(control: &UISegmentedControl, segments: &[String], symbols: &[String]) {
+pub(in crate::platform::ios::controls) fn fill_segments(
+    control: &UISegmentedControl,
+    segments: &[String],
+    symbols: &[String],
+) {
     control.removeAllSegments();
     let count = segments.len().max(symbols.len());
     for index in 0..count {

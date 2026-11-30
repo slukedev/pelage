@@ -28,7 +28,7 @@ use crate::core::theme;
 pub use crate::core::theme::{Appearance, SystemColor};
 use crate::platform::ios::plan::{TextStyle, UiColor, ui_color};
 use crate::platform::ios::system::color::from_uicolor;
-use crate::platform::ios::uikit::{forget_fitting_sizes, guarded};
+use crate::platform::ios::uikit::{forget_fitting_sizes, guard};
 
 /// The resolved palette, by `SystemColor` index: written on the main thread when the traits
 /// change, read from anywhere.
@@ -285,6 +285,7 @@ fn changed(cx: &AsyncApp) {
 /// Publishes the system's look into [`Theme`](crate::Theme) now and on every change. Hosting a
 /// control starts it too; call it at startup so GPUI-drawn content is right from the first frame.
 pub fn init(cx: &mut App) {
+    crate::platform::ios::dialogs::sweep_stale_saves(cx.background_executor());
     refresh_palette();
     feed_theme(cx);
     if TOKENS.with_borrow(|tokens| !tokens.is_empty()) {
@@ -303,7 +304,7 @@ pub fn init(cx: &mut App) {
     let tokens = names.map(|name| {
         let cx = cx.to_async();
         let block = StackBlock::new(move |_: NonNull<NSNotification>| {
-            guarded(|| (), || changed(&cx));
+            guard(|| changed(&cx));
         })
         .copy();
         // SAFETY: the block captures only owned values and the token is kept for as long as it
@@ -336,7 +337,7 @@ pub(crate) fn observe(view: &UIView, cx: &mut App) {
         let async_cx = cx.to_async();
         let handler = RcBlock::new(
             move |_: NonNull<AnyObject>, _: NonNull<UITraitCollection>| {
-                guarded(|| (), || changed(&async_cx));
+                guard(|| changed(&async_cx));
             },
         );
         // SAFETY: `registerForTraitChanges:withHandler:` takes an array of trait classes and a

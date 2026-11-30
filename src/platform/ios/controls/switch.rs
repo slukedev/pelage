@@ -14,7 +14,10 @@ impl NativeElement for NativeSwitch {
 
     fn layout(&self, _: &mut Window, _: &mut App) -> Style {
         measured("UISwitch", (), 0., |mtm| {
-            UISwitch::new(mtm).intrinsicContentSize()
+            // The size it draws at: iOS 26's intrinsic size is 2 pt narrower than its frame.
+            let switch = UISwitch::new(mtm);
+            switch.sizeToFit();
+            switch.frame().size
         })
     }
 

@@ -9,8 +9,8 @@ use gpui::{App, SharedString, Window};
 use objc2_foundation::NSString;
 use objc2_ui_kit::{UIAccessibilityAnnouncementNotification, UIAccessibilityPostNotification};
 
-pub(crate) use alert::{present_alert, presenter, touched};
-pub(crate) use form::in_form_row;
+pub(crate) use alert::{present_alert, present_settled, touched};
+pub(crate) use form::{form_row_placement, in_form_row};
 pub(crate) use toast::toast;
 
 pub(crate) fn announce(text: &SharedString, _: &mut Window, _: &mut App) {

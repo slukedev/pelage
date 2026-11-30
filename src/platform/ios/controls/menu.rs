@@ -13,9 +13,9 @@ use gpui::{
 use objc2::rc::Retained;
 use objc2_foundation::{MainThreadMarker, NSArray, NSString};
 use objc2_ui_kit::{
-    UIAction, UIButton, UIButtonConfiguration, UIButtonConfigurationIndicator, UIColor, UIImage,
-    UIImageRenderingMode, UIMenu, UIMenuElement, UIMenuElementAttributes, UIMenuElementState,
-    UIMenuOptions,
+    UIAction, UIButton, UIButtonConfiguration, UIButtonConfigurationIndicator, UIColor,
+    UIControlContentHorizontalAlignment, UIImage, UIImageRenderingMode, UIMenu, UIMenuElement,
+    UIMenuElementAttributes, UIMenuElementState, UIMenuOptions,
 };
 
 use crate::controls::menu::*;
@@ -26,10 +26,11 @@ use crate::core::value::{CheckState, element_key, hash_of};
 use crate::platform::ios::controls::{
     measured, snap_origin, symbol_image, sync_accessible_label, sync_enabled, with_width,
 };
+use crate::platform::ios::form_layout::Placement;
 use crate::platform::ios::host::{Layer, NativeDispatch, NativeHost, Slot, hosted_element};
 use crate::platform::ios::plan::{TextStyle, min_touch_height};
 use crate::platform::ios::system::tokens::ui_system_color;
-use crate::platform::ios::uikit::guarded;
+use crate::platform::ios::uikit::guard;
 
 pub(crate) type Pick = Rc<dyn Fn(usize)>;
 
@@ -91,7 +92,7 @@ fn elements(
                 } else {
                     let pick = pick.clone();
                     let block = RcBlock::new(move |_: NonNull<UIAction>| {
-                        guarded(|| (), || pick(index));
+                        guard(|| pick(index));
                     });
                     // SAFETY: the block is valid for the call, and UIKit copies it.
                     let action = unsafe {
@@ -149,6 +150,26 @@ fn dot_image(r: u8, g: u8, b: u8) -> Option<Retained<UIImage>> {
     })
 }
 
+/// A pop-up in a form row ends its chevrons at the row's margin, as Settings' choices do.
+pub(crate) fn flush_sides(configuration: &UIButtonConfiguration) {
+    let mut insets = configuration.contentInsets();
+    insets.leading = 0.;
+    insets.trailing = 0.;
+    configuration.setContentInsets(insets);
+}
+
+/// A pop-up wider than its face keeps the face where a form row's value goes.
+pub(crate) fn align_in_row(button: &UIButton, placement: Placement) {
+    let alignment = if placement == Placement::Trailing {
+        UIControlContentHorizontalAlignment::Trailing
+    } else {
+        UIControlContentHorizontalAlignment::Leading
+    };
+    if button.contentHorizontalAlignment() != alignment {
+        button.setContentHorizontalAlignment(alignment);
+    }
+}
+
 fn entry_title(entries: &[MenuEntry], at: usize) -> &str {
     match entries.get(at) {
         Some(MenuEntry::Item { title, .. }) => title,
@@ -187,7 +208,11 @@ impl NativePopup {
         };
         configuration.setTitle(Some(&NSString::from_str(self.face_title())));
         configuration.setIndicator(UIButtonConfigurationIndicator::Popup);
-        if a11y::has_offer() && !self.tinted {
+        let in_row = crate::platform::ios::feedback::in_form_row();
+        if in_row && !self.tinted {
+            flush_sides(&configuration);
+        }
+        if (a11y::has_offer() || in_row) && !self.tinted {
             configuration
                 .setBaseForegroundColor(Some(&ui_system_color(SystemColor::SecondaryLabel)));
         }
@@ -218,6 +243,7 @@ impl NativeElement for NativePopup {
             self.tinted,
             self.pull_down,
             self.control_size,
+            crate::platform::ios::feedback::in_form_row(),
         );
         let style = measured(
             "UIButton.popup",
@@ -256,6 +282,9 @@ impl NativeElement for NativePopup {
             let rows = entries.get(first..).unwrap_or_default();
             let children = menu_elements(mtm, rows, first, &index_pick(&slot));
             button.setMenu(Some(&UIMenu::menuWithChildren(&children, mtm)));
+        }
+        if let Some(placement) = crate::platform::ios::feedback::form_row_placement() {
+            align_in_row(&button, placement);
         }
         sync_enabled(&button, self.enabled);
         sync_accessible_label(&button, self.accessible_label.as_ref(), "");

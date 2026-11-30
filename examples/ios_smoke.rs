@@ -810,10 +810,10 @@ mod probe {
 
 #[cfg(debug_assertions)]
 fn probes(window: &mut Window, cx: &mut App) {
-    let Some(native) = gpui_ios::NativeWindow::from_window_handle(window) else {
+    let Some(view) = gpui_ios::NativeWindow::from_window_handle(window).and_then(|n| n.view())
+    else {
         return;
     };
-    let view = native.view();
     let executor = cx.background_executor().clone();
     if std::env::var_os("IOS_SMOKE_BUSY").is_some() {
         let handle = window.window_handle();

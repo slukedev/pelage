@@ -32,7 +32,7 @@ use crate::platform::ios::host::{Layer, NativeHost, Slot, defer, hosted_element}
 use crate::platform::ios::plan::TextStyle;
 use crate::platform::ios::rules::{toast_dismisses, toast_drag};
 use crate::platform::ios::system::tokens::{ui_font, ui_system_color};
-use crate::platform::ios::uikit::{fitting_size_keyed, guarded};
+use crate::platform::ios::uikit::{fitting_size_keyed, guard};
 
 const MIN_HEIGHT: f64 = 50.;
 const PAD: f64 = 20.;
@@ -150,7 +150,7 @@ define_class!(
     impl Anchor {
         #[unsafe(method(didMoveToWindow))]
         fn did_move_to_window(&self) {
-            guarded(|| (), || self.follow());
+            guard(|| self.follow());
         }
 
         #[unsafe(method(hitTest:withEvent:))]
@@ -218,19 +218,16 @@ define_class!(
     impl Toast {
         #[unsafe(method(layoutSubviews))]
         fn layout_subviews(&self) {
-            guarded(
-                || (),
-                || {
+            guard(|| {
                     // SAFETY: UIView's own layout pass, which this extends.
                     let _: () = unsafe { msg_send![super(self), layoutSubviews] };
                     self.arrange(self.bounds().size.width, true);
-                },
-            );
+                });
         }
 
         #[unsafe(method(pan:))]
         fn pan(&self, recognizer: &UIPanGestureRecognizer) {
-            guarded(|| (), || self.dragged(recognizer));
+            guard(|| self.dragged(recognizer));
         }
     }
 );
@@ -334,19 +331,16 @@ impl Toast {
     ) -> Retained<UIAction> {
         let toast = objc2::rc::Weak::from(self);
         let block = RcBlock::new(move |_: NonNull<UIAction>| {
-            guarded(
-                || (),
-                || {
-                    let Some(toast) = toast.load() else {
-                        return;
-                    };
-                    let Some(hooks) = toast.ivars().hooks.borrow().clone() else {
-                        return;
-                    };
-                    let run = pick(&hooks);
-                    defer(&hooks.cx, move |window, cx| run(window, cx));
-                },
-            )
+            guard(|| {
+                let Some(toast) = toast.load() else {
+                    return;
+                };
+                let Some(hooks) = toast.ivars().hooks.borrow().clone() else {
+                    return;
+                };
+                let run = pick(&hooks);
+                defer(&hooks.cx, move |window, cx| run(window, cx));
+            })
         });
         // SAFETY: the block is valid for the call, and UIKit copies it into the action.
         unsafe { UIAction::actionWithHandler(RcBlock::as_ptr(&block), mtm) }
