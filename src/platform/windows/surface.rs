@@ -880,13 +880,10 @@ pub(crate) fn tab_into_islands(msg: &MSG) -> bool {
 }
 
 /// While an overlay is open, the keyboard belongs to it: keys meant for the window behind are
-/// held back, Escape and Return go to the overlay's dialog, and the keyboard moves into it.
+/// held back and the keyboard moves into it; Escape, and Return from outside it, go to its dialog.
 pub(crate) fn modal_keys(msg: &MSG) -> bool {
     if !matches!(msg.message, WM_KEYDOWN | WM_KEYUP | WM_CHAR) {
         return false;
-    }
-    if msg.message == WM_KEYDOWN && msg.wParam.0 == usize::from(VK_ESCAPE.0) {
-        log::info!("ngdiag: escape to {:?}", msg.hwnd);
     }
     // SAFETY: GetAncestor only reads the window tree; a stale handle yields null.
     let root = unsafe { GetAncestor(msg.hwnd, GA_ROOT) };
@@ -896,11 +893,11 @@ pub(crate) fn modal_keys(msg: &MSG) -> bool {
     let Some(top) = shared.overlays.borrow().last().cloned() else {
         return false;
     };
-    if top.holds(msg.hwnd) {
-        log::info!("ngdiag: key in overlay");
+    let escape = msg.wParam.0 == usize::from(VK_ESCAPE.0);
+    // XAML in an island leaves Escape to the host: ContentDialog would not close on it.
+    if top.holds(msg.hwnd) && !escape {
         return false;
     }
-    log::info!("ngdiag: key held from {:?}", msg.hwnd);
     if msg.message == WM_KEYDOWN {
         let key = VIRTUAL_KEY(msg.wParam.0 as u16);
         let on_key = top.on_key.borrow().clone();

@@ -3,7 +3,8 @@
 use crate::core::alert::{AlertKeys, AlertRole};
 
 /// Each slot's button, by its index in the alert. The `Default` button is Primary, accented and
-/// on Return; the `Cancel` button is Close, which Escape also picks; the next button in order is
+/// on Return; the `Cancel` button is Close, which Escape also picks, and the default in place of
+/// a destructive Primary; the next button in order is
 /// Secondary, or Primary when there is no `Default`. A dialog has no room for more: those are
 /// left out.
 #[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
@@ -13,6 +14,9 @@ pub(crate) struct DialogSlots {
     pub close: Option<usize>,
     /// Whether Primary is the accented default; never for a destructive button.
     pub accent: bool,
+    /// Whether Close is the default instead: when Primary destroys and nothing else is the
+    /// default, Return and the first focus go to the safe choice.
+    pub safe_default: bool,
     pub left_out: usize,
 }
 
@@ -37,11 +41,13 @@ impl DialogSlots {
             None => (others.next(), others.next()),
         };
         let shown = [primary, secondary, close].iter().flatten().count();
+        let destroys = primary.is_some_and(|index| roles[index] == AlertRole::Destructive);
         Self {
             primary,
             secondary,
             close,
             accent: keys.default.is_some(),
+            safe_default: keys.default.is_none() && close.is_some() && destroys,
             left_out: roles.len() - shown,
         }
     }
@@ -84,6 +90,9 @@ mod tests {
         let slots = DialogSlots::of(&[Destructive, Cancel]);
         assert_eq!((slots.primary, slots.close), (Some(0), Some(1)));
         assert!(!slots.accent);
+        assert!(slots.safe_default);
+        assert!(!DialogSlots::of(&[Destructive, Cancel, Default]).safe_default);
+        assert!(!DialogSlots::of(&[Destructive]).safe_default);
     }
 
     #[test]

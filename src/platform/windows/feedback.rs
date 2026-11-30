@@ -109,14 +109,16 @@ pub(crate) fn present_alert(
     };
     let forced = Rc::new(Cell::new(None::<DialogResult>));
     overlay.on_key({
-        let (forced, dialog, accent) = (forced.clone(), dialog.clone(), slots.accent);
+        let (forced, dialog) = (forced.clone(), dialog.clone());
         move |key| {
             if key == VK_RETURN {
-                if !accent {
+                if slots.accent {
+                    forced.set(Some(DialogResult::Primary));
+                } else if !slots.safe_default {
                     return;
                 }
-                forced.set(Some(DialogResult::Primary));
             }
+            // Hidden in code, the dialog answers None: Close's answer, as Escape's should be.
             report("alert.key", dialog.Hide());
         }
     });
@@ -147,7 +149,6 @@ pub(crate) fn present_alert(
                 .map_err(|error| report("alert.show", Err(error)))
                 .ok()?;
             // The dialog opens a tick after ShowAsync, and focuses its first button then.
-            log::info!("ngdiag: dialog shown");
             overlay.take_focus();
             for wait in [50, 250] {
                 cx.background_executor()
@@ -202,6 +203,8 @@ fn dialog(alert: &Alert, slots: &DialogSlots) -> Result<ContentDialog> {
     }
     dialog.SetDefaultButton(if slots.accent {
         ContentDialogButton::Primary
+    } else if slots.safe_default {
+        ContentDialogButton::Close
     } else {
         ContentDialogButton::None
     })?;
