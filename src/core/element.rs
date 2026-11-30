@@ -108,7 +108,6 @@ macro_rules! hosted_element {
 pub(crate) use hosted_element;
 
 /// Implements `Element` and `IntoElement` for a [`ComposedElement`] with an `id: ElementId` field.
-#[allow(unused_macros)]
 macro_rules! composed_element {
     ($ty:ty) => {
         impl gpui::Element for $ty {
@@ -169,7 +168,6 @@ macro_rules! composed_element {
         }
     };
 }
-#[allow(unused_imports)]
 pub(crate) use composed_element;
 
 /// Forwards layout and paint to a wrapped `child: AnyElement`, painting through `Self::paint`.
