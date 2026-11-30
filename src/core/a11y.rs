@@ -19,6 +19,11 @@ pub fn accessible_name(own: Option<&SharedString>) -> Option<SharedString> {
     own.cloned().or(offered)
 }
 
+/// Whether a form row offers its title now: the control asking sits in a row.
+pub fn has_offer() -> bool {
+    OFFERED.with_borrow(Option::is_some)
+}
+
 /// [`accessible_name`] for a control with a title of its own, such as a button's label or a
 /// symbol's description. The title names it, as the label a user sees must be in its name: the
 /// row's offer is spent but not taken.

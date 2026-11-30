@@ -21,7 +21,7 @@ pub use crate::core::dialogs::{
 
 #[cfg(target_os = "linux")]
 use crate::platform::linux::dialogs as imp;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 use crate::platform::shell_dialogs as imp;
 
 /// The chosen files or folders; empty when the user cancels.

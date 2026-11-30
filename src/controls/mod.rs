@@ -10,6 +10,7 @@
 pub(crate) mod alert;
 pub(crate) mod button;
 pub(crate) mod form;
+pub(crate) mod haptics;
 pub(crate) mod image;
 pub(crate) mod label;
 pub(crate) mod menu;
@@ -32,6 +33,7 @@ pub use button::{
 pub use form::{
     FormRow, FormSection, NativeForm, form_button_row, form_row, form_section, native_form,
 };
+pub use haptics::{Haptic, haptic, prepare_haptic};
 pub use image::{NativeImage, native_image, native_raster, native_symbol};
 pub use label::{LabelAlign, NativeLabel, native_label};
 pub use menu::{

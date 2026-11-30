@@ -1,0 +1,165 @@
+use gpui::{
+    AnyElement, AnyView, App, Bounds, DispatchPhase, EntityId, IntoElement, MouseDownEvent,
+    ParentElement, Pixels, SharedString, StyleRefinement, Styled, Window,
+    WindowBackgroundAppearance, WindowOptions, div, px,
+};
+
+use crate::controls::toast::toast_layer;
+use crate::core::element::wrapper_element;
+use crate::core::sidebar::SidebarMetrics;
+use crate::platform::ios::haptics;
+use crate::platform::ios::host::NativeHost;
+use crate::platform::ios::system::tokens;
+use crate::platform::ios::uikit::focus_gpui;
+
+/// iOS gives a window no background of its own, so the root paints the window colour.
+pub fn native_root(child: impl IntoElement) -> NativeRoot {
+    NativeRoot {
+        child: div()
+            .relative()
+            .size_full()
+            .bg(tokens::window_background())
+            .child(child)
+            .child(toast_layer())
+            .into_any_element(),
+    }
+}
+
+/// Replays `view` from gpui's cache, its hosted UIKit views left placed; `fresh` draws it anew.
+pub fn native_cached(
+    view: impl Into<AnyView>,
+    style: StyleRefinement,
+    fresh: bool,
+) -> NativeCached {
+    let view = view.into();
+    NativeCached {
+        owner: view.entity_id(),
+        fresh,
+        child: if fresh {
+            view.into_any_element()
+        } else {
+            view.cached(style).into_any_element()
+        },
+    }
+}
+
+pub struct NativeCached {
+    owner: EntityId,
+    fresh: bool,
+    child: AnyElement,
+}
+
+impl NativeCached {
+    fn paint(&mut self, _: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let host = NativeHost::get(window, cx);
+        let from = host.placed();
+        self.child.paint(window, cx);
+        host.keep(self.owner, from, self.fresh);
+    }
+}
+
+wrapper_element!(NativeCached);
+
+/// `child` drawn at `opacity`, the UIKit views it hosts faded with it.
+pub fn native_opacity(opacity: f32, child: impl Styled + IntoElement) -> NativeOpacity {
+    NativeOpacity {
+        opacity,
+        child: child.opacity(opacity).into_any_element(),
+    }
+}
+
+pub struct NativeOpacity {
+    opacity: f32,
+    child: AnyElement,
+}
+
+impl NativeOpacity {
+    fn paint(&mut self, _: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let host = NativeHost::get(window, cx);
+        let outer = host.alpha();
+        host.set_alpha(outer * self.opacity);
+        self.child.paint(window, cx);
+        host.set_alpha(outer);
+    }
+}
+
+wrapper_element!(NativeOpacity);
+
+pub struct NativeRoot {
+    child: AnyElement,
+}
+
+impl NativeRoot {
+    /// Linux only, the header bar's title; set the window's title elsewhere.
+    pub fn title(self, _: impl Into<SharedString>) -> Self {
+        self
+    }
+
+    /// Linux only; ignored elsewhere.
+    pub fn subtitle(self, _: impl Into<SharedString>) -> Self {
+        self
+    }
+
+    /// Linux only, a control at the header bar's start; ignored elsewhere.
+    pub fn header_start(self, _: impl IntoElement) -> Self {
+        self
+    }
+
+    /// Linux only, a control at the header bar's end; ignored elsewhere.
+    pub fn header_end(self, _: impl IntoElement) -> Self {
+        self
+    }
+
+    /// Linux only; ignored elsewhere.
+    pub fn header_bar(self, _: bool) -> Self {
+        self
+    }
+
+    fn paint(&mut self, _: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        // A touch on GPUI's content takes the keyboard from hosted fields, and wakes the haptic
+        // engine so feedback the touch leads to lands without latency.
+        window.on_mouse_event(|_: &MouseDownEvent, phase, window, _| {
+            if phase == DispatchPhase::Capture {
+                focus_gpui(window);
+                haptics::prepare_recent(window);
+            }
+        });
+        self.child.paint(window, cx);
+        NativeHost::get(window, cx).commit();
+        publish_safe_area(window, cx);
+    }
+}
+
+/// The safe area and keyboard as [`SidebarMetrics`], where content on every platform starts:
+/// an iPhone's sidebar is a pushed list, so the insets are the system's alone.
+fn publish_safe_area(window: &mut Window, cx: &mut App) {
+    let viewport = window.viewport_size();
+    let visible = window.fully_visible_bounds();
+    let metrics = SidebarMetrics {
+        left: visible.left(),
+        top: visible.top(),
+        right: viewport.width - visible.right(),
+        bottom: viewport.height - visible.bottom(),
+        thickness: px(0.),
+        collapsed: true,
+    };
+    if cx.try_global::<SidebarMetrics>() == Some(&metrics) {
+        return;
+    }
+    let handle = window.window_handle();
+    cx.defer(move |cx| {
+        cx.set_global(metrics);
+        let _ = handle.update(cx, |_, window, _| window.refresh());
+    });
+}
+
+wrapper_element!(NativeRoot, before_layout: NativeHost::get);
+
+/// The whole scene, edge to edge: iOS draws no title bar, and content keeps to the safe area.
+pub fn window_options() -> WindowOptions {
+    WindowOptions {
+        titlebar: None,
+        window_background: WindowBackgroundAppearance::Opaque,
+        ..Default::default()
+    }
+}

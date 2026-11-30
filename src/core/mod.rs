@@ -11,6 +11,7 @@ pub mod alert;
 pub mod dialogs;
 pub mod element;
 pub mod exec;
+pub mod haptics;
 // Hosted views only; Linux composes its controls.
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 pub mod host;
