@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased: hardening on 90d8514
+
+- `patches/0008-untrusted-ns-strings-and-promised-names.patch`.
+  `string_from_ns` answers `None` for nil, a non-`NSString` or a string
+  `UTF8String` cannot convert, and replaces the unchecked
+  `CStr::from_ptr(NSString::UTF8String(..))` in `window.rs` (two user
+  defaults), `pasteboard.rs` (file lists) and `keyboard.rs` (input source
+  id and name). Promised file names must be a single plain file name and
+  land in the drop directory, or they are dropped.
+- `patches/0009-launch-trace-opt-in.patch`. `GPUI_LAUNCH_TRACE` is read in
+  debug builds, or in release with the new `launch-trace` feature (off by
+  default).
+- An http(s) URL dragged from a browser still arrives as one `ExternalPaths`
+  entry holding the URL text (0001); it is not a path. See `README.md`.
+
 ## Unreleased: roll to zed-industries/zed 90d8514
 
 From zed-industries/zed `2117a376b97104049f60e843afa92f18fa7f5748` (main, 2026-10-05)

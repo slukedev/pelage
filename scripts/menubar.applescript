@@ -1,4 +1,4 @@
--- usage: osascript menubar.applescript <pid> — dump that process's menu bar as TSV:
+-- usage: osascript menubar.applescript <pid>: dump that process's menu bar as TSV:
 -- menu, row title, key equivalent, modifier mask, enabled.
 on run argv
 	set thePid to (item 1 of argv) as integer

@@ -1,13 +1,6 @@
-use gpui::{App, ElementId, Length, Style, Window, px, relative, size};
-use objc2_app_kit::{
-    NSControlSize, NSLevelIndicator, NSLevelIndicatorStyle, NSProgressIndicator,
-    NSProgressIndicatorStyle,
-};
+use gpui::{App, ElementId, Length, Window, relative};
 
-use crate::bridge::host::{ControlSize, Layer, NativeHandler, Slot, ValueKind, hosted_element};
-use crate::controls::{
-    axis, fitting_size_of, measured, number_handler, place_control, sync_enabled,
-};
+use crate::core::value::{ControlSize, NativeHandler, number_handler};
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
 pub enum LevelStyle {
@@ -16,17 +9,6 @@ pub enum LevelStyle {
     ContinuousCapacity,
     DiscreteCapacity,
     Relevancy,
-}
-
-impl LevelStyle {
-    fn appkit(self) -> NSLevelIndicatorStyle {
-        match self {
-            Self::Rating => NSLevelIndicatorStyle::Rating,
-            Self::ContinuousCapacity => NSLevelIndicatorStyle::ContinuousCapacity,
-            Self::DiscreteCapacity => NSLevelIndicatorStyle::DiscreteCapacity,
-            Self::Relevancy => NSLevelIndicatorStyle::Relevancy,
-        }
-    }
 }
 
 pub fn native_progress(id: impl Into<ElementId>, fraction: f64) -> NativeProgress {
@@ -40,11 +22,11 @@ pub fn native_progress(id: impl Into<ElementId>, fraction: f64) -> NativeProgres
 }
 
 pub struct NativeProgress {
-    id: ElementId,
-    fraction: f64,
-    indeterminate: bool,
-    control_size: ControlSize,
-    width: Length,
+    pub(crate) id: ElementId,
+    pub(crate) fraction: f64,
+    pub(crate) indeterminate: bool,
+    pub(crate) control_size: ControlSize,
+    pub(crate) width: Length,
 }
 
 impl NativeProgress {
@@ -62,69 +44,20 @@ impl NativeProgress {
         self.width = width.into();
         self
     }
-
-    fn layout(&self) -> Style {
-        let fitting = fitting_size_of("NSProgressIndicator.bar", self.control_size, |mtm| {
-            let bar = NSProgressIndicator::new(mtm);
-            bar.setStyle(NSProgressIndicatorStyle::Bar);
-            bar.setControlSize(self.control_size.into());
-            bar.sizeToFit();
-            bar.fittingSize()
-        });
-        Style {
-            size: size(self.width, px(fitting.height as f32).into()),
-            ..Default::default()
-        }
-    }
-
-    fn paint(&mut self, slot: Slot, _: &mut Window, _: &mut App) {
-        let indeterminate = self.indeterminate;
-        let bar = slot.place(Layer::Above, |mtm, _| {
-            let bar = NSProgressIndicator::new(mtm);
-            bar.setStyle(NSProgressIndicatorStyle::Bar);
-            bar.setMinValue(0.);
-            bar.setMaxValue(1.);
-            bar.setIndeterminate(indeterminate);
-            if indeterminate {
-                unsafe { bar.startAnimation(None) };
-            }
-            bar
-        });
-        let control_size = NSControlSize::from(self.control_size);
-        if bar.controlSize() != control_size {
-            bar.setControlSize(control_size);
-        }
-        if bar.isIndeterminate() != indeterminate {
-            bar.setIndeterminate(indeterminate);
-            unsafe {
-                if indeterminate {
-                    bar.startAnimation(None);
-                } else {
-                    bar.stopAnimation(None);
-                }
-            }
-        }
-        if !indeterminate {
-            let wanted = self.fraction.clamp(0., 1.);
-            if bar.doubleValue() != wanted {
-                bar.setDoubleValue(wanted);
-            }
-        }
-    }
 }
-
-hosted_element!(NativeProgress);
 
 pub fn native_spinner(id: impl Into<ElementId>) -> NativeSpinner {
     NativeSpinner {
         id: id.into(),
         control_size: ControlSize::default(),
+        fraction: None,
     }
 }
 
 pub struct NativeSpinner {
-    id: ElementId,
-    control_size: ControlSize,
+    pub(crate) id: ElementId,
+    pub(crate) control_size: ControlSize,
+    pub(crate) fraction: Option<f32>,
 }
 
 impl NativeSpinner {
@@ -133,34 +66,23 @@ impl NativeSpinner {
         self
     }
 
-    fn layout(&self) -> Style {
-        measured("NSProgressIndicator.spinning", self.control_size, |mtm| {
-            let spinner = NSProgressIndicator::new(mtm);
-            spinner.setStyle(NSProgressIndicatorStyle::Spinning);
-            spinner.setControlSize(self.control_size.into());
-            spinner.sizeToFit();
-            spinner.fittingSize()
+    /// How much is done, from 0 to 1, drawn as a ring that fills; `None`, the default, spins.
+    pub fn fraction(mut self, fraction: Option<f32>) -> Self {
+        self.fraction = fraction;
+        self
+    }
+
+    /// The fraction made safe to draw: finite and within 0 to 1.
+    pub(crate) fn done(&self) -> Option<f32> {
+        self.fraction.map(|fraction| {
+            if fraction.is_nan() {
+                0.
+            } else {
+                fraction.clamp(0., 1.)
+            }
         })
     }
-
-    fn paint(&mut self, slot: Slot, _: &mut Window, _: &mut App) {
-        let control_size = NSControlSize::from(self.control_size);
-        let spinner = slot.place(Layer::Above, |mtm, _| {
-            let spinner = NSProgressIndicator::new(mtm);
-            spinner.setStyle(NSProgressIndicatorStyle::Spinning);
-            spinner.setIndeterminate(true);
-            spinner.setControlSize(control_size);
-            spinner.setDisplayedWhenStopped(true);
-            unsafe { spinner.startAnimation(None) };
-            spinner
-        });
-        if spinner.controlSize() != control_size {
-            spinner.setControlSize(control_size);
-        }
-    }
 }
-
-hosted_element!(NativeSpinner);
 
 pub fn native_level(id: impl Into<ElementId>, value: f64) -> NativeLevel {
     NativeLevel {
@@ -179,17 +101,17 @@ pub fn native_level(id: impl Into<ElementId>, value: f64) -> NativeLevel {
 }
 
 pub struct NativeLevel {
-    id: ElementId,
-    value: f64,
-    style: LevelStyle,
-    min: f64,
-    max: f64,
-    warning: Option<f64>,
-    critical: Option<f64>,
-    editable: bool,
-    enabled: bool,
-    width: Option<Length>,
-    on_change: Option<NativeHandler>,
+    pub(crate) id: ElementId,
+    pub(crate) value: f64,
+    pub(crate) style: LevelStyle,
+    pub(crate) min: f64,
+    pub(crate) max: f64,
+    pub(crate) warning: Option<f64>,
+    pub(crate) critical: Option<f64>,
+    pub(crate) editable: bool,
+    pub(crate) enabled: bool,
+    pub(crate) width: Option<Length>,
+    pub(crate) on_change: Option<NativeHandler>,
 }
 
 impl NativeLevel {
@@ -233,56 +155,20 @@ impl NativeLevel {
         self.on_change = Some(number_handler(handler));
         self
     }
-
-    fn layout(&self) -> Style {
-        let inputs = (self.style as u8, self.min.to_bits(), self.max.to_bits());
-        let fitting = fitting_size_of("NSLevelIndicator", inputs, |mtm| {
-            let probe = NSLevelIndicator::new(mtm);
-            probe.setLevelIndicatorStyle(self.style.appkit());
-            probe.setMinValue(self.min);
-            probe.setMaxValue(self.max);
-            probe.fittingSize()
-        });
-        Style {
-            size: size(
-                self.width.unwrap_or_else(|| axis(fitting.width)),
-                px(fitting.height as f32).into(),
-            ),
-            ..Default::default()
-        }
-    }
-
-    fn paint(&mut self, slot: Slot, _: &mut Window, _: &mut App) {
-        let level = place_control(&slot, NSLevelIndicator::new);
-        let style = self.style.appkit();
-        if level.levelIndicatorStyle() != style {
-            level.setLevelIndicatorStyle(style);
-        }
-        if level.minValue() != self.min {
-            level.setMinValue(self.min);
-        }
-        if level.maxValue() != self.max {
-            level.setMaxValue(self.max);
-        }
-        let warning = self.warning.unwrap_or(self.max);
-        if level.warningValue() != warning {
-            level.setWarningValue(warning);
-        }
-        let critical = self.critical.unwrap_or(self.max);
-        if level.criticalValue() != critical {
-            level.setCriticalValue(critical);
-        }
-        if level.isEditable() != self.editable {
-            level.setEditable(self.editable);
-            level.setContinuous(self.editable);
-        }
-        sync_enabled(&level, self.enabled);
-        let wanted = self.value.clamp(self.min, self.max);
-        if level.doubleValue() != wanted {
-            level.setDoubleValue(wanted);
-        }
-        slot.on_change(ValueKind::Number, self.on_change.take());
-    }
 }
 
-hosted_element!(NativeLevel);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_spinner_fraction_is_clamped_and_nan_is_none_done() {
+        let done = |f: f32| native_spinner("s").fraction(Some(f)).done();
+        assert_eq!(done(0.4), Some(0.4));
+        assert_eq!(done(-1.), Some(0.));
+        assert_eq!(done(7.), Some(1.));
+        assert_eq!(done(f32::NAN), Some(0.));
+        assert_eq!(done(f32::INFINITY), Some(1.));
+        assert_eq!(native_spinner("s").done(), None);
+    }
+}

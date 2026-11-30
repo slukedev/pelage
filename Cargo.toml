@@ -7,7 +7,7 @@ license = "MIT"
 publish = false
 
 [workspace]
-members = ["crates/*", "founder", "founder/crates/*"]
+members = ["crates/*"]
 
 [lib]
 name = "native_gpui"
@@ -17,6 +17,8 @@ path = "src/lib.rs"
 default = []
 # Undocumented material values and private AppKit selectors.
 private-api = []
+# Windows: the Windows App Runtime ships next to the executable instead of being installed.
+self-contained = []
 
 [dependencies]
 gpui = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232" }
@@ -25,6 +27,7 @@ raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
+futures-channel = "0.3"
 objc2 = "0.6"
 objc2-app-kit = "0.3.2"
 objc2-core-foundation = "0.3.2"
@@ -48,55 +51,188 @@ objc2-quick-look-thumbnailing = { version = "0.3.2", default-features = false, f
 # without font-kit you get NoopTextSystem and no text.
 gpui_macos = { path = "crates/gpui-macos", features = ["font-kit"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Without x11 and wayland gpui_linux has no windowing backend: named here so apps get both.
+gpui_linux = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232", features = ["x11", "wayland"] }
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings", "file_chooser", "open_uri", "screenshot"] }
+futures-channel = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+# The local zone from TZ or /etc/localtime, rules from /usr/share/zoneinfo; UTC if neither exists.
+jiff = { version = "1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+log = "0.4"
+unicode-segmentation = "1.10"
+url = "2.5"
+# Asks X11 whether a window manager runs; without one nothing else draws a close button.
+x11rb = { version = "0.13", default-features = false }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+futures = "0.3"
+gpui_windows = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232" }
+log = "0.4"
+windows = { version = "0.62", features = [
+    "Foundation",
+    "UI",
+    "UI_ViewManagement",
+    "Wdk_System_SystemServices",
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_System_SystemInformation",
+    "Win32_System_Time",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+winui = { package = "native-gpui-winui", path = "crates/winui" }
+
 [dev-dependencies]
+log = "0.4"
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232", features = ["font-kit"] }
 parking_lot = "0.12"
+
+# Without x11 and wayland gpui_linux has no windowing backend and every window is headless.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232", features = ["font-kit", "x11", "wayland"] }
+
+# Every example and probe drives AppKit. Cargo has no per-target targets, so each requires a
+# feature that is only on where gpui_macos is a dependency: macOS.
+[[example]]
+name = "linux_showcase"
+path = "examples/linux_showcase.rs"
+required-features = ["gpui_linux/x11"]
+
+[[example]]
+name = "linux_click"
+path = "probes/linux_click.rs"
+required-features = ["gpui_linux/x11"]
+
+[[example]]
+name = "button"
+path = "examples/button.rs"
+required-features = ["gpui_macos/font-kit"]
 
 [[example]]
 name = "custom_glass"
 path = "examples/custom_glass.rs"
-required-features = ["private-api"]
+required-features = ["gpui_macos/font-kit", "private-api"]
+
+[[example]]
+name = "gallery"
+path = "examples/gallery.rs"
+
+# Windows only: gpui_windows is a dependency there alone.
+[[example]]
+name = "fluent_gallery"
+path = "examples/fluent_gallery.rs"
+required-features = ["gpui_windows/default"]
+
+[[example]]
+name = "glass"
+path = "examples/glass.rs"
+required-features = ["gpui_macos/font-kit"]
 
 [[example]]
 name = "glass_variants"
 path = "examples/glass_variants.rs"
-required-features = ["private-api"]
+required-features = ["gpui_macos/font-kit", "private-api"]
+
+[[example]]
+name = "keys"
+path = "examples/keys.rs"
+required-features = ["gpui_macos/font-kit"]
+
+[[example]]
+name = "material"
+path = "examples/material.rs"
+required-features = ["gpui_macos/font-kit"]
+
+[[example]]
+name = "menu"
+path = "examples/menu.rs"
+required-features = ["gpui_macos/font-kit"]
+
+[[example]]
+name = "progress"
+path = "examples/progress.rs"
+required-features = ["gpui_macos/font-kit"]
+
+[[example]]
+name = "sidebar"
+path = "examples/sidebar.rs"
+required-features = ["gpui_macos/font-kit"]
+
+[[example]]
+name = "slider"
+path = "examples/slider.rs"
+required-features = ["gpui_macos/font-kit"]
+
+[[example]]
+name = "small"
+path = "examples/small.rs"
+required-features = ["gpui_macos/font-kit"]
+
+[[example]]
+name = "surfaces"
+path = "examples/surfaces.rs"
+required-features = ["gpui_macos/font-kit"]
+
+[[example]]
+name = "text_field"
+path = "examples/text_field.rs"
+required-features = ["gpui_macos/font-kit"]
+
+[[example]]
+name = "tokens"
+path = "examples/tokens.rs"
+required-features = ["gpui_macos/font-kit"]
+
+[[example]]
+name = "window_chrome"
+path = "examples/window_chrome.rs"
+required-features = ["gpui_macos/font-kit"]
 
 [[example]]
 name = "decoration_hit"
 path = "probes/decoration_hit.rs"
+required-features = ["gpui_macos/font-kit"]
 
 [[example]]
 name = "glass_hit"
 path = "probes/glass_hit.rs"
+required-features = ["gpui_macos/font-kit"]
 
 [[example]]
 name = "menu_bar"
 path = "probes/menu_bar.rs"
+required-features = ["gpui_macos/font-kit"]
 
 [[example]]
 name = "menu_probe"
 path = "probes/menu_probe.rs"
+required-features = ["gpui_macos/font-kit"]
 
 [[example]]
 name = "ngdispatch"
 path = "probes/ngdispatch.rs"
+required-features = ["gpui_macos/font-kit"]
 
 [[example]]
 name = "sidebar_probe"
 path = "probes/sidebar_probe.rs"
+required-features = ["gpui_macos/font-kit"]
 
 [[example]]
 name = "smoke"
 path = "probes/smoke.rs"
+required-features = ["gpui_macos/font-kit"]
 
 [[example]]
 name = "tabular_figures"
 path = "probes/tabular_figures.rs"
+required-features = ["gpui_macos/font-kit"]
 
 [[example]]
 name = "z_order"
 path = "probes/z_order.rs"
+required-features = ["gpui_macos/font-kit"]
 
 [profile.release]
 lto = false
@@ -104,6 +240,7 @@ incremental = true
 
 [patch."https://github.com/zed-industries/zed"]
 gpui_macos = { path = "crates/gpui-macos" }
+gpui_windows = { path = "crates/gpui-windows" }
 
 [lints.clippy]
 type_complexity = "allow"

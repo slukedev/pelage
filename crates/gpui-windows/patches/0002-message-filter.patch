@@ -1,0 +1,131 @@
+Offer every UI-thread message to a host filter before dispatch
+
+This change applies to crates/gpui_windows/src of zed-industries/zed
+90d8514059561f0e44af0a32e84e1c329cef3232 after patches/0001.
+
+What it does:
+- New src/message_filter.rs: `set_message_filter(Box<dyn FnMut(&MSG) ->
+  bool>)` and `clear_message_filter()`, re-exported from the crate root.
+  The filter lives in a thread local of the thread that registers it,
+  which must be the thread running the application.
+- Both UI-thread message loops in src/platform.rs call `filter_message`
+  first, before translate_accelerator, TranslateMessage and
+  DispatchMessageW: the GetMessageW loop in `WindowsPlatform::run`, and
+  the PeekMessageW drain in `run_foreground_task` that keeps input and
+  paint flowing when foreground tasks exceed their 10 ms budget. A
+  filter returning true consumes the message.
+- The filter is taken out of its slot while it runs, so a message loop
+  it pumps does not re-enter it, and it may replace or clear itself; a
+  generation counter keeps such a change.
+
+Why: a WinUI 3 island needs its ContentPreTranslateMessage (keyboard
+accelerators, Tab navigation, IME) on every message before the host
+translates or dispatches it. It runs ahead of GPUI's own
+translate_accelerator so a focused island control sees its keys first.
+
+Not hooked, because they are not loops on this thread or not ours:
+file dialogs and prompts run on dedicated threads (src/dialog.rs
+show_dialog); the system's move/size and menu modal loops inside
+DefWindowProcW only expose WH_MSGFILTER, which a host can install itself.
+
+Re-apply on a roll: git apply --3way patches/0002-message-filter.patch
+---
+diff --git a/src/gpui_windows.rs b/src/gpui_windows.rs
+index e7a45a0..0442974 100644
+--- a/src/gpui_windows.rs
++++ b/src/gpui_windows.rs
+@@ -12,6 +12,7 @@ mod dispatcher;
+ mod display;
+ mod events;
+ mod keyboard;
++mod message_filter;
+ mod platform;
+ mod system_notifications;
+ mod system_settings;
+@@ -30,6 +31,7 @@ pub(crate) use dispatcher::*;
+ pub(crate) use display::*;
+ pub(crate) use events::*;
+ pub(crate) use keyboard::*;
++pub(crate) use message_filter::filter_message;
+ pub(crate) use platform::*;
+ pub(crate) use system_notifications::*;
+ pub(crate) use system_settings::*;
+@@ -38,6 +40,7 @@ pub(crate) use vsync::*;
+ pub(crate) use window::*;
+ pub(crate) use wrapper::*;
+ 
++pub use message_filter::{clear_message_filter, set_message_filter};
+ pub use platform::WindowsPlatform;
+ 
+ pub(crate) use windows::Win32::Foundation::HWND;
+diff --git a/src/message_filter.rs b/src/message_filter.rs
+new file mode 100644
+index 0000000..2202384
+--- /dev/null
++++ b/src/message_filter.rs
+@@ -0,0 +1,43 @@
++use std::cell::{Cell, RefCell};
++
++use windows::Win32::UI::WindowsAndMessaging::MSG;
++
++type MessageFilter = Box<dyn FnMut(&MSG) -> bool>;
++
++thread_local! {
++    static FILTER: RefCell<Option<MessageFilter>> = const { RefCell::new(None) };
++    static GENERATION: Cell<u64> = const { Cell::new(0) };
++}
++
++/// Sets the filter that the message loops on this thread offer every message to before GPUI
++/// translates and dispatches it, and returns the previous one. Returning `true` means the filter
++/// handled the message, which is then neither translated nor dispatched.
++///
++/// Call it on the thread that runs the application. A message pumped while the filter is running
++/// skips it.
++pub fn set_message_filter(filter: MessageFilter) -> Option<MessageFilter> {
++    replace(Some(filter))
++}
++
++/// Removes the filter set with [`set_message_filter`] on this thread and returns it.
++pub fn clear_message_filter() -> Option<MessageFilter> {
++    replace(None)
++}
++
++fn replace(filter: Option<MessageFilter>) -> Option<MessageFilter> {
++    GENERATION.set(GENERATION.get().wrapping_add(1));
++    FILTER.replace(filter)
++}
++
++/// The filter is taken out while it runs, so it can set or clear itself and pump messages.
++pub(crate) fn filter_message(msg: &MSG) -> bool {
++    let Some(mut filter) = FILTER.take() else {
++        return false;
++    };
++    let generation = GENERATION.get();
++    let handled = filter(msg);
++    if GENERATION.get() == generation {
++        FILTER.set(Some(filter));
++    }
++    handled
++}
+diff --git a/src/platform.rs b/src/platform.rs
+index 98009bf..4434bb1 100644
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -603,7 +603,7 @@ impl Platform for WindowsPlatform {
+         let mut msg = MSG::default();
+         unsafe {
+             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+-                if translate_accelerator(&msg).is_none() {
++                if !filter_message(&msg) && translate_accelerator(&msg).is_none() {
+                     _ = TranslateMessage(&msg);
+                     DispatchMessageW(&msg);
+                 }
+@@ -1295,7 +1295,7 @@ impl WindowsPlatformInner {
+                     // if we don't we might not for example process window quit events
+                     let mut msg = MSG::default();
+                     let process_message = |msg: &_| {
+-                        if translate_accelerator(msg).is_none() {
++                        if !filter_message(msg) && translate_accelerator(msg).is_none() {
+                             _ = unsafe { TranslateMessage(msg) };
+                             unsafe { DispatchMessageW(msg) };
+                         }

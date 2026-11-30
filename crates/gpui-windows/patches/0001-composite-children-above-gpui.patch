@@ -1,0 +1,44 @@
+Composite child windows above GPUI's DirectComposition content
+
+This change applies to crates/gpui_windows/src/directx_renderer.rs of
+zed-industries/zed 90d8514059561f0e44af0a32e84e1c329cef3232
+(here: src/directx_renderer.rs on the verbatim 90d8514 tree).
+
+What it does:
+- DirectComposition::new creates its target with
+  CreateTargetForHwnd(hwnd, false) instead of true. A topmost target is
+  composed above the window's child windows, so a XAML island (a child
+  HWND hosting a DesktopWindowXamlSource / DesktopChildSiteBridge) would
+  sit under GPUI's swap chain and never be seen. Not topmost, the child
+  windows compose above GPUI, as hosted NSViews do over GPUI on macOS.
+
+Related assumptions, unchanged here:
+- window.rs sets WS_EX_NOREDIRECTIONBITMAP when DirectComposition is on.
+  The parent then has no GDI redirection surface, so classic GDI-painted
+  child controls do not show; child windows that present through the
+  visual layer (XAML islands, DirectComposition, flip swap chains) do.
+- With ZED_DISABLE_DIRECT_COMPOSITION the swap chain is created for the
+  HWND itself (create_swap_chain) and this target is never made. The
+  window has no WS_CLIPCHILDREN, so that fallback can draw over child
+  windows; hosts of native children should not use it.
+- WS_EX_TOPMOST on WindowKind::PopUp is window-level z-order between
+  top-level windows and does not affect children inside a window.
+- Upstream made the same change by 06e8349 (2026-11-29); drop this patch
+  on a roll past it.
+
+Re-apply on a roll: git apply --3way patches/0001-composite-children-above-gpui.patch
+---
+diff --git a/src/directx_renderer.rs b/src/directx_renderer.rs
+index f8b86bc..277ab76 100644
+--- a/src/directx_renderer.rs
++++ b/src/directx_renderer.rs
+@@ -1014,7 +1014,8 @@ impl DirectXRenderPipelines {
+ impl DirectComposition {
+     pub fn new(dxgi_device: &IDXGIDevice, hwnd: HWND) -> Result<Self> {
+         let comp_device = get_comp_device(dxgi_device)?;
+-        let comp_target = unsafe { comp_device.CreateTargetForHwnd(hwnd, true) }?;
++        // Not topmost, so child windows such as XAML islands composite above GPUI's content.
++        let comp_target = unsafe { comp_device.CreateTargetForHwnd(hwnd, false) }?;
+         let comp_visual = unsafe { comp_device.CreateVisual() }?;
+ 
+         Ok(Self {

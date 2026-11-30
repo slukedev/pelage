@@ -51,6 +51,12 @@ use native_gpui::tokens::{
     draw_file_icon, file_icon, srgb, system_color, system_font, window_background,
 };
 
+use native_gpui::{
+    Alert, AlertRole, AlertStyle, FormRow, FormSection, NativeForm, Toast, ToastPriority,
+    dismiss_toast, form_button_row, form_row, form_section, native_form, present_alert,
+    show_toast,
+};
+
 fn main() {
     let _ = MenuCommand::checked::<CheckState>;
     let _ = MenuEntry::file_icon;
@@ -58,4 +64,15 @@ fn main() {
     let _ = ToolbarItem::selectable;
     let _ = ToolbarStyle::Preference;
     let _ = NativeSidebar::take_sidebar_resize;
+    let _ = |c: native_gpui::NativeButton| c.accessible_label("Name");
+    let _ = |c: native_gpui::NativeCheckbox| c.accessible_label("Name");
+    let _ = |c: native_gpui::NativeColorWell| c.accessible_label("Name");
+    let _ = |c: native_gpui::NativeDatePicker| c.accessible_label("Name");
+    let _ = |c: native_gpui::NativePopup| c.accessible_label("Name");
+    let _ = |c: native_gpui::NativeRadio| c.accessible_label("Name");
+    let _ = |c: native_gpui::NativeSegmented| c.accessible_label("Name");
+    let _ = |c: native_gpui::NativeSlider| c.accessible_label("Name");
+    let _ = |c: native_gpui::NativeStepper| c.accessible_label("Name");
+    let _ = |c: native_gpui::NativeSwitch| c.accessible_label("Name");
+    let _ = |c: native_gpui::NativeTextField| c.accessible_label("Name");
 }

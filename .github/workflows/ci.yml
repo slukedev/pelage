@@ -2,74 +2,211 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**", "fix/**"]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
 
 jobs:
-  check:
+  macos:
     runs-on: macos-26
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: cargo-${{ hashFiles('Cargo.lock') }}
-      - run: rustup update stable && rustup default stable && rustup component add rustfmt
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ runner.os }}
+          save-if: ${{ github.event_name == 'push' }}
       - run: cargo fmt --all --check
-      - run: cargo build --release --examples
-      - run: cargo build --release --examples --features private-api
-      - run: cargo build --release -p founder
-      - run: cargo test --release --lib
-      - run: cargo test --release -p finder-fs -p fsearch -p founder-cli -p finder-sftp
-      - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
+      - run: cargo build --locked --release --examples
+      - run: cargo build --locked --release --examples --features private-api
+      - run: cargo test --locked --release --lib
+      - run: cargo doc --locked --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
       - run: ./scripts/surface.sh
 
-  release:
-    needs: check
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    runs-on: macos-26
-    permissions:
-      contents: write
-    concurrency:
-      group: release
-      cancel-in-progress: false
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
     env:
-      GH_TOKEN: ${{ github.token }}
+      # Windows App Runtime 2.7, the file aka.ms/windowsappsdk/2.7/latest pointed to on 2026-11-29.
+      WINDOWS_APP_RUNTIME_URL: https://download.microsoft.com/download/b79f2091-5e42-4955-91b2-44d1b3f2f845/WindowsAppRuntimeInstall-x64.exe
+      WINDOWS_APP_RUNTIME_SHA256: ed1ac8aa9497473389a288017c7fc352c382ba8df6c08f36ddb5815bff283b2a
+      # The bootstrapper an unpackaged app ships next to its exe, from the pinned Foundation NuGet.
+      FOUNDATION_NUPKG_URL: https://api.nuget.org/v3-flatcontainer/microsoft.windowsappsdk.foundation/2.7.0/microsoft.windowsappsdk.foundation.2.7.0.nupkg
+      FOUNDATION_NUPKG_SHA256: 4131660bda7476eef751ce134c9847b5a79e4051809bffbf9dd171f4246afdf8
+      SMOKE_EXAMPLE: gallery
+      SMOKE_SECONDS: 6
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-      - id: version
+          persist-credentials: false
+      - name: Toolchain
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' founder/Cargo.toml | head -1)
-          echo "version=$version" >> "$GITHUB_ENV"
-          gh release view "v$version" >/dev/null 2>&1 || echo "publish=true" >> "$GITHUB_OUTPUT"
-      - if: steps.version.outputs.publish == 'true'
-        run: |
-          {
-            ./founder/scripts/notes.sh "$version"
-            printf '\nUnsigned: move it to Applications, open it, then allow it under System Settings > Privacy & Security.\n'
-          } > "$RUNNER_TEMP/notes.md"
-      - if: steps.version.outputs.publish == 'true'
-        uses: actions/cache@v4
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --component clippy
+          rustup default stable-x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            ~/.cargo/bin
-          key: release-${{ hashFiles('Cargo.lock') }}
-      - if: steps.version.outputs.publish == 'true'
-        run: rustup update stable && rustup default stable
-      - if: steps.version.outputs.publish == 'true'
-        run: cargo about --version || cargo install cargo-about --locked --features cli
-      - if: steps.version.outputs.publish == 'true'
-        run: ./founder/scripts/release.sh
-      - if: steps.version.outputs.publish == 'true'
+          key: ${{ runner.os }}
+          save-if: ${{ github.event_name == 'push' }}
+      # The vendored gpui crates are checked upstream; ours and the WinUI bindings are gated here.
+      - run: cargo build --locked --release --examples -p native-gpui -p native-gpui-winui
+      - run: cargo test --locked --release --lib -p native-gpui -p native-gpui-winui
+      - run: cargo clippy --locked --release --all-targets -p native-gpui -p native-gpui-winui -- -D warnings
+      - run: cargo doc --locked --no-deps -p native-gpui -p native-gpui-winui
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+      - name: Windows App SDK bootstrapper
+        shell: pwsh
         run: |
-          gh release create "v$version" dist/Founder.zip dist/Founder.zip.sha256 \
-            --target "$GITHUB_SHA" \
-            --title "Found'er $version" \
-            --latest \
-            --notes-file "$RUNNER_TEMP/notes.md"
+          $nupkg = Join-Path $env:RUNNER_TEMP 'foundation.nupkg'
+          Invoke-WebRequest -Uri $env:FOUNDATION_NUPKG_URL -OutFile $nupkg
+          $hash = (Get-FileHash $nupkg -Algorithm SHA256).Hash
+          if ($hash -ne $env:FOUNDATION_NUPKG_SHA256) { throw "Foundation NuGet hash is $hash" }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($nupkg)
+          try {
+            $entry = $zip.GetEntry('runtimes/win-x64/native/Microsoft.WindowsAppRuntime.Bootstrap.dll')
+            if (-not $entry) { throw 'no x64 bootstrapper in the Foundation NuGet' }
+            $dll = Join-Path (Resolve-Path target/release/examples) $entry.Name
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $dll, $true)
+          } finally {
+            $zip.Dispose()
+          }
+          $signature = Get-AuthenticodeSignature $dll
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+            throw "bootstrapper signature is $($signature.Status), signed by '$($signature.SignerCertificate.Subject)'"
+          }
+          "bootstrapper signed by $($signature.SignerCertificate.Subject)"
+
+      - name: Windows App SDK runtime
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'windowsappruntimeinstall-x64.exe'
+          Invoke-WebRequest -Uri $env:WINDOWS_APP_RUNTIME_URL -OutFile $installer
+          $hash = (Get-FileHash $installer -Algorithm SHA256).Hash
+          if ($hash -ne $env:WINDOWS_APP_RUNTIME_SHA256) { throw "runtime installer hash is $hash" }
+          $signature = Get-AuthenticodeSignature $installer
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+            throw "installer signature is $($signature.Status), signed by '$($signature.SignerCertificate.Subject)'"
+          }
+          $install = Start-Process -FilePath $installer -ArgumentList '--quiet' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "runtime installer exited with $($install.ExitCode)" }
+          $packages = Get-AppxPackage '*WindowsAppRuntime*'
+          $packages | Format-Table Name, Version, Architecture -AutoSize
+          if (-not ($packages | Where-Object { $_.Name -eq 'Microsoft.WindowsAppRuntime.2' -and [version]$_.Version -ge [version]'2.7.0.0' })) {
+            throw 'no Windows App Runtime 2.7 framework package after install'
+          }
+
+      # The bindings alone in a plain Win32 window: starts, shows its island, closes cleanly.
+      - name: Smoke the WinUI bindings
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path shots | Out-Null
+          $exe = Resolve-Path target/release/examples/hello.exe
+          $app = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru `
+            -RedirectStandardError shots/hello.stderr.log
+          $null = $app.Handle
+          $deadline = (Get-Date).AddSeconds(30)
+          while ((Get-Date) -lt $deadline -and -not $app.HasExited -and $app.MainWindowHandle -eq [IntPtr]::Zero) {
+            Start-Sleep -Milliseconds 250
+            $app.Refresh()
+          }
+          Start-Sleep -Seconds 3
+          if ($app.HasExited) { throw ("hello exited early with 0x{0:X8}" -f $app.ExitCode) }
+          if (-not $app.CloseMainWindow()) { throw "hello has no window to close" }
+          if (-not $app.WaitForExit(15000)) { Stop-Process -Id $app.Id -Force; throw "hello did not exit after WM_CLOSE" }
+          $app.WaitForExit()
+          if ($app.ExitCode -ne 0) { throw ("hello exited with 0x{0:X8}" -f $app.ExitCode) }
+          "hello ran and closed with exit code 0"
+
+      # Hosted Windows runners run jobs in an interactive desktop session, so the window is real,
+      # CopyFromScreen sees it and SendInput reaches it.
+      - name: Smoke the gallery
+        shell: pwsh
+        run: scripts/windows/gallery.ps1 -Exe "target/release/examples/$env:SMOKE_EXAMPLE.exe" -Out shots -Seconds $env:SMOKE_SECONDS
+
+      # The Windows-only gallery: Tab into the pane, a second window, the menu bar, live theme.
+      - name: Smoke the Fluent gallery
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: scripts/windows/smoke.ps1 -Exe target/release/examples/fluent_gallery.exe -Out shots -Seconds 8
+
+      - name: Upload the Windows smoke
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-smoke
+          path: shots/
+          if-no-files-found: warn
+          retention-days: 14
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev mesa-vulkan-drivers \
+            libx11-xcb-dev libxcb-xkb-dev libfontconfig-dev libfreetype-dev libssl-dev libzstd-dev \
+            xvfb imagemagick xdotool dbus-x11 python3-dbus python3-gi
+      - name: Toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ runner.os }}
+          save-if: ${{ github.event_name == 'push' }}
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --release --all-targets -- -D warnings
+      - run: cargo test --locked --release --lib
+      - run: cargo doc --locked --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - run: cargo build --locked --release --examples
+      - name: Smoke under Xvfb in light and dark
+        run: scripts/linux/smoke.sh shots
+        env:
+          SMOKE_REQUIRE: 1
+      - name: Upload the Linux smoke
+        if: always() && hashFiles('shots/**') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-linux
+          path: shots/
+          retention-days: 14
+
+  deny:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check
