@@ -1,0 +1,196 @@
+//! The public hooks a UIKit realizer uses to host native views over a GPUI window.
+
+use crate::{guard, window::WindowState};
+use block2::RcBlock;
+use gpui::WindowInsets;
+use objc2::{
+    ClassType, MainThreadMarker, msg_send,
+    rc::{Retained, Weak as ObjcWeak},
+    runtime::{AnyClass, ProtocolObject},
+};
+use objc2_ui_kit::{
+    UITraitAccessibilityContrast, UITraitChangeRegistration, UITraitCollection,
+    UITraitDisplayScale, UITraitEnvironment, UITraitHorizontalSizeClass, UITraitLayoutDirection,
+    UITraitLegibilityWeight, UITraitPreferredContentSizeCategory, UITraitUserInterfaceStyle,
+    UITraitVerticalSizeClass, UIView, UIViewController,
+};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use std::{
+    cell::{Cell, RefCell},
+    ptr::NonNull,
+    rc::Rc,
+};
+
+/// A trait of the window's `UITraitCollection` that [`NativeWindow::observe_traits`] can watch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Trait {
+    UserInterfaceStyle,
+    PreferredContentSizeCategory,
+    AccessibilityContrast,
+    LegibilityWeight,
+    LayoutDirection,
+    HorizontalSizeClass,
+    VerticalSizeClass,
+    DisplayScale,
+}
+
+impl Trait {
+    fn class(self) -> &'static AnyClass {
+        match self {
+            Self::UserInterfaceStyle => UITraitUserInterfaceStyle::class(),
+            Self::PreferredContentSizeCategory => UITraitPreferredContentSizeCategory::class(),
+            Self::AccessibilityContrast => UITraitAccessibilityContrast::class(),
+            Self::LegibilityWeight => UITraitLegibilityWeight::class(),
+            Self::LayoutDirection => UITraitLayoutDirection::class(),
+            Self::HorizontalSizeClass => UITraitHorizontalSizeClass::class(),
+            Self::VerticalSizeClass => UITraitVerticalSizeClass::class(),
+            Self::DisplayScale => UITraitDisplayScale::class(),
+        }
+    }
+}
+
+type InsetsCallback = Rc<RefCell<dyn FnMut(&WindowInsets)>>;
+
+#[derive(Default)]
+pub(crate) struct Observers {
+    next_id: Cell<u64>,
+    insets: RefCell<Vec<(u64, InsetsCallback)>>,
+}
+
+impl Observers {
+    pub(crate) fn insets_changed(&self, insets: &WindowInsets) {
+        let callbacks: Vec<InsetsCallback> = self
+            .insets
+            .borrow()
+            .iter()
+            .map(|(_, callback)| callback.clone())
+            .collect();
+        for callback in callbacks {
+            if let Ok(mut callback) = callback.try_borrow_mut() {
+                callback(insets);
+            }
+        }
+    }
+}
+
+/// Unsubscribes when dropped.
+#[must_use = "dropping a Subscription unsubscribes"]
+pub struct Subscription(Option<Box<dyn FnOnce()>>);
+
+impl Subscription {
+    /// Keeps the subscription for the window's lifetime.
+    pub fn detach(mut self) {
+        self.0.take();
+    }
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        if let Some(unsubscribe) = self.0.take() {
+            unsubscribe();
+        }
+    }
+}
+
+/// A GPUI window's UIKit side: the root `GPUIView` (where hosted UIKit views go), its view
+/// controller (for presenting), its traits and its insets.
+///
+/// Get one from anything with a window handle, such as `gpui::Window`. Main thread only.
+/// Callbacks never run inside a GPUI update: they run on a later main-queue turn when UIKit
+/// reports a change while GPUI is on the stack.
+pub struct NativeWindow {
+    window: Rc<WindowState>,
+}
+
+impl NativeWindow {
+    /// The UIKit window behind `handle`, or `None` off the main thread or for a handle that is
+    /// not a gpui_ios window.
+    pub fn from_window_handle(handle: &impl HasWindowHandle) -> Option<Self> {
+        MainThreadMarker::new()?;
+        let RawWindowHandle::UiKit(handle) = handle.window_handle().ok()?.as_raw() else {
+            return None;
+        };
+        // SAFETY: a UiKit window handle's `ui_view` is a live UIView while the handle is
+        // borrowed; it is only read here, on the main thread, and then checked to be a GPUIView.
+        let view: &UIView = unsafe { handle.ui_view.cast::<UIView>().as_ref() };
+        WindowState::from_view(view).map(|window| Self { window })
+    }
+
+    /// The root view. Hosted UIKit views are its subviews; UIKit hit testing sends touches on
+    /// them to them and touches anywhere else to GPUI.
+    pub fn view(&self) -> Retained<UIView> {
+        Retained::into_super(self.window.view.clone())
+    }
+
+    /// The scene's root view controller, for presenting alerts, sheets and pickers.
+    pub fn view_controller(&self) -> Retained<UIViewController> {
+        Retained::into_super(self.window.controller.clone())
+    }
+
+    pub fn trait_collection(&self) -> Retained<UITraitCollection> {
+        self.window.view.traitCollection()
+    }
+
+    /// The safe area and keyboard insets, in GPUI pixels (points).
+    pub fn insets(&self) -> WindowInsets {
+        self.window.insets()
+    }
+
+    /// Calls `callback` after the insets change, once per change.
+    pub fn observe_insets(&self, callback: impl FnMut(&WindowInsets) + 'static) -> Subscription {
+        let observers = &self.window.observers;
+        let id = observers.next_id.get();
+        observers.next_id.set(id + 1);
+        let callback: InsetsCallback = Rc::new(RefCell::new(callback));
+        observers.insets.borrow_mut().push((id, callback));
+        let window = Rc::downgrade(&self.window);
+        Subscription(Some(Box::new(move || {
+            if let Some(window) = window.upgrade() {
+                window
+                    .observers
+                    .insets
+                    .borrow_mut()
+                    .retain(|(other, _)| *other != id);
+            }
+        })))
+    }
+
+    /// Calls `callback` with the new trait collection after any of `traits` changes, using
+    /// `registerForTraitChanges:withHandler:` on the root view.
+    pub fn observe_traits(
+        &self,
+        traits: &[Trait],
+        callback: impl FnMut(&UITraitCollection) + 'static,
+    ) -> Subscription {
+        let callback = Rc::new(RefCell::new(callback));
+        let view = ObjcWeak::from_retained(&self.window.view);
+        let handler = RcBlock::new(
+            move |_: NonNull<ProtocolObject<dyn UITraitEnvironment>>,
+                  _: NonNull<UITraitCollection>| {
+                let callback = callback.clone();
+                let view = view.clone();
+                crate::platform::defer_on_main(move |_| {
+                    let Some(view) = view.load() else { return };
+                    if let Ok(mut callback) = callback.try_borrow_mut() {
+                        guard(|| callback(&view.traitCollection()));
+                    }
+                });
+            },
+        );
+        let classes: Vec<&AnyClass> = traits.iter().map(|t| t.class()).collect();
+        let traits = crate::window::trait_array(&classes);
+        // SAFETY: `registerForTraitChanges:withHandler:` takes an array of UITraitDefinition
+        // classes and a handler block, and returns the registration that unregisters it.
+        let registration: Retained<ProtocolObject<dyn UITraitChangeRegistration>> = unsafe {
+            msg_send![&*self.window.view, registerForTraitChanges: &*traits, withHandler: &*handler]
+        };
+        let view = ObjcWeak::from_retained(&self.window.view);
+        Subscription(Some(Box::new(move || {
+            if let Some(view) = view.load() {
+                // SAFETY: `registration` came from this view's `registerForTraitChanges:`.
+                let _: () = unsafe { msg_send![&*view, unregisterForTraitChanges: &*registration] };
+            }
+        })))
+    }
+}

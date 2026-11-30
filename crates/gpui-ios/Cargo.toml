@@ -1,0 +1,40 @@
+[package]
+name = "gpui_ios"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "UIKit platform for GPUI: UIScene lifecycle, a CAMetalLayer view, touch, keyboard and text input"
+
+[lints.clippy]
+type_complexity = "allow"
+
+[lib]
+path = "src/gpui_ios.rs"
+
+[features]
+default = []
+font-kit = ["gpui_apple/font-kit"]
+runtime_shaders = ["gpui_apple/runtime_shaders"]
+
+[dependencies]
+gpui = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232" }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+anyhow = "1.0.86"
+block2 = "0.6"
+collections = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232" }
+dispatch2 = { version = "0.3", default-features = false, features = ["std", "block2", "objc2"] }
+futures = "0.3.34"
+gpui_apple = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232" }
+gpui_util = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232" }
+log = { version = "0.4", default-features = false, features = ["std"] }
+objc2 = "0.6"
+objc2-core-foundation = "0.3.2"
+objc2-foundation = "0.3.2"
+objc2-quartz-core = "0.3.2"
+objc2-ui-kit = "0.3.2"
+parking_lot = "0.12.1"
+raw-window-handle = "0.6"
+scheduler = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232" }
+uuid = "1.1"
