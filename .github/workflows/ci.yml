@@ -42,6 +42,72 @@ jobs:
           RUSTDOCFLAGS: -D warnings
       - run: ./scripts/surface.sh
 
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+      SMOKE_EXAMPLE: gallery
+      SMOKE_SECONDS: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+          rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ runner.os }}-ios
+          save-if: ${{ github.event_name == 'push' }}
+      - run: cargo build --locked --release --target aarch64-apple-ios-sim --examples
+      # The device target compiles; nothing is signed or run for it here.
+      - run: cargo build --locked --release --target aarch64-apple-ios --lib
+      # The vendored gpui crates are checked upstream; ours and gpui_ios are gated here.
+      - run: cargo clippy --locked --release --target aarch64-apple-ios-sim --all-targets -p native-gpui -p gpui_ios -- -D warnings
+      - run: cargo doc --locked --no-deps --target aarch64-apple-ios-sim -p native-gpui -p gpui_ios
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+      # A fresh iPhone on the newest iOS runtime the runner has, booted headless.
+      - name: Simulator
+        id: simulator
+        run: |
+          read -r runtime device < <(xcrun simctl list -j runtimes | python3 -I -c '
+          import json, sys
+          runtimes = [r for r in json.load(sys.stdin)["runtimes"]
+                      if r.get("platform") == "iOS" and r.get("isAvailable")]
+          runtimes.sort(key=lambda r: [int(p) for p in r["version"].split(".")])
+          if not runtimes or int(runtimes[-1]["version"].split(".")[0]) < 26:
+              sys.exit("no iOS 26 or later simulator runtime")
+          runtime = runtimes[-1]
+          phones = [d for d in runtime["supportedDeviceTypes"] if d.get("productFamily") == "iPhone"]
+          if not phones:
+              sys.exit("no iPhone for " + runtime["identifier"])
+          print(runtime["identifier"], phones[0]["identifier"])
+          ')
+          udid=$(xcrun simctl create ng-smoke "$device" "$runtime")
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          printf 'udid=%s\n' "$udid" >>"$GITHUB_OUTPUT"
+          printf '%s on %s: %s\n' "$device" "$runtime" "$udid"
+
+      - name: Smoke the gallery on the simulator
+        run: scripts/ios/smoke.sh "$SMOKE_EXAMPLE" "$UDID" shots "$SMOKE_SECONDS"
+        env:
+          UDID: ${{ steps.simulator.outputs.udid }}
+          SMOKE_BINARY: target/aarch64-apple-ios-sim/release/examples/${{ env.SMOKE_EXAMPLE }}
+
+      - name: Upload the iOS smoke
+        if: always() && hashFiles('shots/**') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-smoke
+          path: shots/
+          retention-days: 14
+
   windows:
     runs-on: windows-2025
     timeout-minutes: 60
