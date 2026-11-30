@@ -830,7 +830,7 @@ impl NativeElement for NativePopup {
             popup.setBordered(self.bordered);
         }
         sync_enabled(&popup, self.enabled);
-        sync_accessible_label(&popup, self.accessible_label.as_ref());
+        sync_accessible_label(&popup, self.accessible_label.as_ref(), "");
         if popup.isTransparent() != self.tinted {
             popup.setTransparent(self.tinted);
         }

@@ -19,6 +19,17 @@ pub fn accessible_name(own: Option<&SharedString>) -> Option<SharedString> {
     own.cloned().or(offered)
 }
 
+/// [`accessible_name`] for a control with a title of its own, such as a button's label or a
+/// symbol's description. The title names it, as the label a user sees must be in its name: the
+/// row's offer is spent but not taken.
+pub fn titled_name(own: Option<&SharedString>, title: &str) -> Option<SharedString> {
+    let name = accessible_name(own);
+    if own.is_none() && !title.trim().is_empty() {
+        return None;
+    }
+    name
+}
+
 /// `child`, its first control named `label` unless the app named it.
 pub fn labelled(label: SharedString, child: AnyElement) -> Labelled {
     Labelled { label, child }
@@ -119,6 +130,23 @@ mod tests {
             assert_eq!(accessible_name(None), None);
         });
         assert_eq!(accessible_name(None), None);
+    }
+
+    #[test]
+    fn a_titled_control_spends_the_offer_without_taking_it() {
+        offer(&"Wi-Fi".into(), || {
+            assert_eq!(titled_name(None, "Change…"), None);
+            assert_eq!(accessible_name(None), None);
+        });
+        offer(&"Wi-Fi".into(), || {
+            assert_eq!(titled_name(None, " ").as_deref(), Some("Wi-Fi"));
+        });
+        offer(&"Wi-Fi".into(), || {
+            assert_eq!(
+                titled_name(Some(&"Network".into()), "Change…").as_deref(),
+                Some("Network")
+            );
+        });
     }
 
     #[test]

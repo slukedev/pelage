@@ -115,7 +115,7 @@ impl NativeElement for NativeCheckbox {
         sync_state(&button, self.state);
         sync_title(&button, &self.title);
         sync_enabled(&button, self.enabled);
-        sync_accessible_label(&button, self.accessible_label.as_ref());
+        sync_accessible_label(&button, self.accessible_label.as_ref(), &self.title);
         slot.on_change(ValueKind::Int, self.on_change.take());
     }
 }
@@ -144,7 +144,7 @@ impl NativeElement for NativeRadio {
         sync_state(&button, self.selected.into());
         sync_title(&button, &self.title);
         sync_enabled(&button, self.enabled);
-        sync_accessible_label(&button, self.accessible_label.as_ref());
+        sync_accessible_label(&button, self.accessible_label.as_ref(), &self.title);
         slot.on_change(ValueKind::Bool, self.on_change.take());
     }
 }
@@ -290,7 +290,7 @@ impl NativeElement for NativeButton {
             button.setKeyEquivalent(&NSString::from_str(wanted));
         }
         sync_enabled(&button, self.enabled);
-        sync_accessible_label(&button, self.accessible_label.as_ref());
+        sync_accessible_label(&button, self.accessible_label.as_ref(), &self.title);
         match self.on {
             Some(_) => {
                 let clicked = self.on_click.take().map(|handler| -> NativeDispatch {
@@ -373,7 +373,7 @@ impl NativeElement for NativeSegmented {
             }
         }
         sync_enabled(&control, self.enabled);
-        sync_accessible_label(&control, self.accessible_label.as_ref());
+        sync_accessible_label(&control, self.accessible_label.as_ref(), "");
         for segment in 0..control.segmentCount() {
             let wanted = self.segments_enabled.get(segment as usize) != Some(&false);
             if control.isEnabledForSegment(segment) != wanted {

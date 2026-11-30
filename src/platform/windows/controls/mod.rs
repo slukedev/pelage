@@ -13,7 +13,7 @@ use gpui::{App, SharedString, Window};
 use winui::bindings::{AutomationProperties, Control, UIElement};
 use winui::windows_core::{EventRevoker, Interface, Result};
 
-use crate::core::a11y::accessible_name;
+use crate::core::a11y::titled_name;
 use crate::core::value::{ControlSize, Layer, NativeDispatch, NativeHandler, NativeValue};
 use crate::platform::windows::runtime;
 use crate::platform::windows::surface::{Events, Slot};
@@ -55,10 +55,10 @@ impl<X: Interface, S: Default> Live<X, S> {
 }
 
 impl<X, S> Live<X, S> {
-    /// Its UI Automation name: the app's, else its form row's, else `fallback`.
-    pub(crate) fn sync_name(&self, own: Option<&SharedString>, fallback: &str) {
+    /// Its UI Automation name: the app's, else its `title`, else its form row's.
+    pub(crate) fn sync_name(&self, own: Option<&SharedString>, title: &str) {
         let wanted =
-            accessible_name(own).unwrap_or_else(|| SharedString::from(fallback.to_owned()));
+            titled_name(own, title).unwrap_or_else(|| SharedString::from(title.to_owned()));
         if changed(&mut self.name.borrow_mut(), wanted.clone()) {
             report(
                 "control.name",

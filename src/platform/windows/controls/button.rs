@@ -357,7 +357,7 @@ impl NativeElement for NativeCheckbox {
             font_size_for(self.control_size),
         );
         sync_enabled(&live.control, &mut shadow.enabled, self.enabled);
-        live.sync_name(self.accessible_label.as_ref(), "");
+        live.sync_name(self.accessible_label.as_ref(), &self.title);
         slot.on_change(
             crate::core::value::ValueKind::Int,
             held.acking(self.on_change.take()),
@@ -422,7 +422,7 @@ impl NativeElement for NativeRadio {
             font_size_for(self.control_size),
         );
         sync_enabled(&live.control, &mut shadow.enabled, self.enabled);
-        live.sync_name(self.accessible_label.as_ref(), "");
+        live.sync_name(self.accessible_label.as_ref(), &self.title);
         slot.on_change(
             crate::core::value::ValueKind::Bool,
             held.acking(self.on_change.take()),

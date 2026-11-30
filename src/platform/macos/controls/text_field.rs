@@ -103,7 +103,7 @@ impl NativeElement for NativeTextField {
         sync_control_size(&field, self.control_size);
         sync_font_size(&field, self.font_size.map(f64::from));
         sync_enabled(&field, self.enabled);
-        sync_accessible_label(&field, self.accessible_label.as_ref());
+        sync_accessible_label(&field, self.accessible_label.as_ref(), "");
         if self.borderless && field.drawsBackground() {
             field.setBezeled(false);
             field.setBordered(false);

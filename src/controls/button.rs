@@ -31,8 +31,8 @@ pub struct NativeCheckbox {
 }
 
 impl NativeCheckbox {
-    /// The name assistive technology reads for this control. A form row gives its title to a
-    /// control without one; an icon-only control needs one.
+    /// The name assistive technology reads for this control, in place of its title. A form
+    /// row gives its own title only to a control that has neither.
     pub fn accessible_label(mut self, label: impl Into<SharedString>) -> Self {
         self.accessible_label = Some(label.into());
         self
@@ -103,8 +103,8 @@ pub struct NativeRadio {
 }
 
 impl NativeRadio {
-    /// The name assistive technology reads for this control. A form row gives its title to a
-    /// control without one; an icon-only control needs one.
+    /// The name assistive technology reads for this control, in place of its title. A form
+    /// row gives its own title only to a control that has neither.
     pub fn accessible_label(mut self, label: impl Into<SharedString>) -> Self {
         self.accessible_label = Some(label.into());
         self
@@ -190,8 +190,8 @@ pub struct NativeButton {
 }
 
 impl NativeButton {
-    /// The name assistive technology reads for this control. A form row gives its title to a
-    /// control without one; an icon-only control needs one.
+    /// The name assistive technology reads for this control, in place of its title. A form
+    /// row gives its own title only to a control that has neither.
     pub fn accessible_label(mut self, label: impl Into<SharedString>) -> Self {
         self.accessible_label = Some(label.into());
         self

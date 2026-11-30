@@ -20,7 +20,7 @@ use objc2_app_kit::{NSAccessibility, NSControl, NSControlSize, NSFont, NSImage, 
 use objc2_foundation::{MainThreadMarker, NSSize, NSString};
 
 pub(crate) use crate::controls::with_width;
-use crate::core::a11y::accessible_name;
+use crate::core::a11y::titled_name;
 pub(crate) use crate::core::element::snap_origin;
 pub(crate) use crate::core::value::CheckState;
 pub(crate) use crate::core::value::hash_of;
@@ -73,9 +73,17 @@ fn sync_enabled(control: &NSControl, enabled: bool) {
     }
 }
 
-/// An accessible name the control lacks is left as AppKit derives it.
-fn sync_accessible_label(view: &NSView, own: Option<&SharedString>) {
-    let Some(wanted) = accessible_name(own) else {
+/// The app's name, else its form row's for a control without a `title`; with neither, AppKit
+/// derives one, as it does from a title.
+fn sync_accessible_label(view: &NSView, own: Option<&SharedString>, title: &str) {
+    let Some(wanted) = titled_name(own, title) else {
+        // A label equal to the title is AppKit's own, as a symbol's description is.
+        if view
+            .accessibilityLabel()
+            .is_some_and(|current| !nsstring_is(&current, title))
+        {
+            view.setAccessibilityLabel(None);
+        }
         return;
     };
     if !view

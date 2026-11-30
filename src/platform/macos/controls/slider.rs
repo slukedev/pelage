@@ -73,7 +73,7 @@ impl NativeElement for NativeSlider {
             held.0.set(Some(wanted));
         }
         sync_enabled(&slider, self.enabled);
-        sync_accessible_label(&slider, self.accessible_label.as_ref());
+        sync_accessible_label(&slider, self.accessible_label.as_ref(), "");
 
         let handler = self.on_change.take().map(|handler| -> NativeHandler {
             let held = held.0.clone();

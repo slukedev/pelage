@@ -43,7 +43,7 @@ impl NativeElement for NativeSwitch {
             switch.setState(wanted);
         }
         sync_enabled(&switch, self.enabled);
-        sync_accessible_label(&switch, self.accessible_label.as_ref());
+        sync_accessible_label(&switch, self.accessible_label.as_ref(), "");
         slot.on_change(ValueKind::Bool, self.on_change.take());
     }
 }

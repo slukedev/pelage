@@ -7,7 +7,7 @@ use gpui::{
 
 use super::{Disabled, Focus, font_scale, keyed, shape, text_base};
 use crate::controls::{NativeCheckbox, NativeRadio};
-use crate::core::a11y::accessible_name;
+use crate::core::a11y::titled_name;
 use crate::core::element::{ComposedElement, composed_element};
 use crate::core::value::{CheckState, ControlSize, NativeHandler, NativeValue};
 use crate::platform::linux::controls::FocusStop;
@@ -199,7 +199,7 @@ impl ComposedElement for NativeCheckbox {
             Parts {
                 id: &self.id,
                 title: &self.title,
-                name: accessible_name(self.accessible_label.as_ref()),
+                name: titled_name(self.accessible_label.as_ref(), &self.title),
                 state,
                 radio: false,
                 enabled: self.enabled,
@@ -221,7 +221,7 @@ impl ComposedElement for NativeRadio {
             Parts {
                 id: &self.id,
                 title: &self.title,
-                name: accessible_name(self.accessible_label.as_ref()),
+                name: titled_name(self.accessible_label.as_ref(), &self.title),
                 state: self.selected.into(),
                 radio: true,
                 enabled: self.enabled,
