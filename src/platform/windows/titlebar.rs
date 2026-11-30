@@ -14,7 +14,7 @@ use gpui::{
 use crate::core::theme::Theme;
 use crate::platform::windows::palette::{Chrome, chrome};
 use crate::platform::windows::sidebar::NativeSidebar;
-use crate::platform::windows::surface::gpui_hwnd;
+use crate::platform::windows::surface::{gpui_hwnd, surface_for};
 use crate::platform::windows::window::windows_build;
 
 /// WinUI's title bar: 32 epx, or the tall 48 once it holds the pane button.
@@ -100,22 +100,49 @@ pub(crate) fn title_bar(window: &mut Window, cx: &App, pane: Option<NativeSideba
                 .child("\u{E700}"),
         );
     }
-    let title = window_text(gpui_hwnd(window));
-    bar.child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .pl(px(if tall { 12. } else { 16. }))
-            .text_size(px(12.))
-            .font_weight(FontWeight::NORMAL)
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .child(title),
-    )
-    .child(caption_buttons(window, colors, text))
-    .into_any_element()
+    let hwnd = gpui_hwnd(window);
+    let title = window_text(hwnd);
+    // A dialog's smoke reaches the title bar, as it does in WinUI; the caption buttons stay live.
+    let smoke = surface_for(hwnd).is_some_and(|surface| surface.has_overlay());
+    bar.relative()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .pl(px(if tall { 12. } else { 16. }))
+                .text_size(px(12.))
+                .font_weight(FontWeight::NORMAL)
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(title),
+        )
+        .child(caption_buttons(window, colors, text))
+        .when(smoke, |this| {
+            this.child(
+                div()
+                    .id("native-gpui-title-smoke")
+                    .occlude()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left_0()
+                    .right(px(CAPTION_WIDTH * 3.))
+                    .bg(SMOKE),
+            )
+        })
+        .into_any_element()
 }
+
+/// Fluent's `SmokeFillColorDefault`, in light and dark alike.
+const SMOKE: Hsla = Hsla {
+    h: 0.,
+    s: 0.,
+    l: 0.,
+    a: 0x4D as f32 / 255.,
+};
+
+const CAPTION_WIDTH: f32 = 46.;
 
 #[derive(Copy, Clone)]
 enum Caption {
@@ -160,7 +187,7 @@ fn caption_button(caption: Caption, colors: Chrome, text: Hsla) -> impl IntoElem
         .flex()
         .items_center()
         .justify_center()
-        .w(px(46.))
+        .w(px(CAPTION_WIDTH))
         .h_full()
         .text_color(text)
         .hover(move |style| style.bg(hover).text_color(hover_text))
