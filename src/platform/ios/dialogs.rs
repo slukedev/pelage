@@ -8,20 +8,24 @@
 //! app's `tmp` off the main thread, exports a copy of it wherever the user picks, and deletes it.
 //! [`save_file`] predates it and keeps its behaviour: it exports an empty placeholder, moved to
 //! where the user puts it, and answers its new path for the app to write within that file's
-//! held security scope.
+//! held security scope. Each save stages in a folder of its own, removed when the save ends or
+//! its task is dropped; folders a killed process left are swept at launch.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::Once;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use block2::RcBlock;
 use futures_channel::oneshot;
-use gpui::{App, Hsla, Rgba, Task, Window};
+use gpui::{App, BackgroundExecutor, Hsla, Rgba, Task, Window};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send};
-use objc2_foundation::{MainThreadMarker, NSArray, NSDictionary, NSObject, NSString, NSURL};
+use objc2_foundation::{
+    MainThreadMarker, NSArray, NSDictionary, NSObject, NSOperationQueue, NSString, NSURL,
+};
 use objc2_ui_kit::{
     UIAdaptivePresentationControllerDelegate, UIApplication, UIColor, UIColorPickerViewController,
     UIColorPickerViewControllerDelegate, UIDocumentPickerDelegate, UIDocumentPickerViewController,
@@ -29,9 +33,9 @@ use objc2_ui_kit::{
 };
 
 use crate::core::dialogs::{DialogError, OpenOptions, SaveOptions};
-use crate::platform::ios::feedback::presenter;
-use crate::platform::ios::rules::{TypeQuery, save_name, staging, type_queries};
-use crate::platform::ios::uikit::{gpui_view, guarded};
+use crate::platform::ios::feedback::present_settled;
+use crate::platform::ios::rules::{TypeQuery, staging, stale_staging, type_queries};
+use crate::platform::ios::uikit::{gpui_view, guard};
 
 /// Picked files whose security scope stays open, newest last; the oldest closes beyond this.
 const HELD_SCOPES: usize = 32;
@@ -81,17 +85,77 @@ pub(crate) fn open_files(
     cx.spawn(async move |_| Ok(picked.await.unwrap_or_default()))
 }
 
+/// A save's staging folder, removed with what is left in it once the save's task finishes or
+/// is dropped.
+struct Staged {
+    folder: PathBuf,
+    background: BackgroundExecutor,
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let folder = std::mem::take(&mut self.folder);
+        self.background
+            .spawn(async move {
+                let _ = std::fs::remove_dir_all(&folder);
+            })
+            .detach();
+    }
+}
+
+/// Saves so far in this process, so each stages in a folder of its own.
+static SAVES: AtomicU64 = AtomicU64::new(0);
+
+/// A folder and file of their own for the next save, and the guard that removes them.
+fn stage(cx: &App, name: Option<&str>) -> (Staged, PathBuf) {
+    let background = cx.background_executor().clone();
+    sweep_stale_saves(&background);
+    let save = SAVES.fetch_add(1, Ordering::Relaxed);
+    let (folder, file) = staging(&std::env::temp_dir(), std::process::id(), save, name);
+    (Staged { folder, background }, file)
+}
+
+/// Removes, once per process and off the main thread, staging folders older than a day that
+/// a process killed mid-save left in `tmp`.
+pub(crate) fn sweep_stale_saves(background: &BackgroundExecutor) {
+    static SWEPT: Once = Once::new();
+    SWEPT.call_once(|| {
+        let process = std::process::id();
+        background
+            .spawn(async move {
+                let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+                    return;
+                };
+                for entry in entries.flatten() {
+                    let Ok(name) = entry.file_name().into_string() else {
+                        continue;
+                    };
+                    // `DirEntry` reads the entry itself, never a symlink's target.
+                    let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+                    let age = entry
+                        .metadata()
+                        .and_then(|metadata| metadata.modified())
+                        .ok()
+                        .and_then(|modified| modified.elapsed().ok());
+                    if is_dir && age.is_some_and(|age| stale_staging(&name, age, process)) {
+                        let _ = std::fs::remove_dir_all(entry.path());
+                    }
+                }
+            })
+            .detach();
+    });
+}
+
 pub(crate) fn save_file(
     window: &Window,
     cx: &App,
     options: SaveOptions,
 ) -> Task<Result<Option<PathBuf>, DialogError>> {
-    let name = save_name(options.name.as_deref());
-    let staging = std::env::temp_dir().join(format!("ng-save-{}", std::process::id()));
-    let placeholder = staging.join(&name);
+    let (staged, placeholder) = stage(cx, options.name.as_deref());
     let handle = window.window_handle();
     let background = cx.background_executor().clone();
     cx.spawn(async move |cx| {
+        let _staged = staged;
         let made = {
             let placeholder = placeholder.clone();
             background
@@ -120,23 +184,14 @@ pub(crate) fn save_file(
             })
             .ok()
             .flatten();
+        // Moved away, or never wanted: either way `_staged` leaves nothing of it behind.
         let saved = match picked {
             Some(picked) => picked.await.unwrap_or_default().into_iter().next(),
             None => None,
         };
-        // Moved away, or never wanted: either way nothing of it is left behind.
-        background
-            .spawn(async move {
-                let _ = std::fs::remove_file(&placeholder);
-                let _ = std::fs::remove_dir(&staging);
-            })
-            .await;
         Ok(saved)
     })
 }
-
-/// Saves so far in this process, so each stages in a folder of its own.
-static SAVES: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn save_file_with(
     window: &Window,
@@ -144,21 +199,15 @@ pub(crate) fn save_file_with(
     options: SaveOptions,
     contents: Box<dyn FnOnce() -> Vec<u8> + Send>,
 ) -> Task<Result<Option<PathBuf>, DialogError>> {
-    let save = SAVES.fetch_add(1, Ordering::Relaxed);
-    let (folder, file) = staging(
-        &std::env::temp_dir(),
-        std::process::id(),
-        save,
-        options.name.as_deref(),
-    );
+    let (staged, file) = stage(cx, options.name.as_deref());
     let handle = window.window_handle();
     let background = cx.background_executor().clone();
     cx.spawn(async move |cx| {
         let written = {
-            let (folder, file) = (folder.clone(), file.clone());
+            let file = file.clone();
             background
                 .spawn(async move {
-                    std::fs::create_dir_all(&folder)?;
+                    std::fs::create_dir_all(file.parent().unwrap_or(&file))?;
                     std::fs::write(&file, contents())
                 })
                 .await
@@ -187,12 +236,7 @@ pub(crate) fn save_file_with(
             }
             Err(error) => Err(DialogError::Failed(error.to_string())),
         };
-        background
-            .spawn(async move {
-                let _ = std::fs::remove_file(&file);
-                let _ = std::fs::remove_dir(&folder);
-            })
-            .await;
+        drop(staged);
         saved
     })
 }
@@ -240,17 +284,18 @@ pub(crate) fn pick_color(window: &Window, cx: &App) -> Task<Result<Option<Hsla>,
     let Some(mtm) = MainThreadMarker::new() else {
         return Task::ready(Ok(None));
     };
-    let Some(presenter) = presenter(&gpui_view(window)) else {
-        return Task::ready(Ok(None));
-    };
     let (sender, receiver) = oneshot::channel();
     let delegate = Delegate::new(mtm, Answer::Color(Cell::new(Some(sender))));
     let picker = UIColorPickerViewController::new(mtm);
     picker.setSupportsAlpha(false);
     picker.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     watch_dismissal(&picker, &delegate);
-    LIVE.with_borrow_mut(|live| live.push(delegate));
-    presenter.presentViewController_animated_completion(&picker, true, None);
+    LIVE.with_borrow_mut(|live| live.push(delegate.clone()));
+    present_settled(
+        &gpui_view(window),
+        Retained::into_super(picker),
+        Box::new(move || delegate.color(None)),
+    );
     cx.spawn(async move |_| Ok(receiver.await.ok().flatten()))
 }
 
@@ -260,15 +305,16 @@ fn present_picker(
     mtm: MainThreadMarker,
 ) -> oneshot::Receiver<Vec<PathBuf>> {
     let (sender, receiver) = oneshot::channel();
-    let Some(presenter) = presenter(&gpui_view(window)) else {
-        return receiver;
-    };
     let delegate = Delegate::new(mtm, Answer::Files(Cell::new(Some(sender))));
     picker.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     picker.setShouldShowFileExtensions(true);
     watch_dismissal(picker, &delegate);
-    LIVE.with_borrow_mut(|live| live.push(delegate));
-    presenter.presentViewController_animated_completion(picker, true, None);
+    LIVE.with_borrow_mut(|live| live.push(delegate.clone()));
+    present_settled(
+        &gpui_view(window),
+        Retained::into_super(picker.retain()),
+        Box::new(move || delegate.files(Vec::new())),
+    );
     receiver
 }
 
@@ -350,43 +396,37 @@ define_class!(
     unsafe impl UIDocumentPickerDelegate for Delegate {
         #[unsafe(method(documentPicker:didPickDocumentsAtURLs:))]
         fn did_pick(&self, _: &UIDocumentPickerViewController, urls: &NSArray<NSURL>) {
-            guarded(
-                || (),
-                || {
-                    let paths = urls.iter().filter_map(|url| hold(&url)).collect();
-                    self.files(paths);
-                },
-            );
+            guard(|| {
+                let paths = urls.iter().filter_map(|url| hold(&url)).collect();
+                self.files(paths);
+            });
         }
 
         #[unsafe(method(documentPickerWasCancelled:))]
         fn cancelled(&self, _: &UIDocumentPickerViewController) {
-            guarded(|| (), || self.files(Vec::new()));
+            guard(|| self.files(Vec::new()));
         }
     }
 
     unsafe impl UIColorPickerViewControllerDelegate for Delegate {
         #[unsafe(method(colorPickerViewController:didSelectColor:continuously:))]
         fn did_select(&self, _: &UIColorPickerViewController, color: &UIColor, _: bool) {
-            guarded(|| (), || self.ivars().color.set(hsla(color)));
+            guard(|| self.ivars().color.set(hsla(color)));
         }
 
         #[unsafe(method(colorPickerViewControllerDidFinish:))]
         fn finished(&self, _: &UIColorPickerViewController) {
-            guarded(|| (), || self.color(self.ivars().color.get()));
+            guard(|| self.color(self.ivars().color.get()));
         }
     }
 
     unsafe impl UIAdaptivePresentationControllerDelegate for Delegate {
         #[unsafe(method(presentationControllerDidDismiss:))]
         fn dismissed(&self, _: &UIPresentationController) {
-            guarded(
-                || (),
-                || match &self.ivars().answer {
-                    Answer::Files(_) => self.files(Vec::new()),
-                    Answer::Color(_) => self.color(self.ivars().color.get()),
-                },
-            );
+            guard(|| match &self.ivars().answer {
+                Answer::Files(_) => self.files(Vec::new()),
+                Answer::Color(_) => self.color(self.ivars().color.get()),
+            });
         }
     }
 );
@@ -419,15 +459,21 @@ impl Delegate {
         self.release_self();
     }
 
+    /// Lets the delegate go. It may be the last reference to itself and is answering from one
+    /// of its own methods, so the final release waits for the next main-queue turn.
     fn release_self(&self) {
         let me = std::ptr::from_ref(self);
-        // Dropped after the borrow ends: the delegate may be the last reference to itself.
         let gone = LIVE.with_borrow_mut(|live| {
             live.iter()
                 .position(|held| std::ptr::eq(&**held, me))
                 .map(|at| live.swap_remove(at))
         });
-        drop(gone);
+        if let Some(gone) = gone {
+            let gone = Cell::new(Some(gone));
+            let block = RcBlock::new(move || drop(gone.take()));
+            // SAFETY: the main queue copies the block and runs it on the main thread.
+            unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&block) };
+        }
     }
 }
 

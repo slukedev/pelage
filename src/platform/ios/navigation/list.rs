@@ -24,7 +24,7 @@ use super::controller::Shared;
 use super::outline::Apply;
 use crate::core::sidebar::SidebarIcon;
 use crate::platform::ios::system::tokens::ui_system_color;
-use crate::platform::ios::uikit::guarded;
+use crate::platform::ios::uikit::guard;
 
 type Source = UICollectionViewDiffableDataSource<NSNumber, NSNumber>;
 
@@ -50,28 +50,22 @@ define_class!(
     unsafe impl UICollectionViewDelegate for ListController {
         #[unsafe(method(collectionView:shouldSelectItemAtIndexPath:))]
         fn should_select(&self, _view: &UICollectionView, path: &NSIndexPath) -> bool {
-            guarded(
-                || false,
-                || {
-                    let Some((shared, key)) = self.item_at(path) else {
-                        return false;
-                    };
-                    let model = shared.model.borrow();
-                    model.node(key).is_some_and(|node| !node.group)
-                },
-            )
+            guard(|| {
+                let Some((shared, key)) = self.item_at(path) else {
+                    return false;
+                };
+                let model = shared.model.borrow();
+                model.node(key).is_some_and(|node| !node.group)
+            })
         }
 
         #[unsafe(method(collectionView:didSelectItemAtIndexPath:))]
         fn did_select(&self, _view: &UICollectionView, path: &NSIndexPath) {
-            guarded(
-                || (),
-                || {
-                    if let Some((shared, key)) = self.item_at(path) {
-                        shared.row_selected(key);
-                    }
-                },
-            )
+            guard(|| {
+                if let Some((shared, key)) = self.item_at(path) {
+                    shared.row_selected(key);
+                }
+            })
         }
     }
 );
@@ -162,23 +156,20 @@ pub(super) fn build(shared: &Rc<Shared>) -> Retained<ListController> {
             move |cell: NonNull<UICollectionViewCell>,
                   _: NonNull<NSIndexPath>,
                   item: NonNull<AnyObject>| {
-                guarded(
-                    || (),
-                    || {
-                        let Some(shared) = weak.upgrade() else {
-                            return;
-                        };
-                        // SAFETY: UIKit passes the live cell and identifier being configured.
-                        let (cell, item) = unsafe { (cell.as_ref(), item.as_ref()) };
-                        let (Some(cell), Some(item)) = (
-                            cell.downcast_ref::<UICollectionViewListCell>(),
-                            item.downcast_ref::<NSNumber>(),
-                        ) else {
-                            return;
-                        };
-                        configure_cell(&shared, cell, item.as_u64());
-                    },
-                )
+                guard(|| {
+                    let Some(shared) = weak.upgrade() else {
+                        return;
+                    };
+                    // SAFETY: UIKit passes the live cell and identifier being configured.
+                    let (cell, item) = unsafe { (cell.as_ref(), item.as_ref()) };
+                    let (Some(cell), Some(item)) = (
+                        cell.downcast_ref::<UICollectionViewListCell>(),
+                        item.downcast_ref::<NSNumber>(),
+                    ) else {
+                        return;
+                    };
+                    configure_cell(&shared, cell, item.as_u64());
+                })
             },
         )
     };
@@ -226,16 +217,13 @@ pub(super) fn build(shared: &Rc<Shared>) -> Retained<ListController> {
     let will = |expanded: bool| {
         let weak = weak.clone();
         RcBlock::new(move |item: NonNull<NSNumber>| {
-            guarded(
-                || (),
-                || {
-                    // SAFETY: UIKit passes the live identifier of the row expanding or collapsing.
-                    let key = unsafe { item.as_ref() }.as_u64();
-                    if let Some(shared) = weak.upgrade() {
-                        shared.expansion_changed(key, expanded);
-                    }
-                },
-            )
+            guard(|| {
+                // SAFETY: UIKit passes the live identifier of the row expanding or collapsing.
+                let key = unsafe { item.as_ref() }.as_u64();
+                if let Some(shared) = weak.upgrade() {
+                    shared.expansion_changed(key, expanded);
+                }
+            })
         })
     };
     handlers.setWillExpandItemHandler(Some(&will(true)));

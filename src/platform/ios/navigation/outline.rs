@@ -3,6 +3,8 @@
 
 #![cfg_attr(not(target_os = "ios"), allow(dead_code))]
 
+use std::collections::HashSet;
+
 use crate::core::sidebar::model::Model;
 use crate::core::sidebar::plan::Plan;
 
@@ -18,15 +20,23 @@ pub struct Section {
     pub rows: Vec<(u64, Option<u64>)>,
 }
 
+/// Every item and section id is unique, as a diffable data source requires: the model already
+/// leaves out repeated ids, and anything that still repeats (a section id meeting another) is
+/// dropped or moved here rather than raising inside UIKit.
 pub fn sections(model: &Model) -> Vec<Section> {
     let mut out: Vec<Section> = Vec::new();
+    let mut items = HashSet::new();
+    let mut section_ids = HashSet::new();
     for &root in &model.roots {
         let node = &model.nodes[root];
+        if !items.insert(node.key) {
+            continue;
+        }
         if node.group {
             let mut rows = Vec::new();
-            descendants(model, root, &mut rows);
+            descendants(model, root, &mut rows, &mut items);
             out.push(Section {
-                id: node.key,
+                id: unique_section(node.key, &mut section_ids),
                 header: Some(node.key),
                 rows,
             });
@@ -37,7 +47,7 @@ pub fn sections(model: &Model) -> Vec<Section> {
             Some(section) => section,
             None => {
                 out.push(Section {
-                    id: node.key ^ LOOSE,
+                    id: unique_section(node.key ^ LOOSE, &mut section_ids),
                     header: None,
                     rows: Vec::new(),
                 });
@@ -45,16 +55,30 @@ pub fn sections(model: &Model) -> Vec<Section> {
             }
         };
         section.rows.push((node.key, None));
-        descendants(model, root, &mut section.rows);
+        descendants(model, root, &mut section.rows, &mut items);
     }
     out
 }
 
-fn descendants(model: &Model, parent: usize, rows: &mut Vec<(u64, Option<u64>)>) {
+fn unique_section(mut id: u64, taken: &mut HashSet<u64>) -> u64 {
+    while !taken.insert(id) {
+        id = id.wrapping_add(LOOSE);
+    }
+    id
+}
+
+fn descendants(
+    model: &Model,
+    parent: usize,
+    rows: &mut Vec<(u64, Option<u64>)>,
+    items: &mut HashSet<u64>,
+) {
     let parent_key = model.nodes[parent].key;
     for &child in &model.nodes[parent].children {
-        rows.push((model.nodes[child].key, Some(parent_key)));
-        descendants(model, child, rows);
+        if items.insert(model.nodes[child].key) {
+            rows.push((model.nodes[child].key, Some(parent_key)));
+            descendants(model, child, rows, items);
+        }
     }
 }
 
@@ -146,6 +170,15 @@ mod tests {
             sections(&model)[0].rows,
             vec![(k("a"), None), (k("a1"), Some(k("a"))), (k("b"), None)]
         );
+    }
+
+    #[test]
+    fn a_group_whose_id_meets_a_loose_sections_id_gets_one_of_its_own() {
+        let model = Model::build(&[sidebar_item("a", "A")]);
+        let mut taken = HashSet::from([key(&model, "a") ^ LOOSE]);
+        let moved = unique_section(key(&model, "a") ^ LOOSE, &mut taken);
+        assert_ne!(moved, key(&model, "a") ^ LOOSE);
+        assert!(taken.contains(&moved));
     }
 
     #[test]

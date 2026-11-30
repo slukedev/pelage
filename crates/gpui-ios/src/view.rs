@@ -64,6 +64,10 @@ define_class!(
             let _: () = unsafe { msg_send![super(self), layoutSubviews] };
             guard(|| {
                 if let Some(window) = self.state() {
+                    let accessibility = window.accessibility.borrow().clone();
+                    if let Some(accessibility) = accessibility {
+                        accessibility.invalidate_root();
+                    }
                     let resized = window.update_geometry();
                     window.keyboard_layout_changed();
                     if resized {
@@ -98,7 +102,7 @@ define_class!(
 
         #[unsafe(method(canBecomeFirstResponder))]
         fn can_become_first_responder(&self) -> bool {
-            self.state().is_some_and(|window| window.text.active.get())
+            guard(|| self.state().is_some_and(|window| window.text.active.get()))
         }
 
         /// A container for VoiceOver, never an element itself.
@@ -322,13 +326,15 @@ define_class!(
 
         #[unsafe(method_id(beginningOfDocument))]
         fn beginning_of_document(&self) -> Retained<UITextPosition> {
-            text::TextPosition::create(self.mtm(), 0)
+            guard(|| text::TextPosition::create(self.mtm(), 0))
         }
 
         #[unsafe(method_id(endOfDocument))]
         fn end_of_document(&self) -> Retained<UITextPosition> {
-            let end = guard(|| self.state().map_or(0, |window| text::end_of_document(&window)));
-            text::TextPosition::create(self.mtm(), end)
+            guard(|| {
+                let end = self.state().map_or(0, |window| text::end_of_document(&window));
+                text::TextPosition::create(self.mtm(), end)
+            })
         }
 
         #[unsafe(method_id(textRangeFromPosition:toPosition:))]
@@ -339,7 +345,7 @@ define_class!(
         ) -> Option<Retained<UITextRange>> {
             guard(|| {
                 let (from, to) = (text::offset(from)?, text::offset(to)?);
-                Some(text::TextRange::create(self.mtm(), from.min(to)..from.max(to)))
+                Some(text::TextRange::create(self.mtm(), from..to))
             })
         }
 
@@ -371,35 +377,41 @@ define_class!(
 
         #[unsafe(method(comparePosition:toPosition:))]
         fn compare_position(&self, a: &UITextPosition, b: &UITextPosition) -> NSComparisonResult {
-            text::compare(text::offset(a).unwrap_or(0), text::offset(b).unwrap_or(0))
+            guard(|| text::compare(text::offset(a).unwrap_or(0), text::offset(b).unwrap_or(0)))
         }
 
         #[unsafe(method(offsetFromPosition:toPosition:))]
         fn offset_from(&self, from: &UITextPosition, to: &UITextPosition) -> NSInteger {
-            let from = text::offset(from).unwrap_or(0) as NSInteger;
-            let to = text::offset(to).unwrap_or(0) as NSInteger;
-            to - from
+            guard(|| {
+                let from = text::offset(from).unwrap_or(0) as NSInteger;
+                let to = text::offset(to).unwrap_or(0) as NSInteger;
+                to.saturating_sub(from)
+            })
         }
 
         #[unsafe(method_id(inputDelegate))]
         fn input_delegate(&self) -> Option<Retained<ProtocolObject<dyn UITextInputDelegate>>> {
-            self.state().and_then(|window| window.text.delegate())
+            guard(|| self.state().and_then(|window| window.text.delegate()))
         }
 
         #[unsafe(method(setInputDelegate:))]
         fn set_input_delegate(&self, delegate: Option<&ProtocolObject<dyn UITextInputDelegate>>) {
-            if let Some(window) = self.state() {
-                window.text.set_delegate(delegate);
-            }
+            guard(|| {
+                if let Some(window) = self.state() {
+                    window.text.set_delegate(delegate);
+                }
+            });
         }
 
         #[unsafe(method_id(tokenizer))]
         fn tokenizer(&self) -> Retained<ProtocolObject<dyn UITextInputTokenizer>> {
-            let responder: &UIResponder = self;
-            match self.state() {
-                Some(window) => window.text.tokenizer(responder, self.mtm()),
-                None => text::TextInputSession::default().tokenizer(responder, self.mtm()),
-            }
+            guard(|| {
+                let responder: &UIResponder = self;
+                match self.state() {
+                    Some(window) => window.text.tokenizer(responder, self.mtm()),
+                    None => text::TextInputSession::default().tokenizer(responder, self.mtm()),
+                }
+            })
         }
 
         #[unsafe(method_id(positionWithinRange:farthestInDirection:))]
@@ -470,7 +482,7 @@ define_class!(
             &self,
             _range: &UITextRange,
         ) -> Retained<NSArray<UITextSelectionRect>> {
-            NSArray::new()
+            guard(NSArray::new)
         }
 
         #[unsafe(method_id(closestPositionToPoint:))]
@@ -526,9 +538,11 @@ impl GPUIView {
     }
 
     fn configuration(&self) -> gpui::TextInputConfiguration {
-        self.state()
-            .map(|window| window.text.configuration())
-            .unwrap_or_default()
+        guard(|| {
+            self.state()
+                .map(|window| window.text.configuration())
+                .unwrap_or_default()
+        })
     }
 
     fn touches(&self, touches: &NSSet<UITouch>, event: Option<&UIEvent>, phase: TouchPhase) {
@@ -593,14 +607,16 @@ define_class!(
         fn view_did_appear(&self, animated: bool) {
             // SAFETY: calling the superclass implementation of the overridden method.
             let _: () = unsafe { msg_send![super(self), viewDidAppear: animated] };
-            let text_active = self
-                .ivars()
-                .0
-                .get()
-                .is_some_and(|window| window.text.active.get());
-            if !text_active {
-                self.becomeFirstResponder();
-            }
+            guard(|| {
+                let text_active = self
+                    .ivars()
+                    .0
+                    .get()
+                    .is_some_and(|window| window.text.active.get());
+                if !text_active {
+                    self.becomeFirstResponder();
+                }
+            });
         }
 
         #[unsafe(method(canBecomeFirstResponder))]

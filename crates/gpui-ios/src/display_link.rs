@@ -1,5 +1,6 @@
 use objc2::{
-    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained, sel,
+    DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, rc::Retained,
+    sel,
 };
 use objc2_foundation::{NSObject, NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes};
 use objc2_quartz_core::{CADisplayLink, CAFrameRateRange};
@@ -19,8 +20,12 @@ define_class!(
     impl DisplayLinkTarget {
         #[unsafe(method(step:))]
         fn step(&self, _link: &CADisplayLink) {
+            // A tick can close the window, whose link then releases this target; holding it
+            // keeps `tick` alive until it returns.
+            let _alive = self.retain();
             crate::guard(|| (self.ivars().tick)());
         }
+
     }
 
     unsafe impl NSObjectProtocol for DisplayLinkTarget {}

@@ -24,7 +24,7 @@ use objc2_ui_kit::{
 use crate::core::menu::MenuEntry;
 use crate::platform::ios::controls::menu::{Pick, menu_elements};
 use crate::platform::ios::host::{Layer, NativeHost};
-use crate::platform::ios::uikit::{gpui_view, guarded};
+use crate::platform::ios::uikit::{gpui_view, guard};
 
 /// What a region's menu shows and whom it tells.
 pub(crate) struct RegionMenu {
@@ -48,16 +48,42 @@ pub(crate) fn region(
     view.ivars().menu.replace(Some(Rc::new(menu)));
 }
 
+/// A GPUI view's interaction delegate, which the interaction holds only weakly.
+struct Installed {
+    view: ObjcWeak<UIView>,
+    _delegate: Retained<Delegate>,
+}
+
+impl Installed {
+    fn is_on(&self, key: usize) -> bool {
+        self.view
+            .load()
+            .is_some_and(|view| std::ptr::from_ref::<UIView>(&view) as usize == key)
+    }
+}
+
 thread_local! {
-    static INSTALLED: RefCell<HashMap<usize, Retained<Delegate>>> = RefCell::new(HashMap::new());
+    /// By view address, each checked against its weak view: a freed view's address can come
+    /// back as another window's.
+    static INSTALLED: RefCell<HashMap<usize, Installed>> = RefCell::new(HashMap::new());
 }
 
 fn install(window: &Window) {
     let view = gpui_view(window);
     let key = std::ptr::from_ref::<UIView>(&view) as usize;
-    if INSTALLED.with_borrow(|installed| installed.contains_key(&key)) {
+    if INSTALLED.with_borrow(|installed| installed.get(&key).is_some_and(|i| i.is_on(key))) {
         return;
     }
+    // Delegates of views that have gone, with their windows.
+    let gone: Vec<Installed> = INSTALLED.with_borrow_mut(|installed| {
+        let dead: Vec<usize> = installed
+            .iter()
+            .filter(|(at, held)| !held.is_on(**at))
+            .map(|(at, _)| *at)
+            .collect();
+        dead.iter().filter_map(|at| installed.remove(at)).collect()
+    });
+    drop(gone);
     let mtm = MainThreadMarker::from(&*view);
     let delegate = Delegate::new(mtm);
     let interaction = UIContextMenuInteraction::initWithDelegate(
@@ -65,7 +91,11 @@ fn install(window: &Window) {
         ProtocolObject::from_ref(&*delegate),
     );
     view.addInteraction(ProtocolObject::from_ref(&*interaction));
-    INSTALLED.with_borrow_mut(|installed| installed.insert(key, delegate));
+    let installed = Installed {
+        view: ObjcWeak::from_retained(&view),
+        _delegate: delegate,
+    };
+    INSTALLED.with_borrow_mut(|held| held.insert(key, installed));
 }
 
 struct RegionIvars {
@@ -152,7 +182,7 @@ define_class!(
             interaction: &UIContextMenuInteraction,
             location: CGPoint,
         ) -> Option<Retained<UIContextMenuConfiguration>> {
-            guarded(|| None, || self.configure(interaction, location))
+            guard(|| self.configure(interaction, location))
         }
 
         #[unsafe(method_id(contextMenuInteraction:configuration:highlightPreviewForItemWithIdentifier:))]
@@ -162,7 +192,7 @@ define_class!(
             _configuration: &UIContextMenuConfiguration,
             _identifier: &ProtocolObject<dyn NSCopying>,
         ) -> Option<Retained<UITargetedPreview>> {
-            guarded(|| None, || self.preview(interaction))
+            guard(|| self.preview(interaction))
         }
 
         #[unsafe(method(contextMenuInteraction:willEndForConfiguration:animator:))]
@@ -172,18 +202,15 @@ define_class!(
             _configuration: &UIContextMenuConfiguration,
             _animator: Option<&ProtocolObject<dyn UIContextMenuInteractionAnimating>>,
         ) {
-            guarded(
-                || (),
-                || {
-                    let region = self.ivars().open.take().and_then(|weak| weak.load());
-                    let closed = region
-                        .and_then(|region| region.ivars().menu.borrow().clone())
-                        .and_then(|menu| menu.closed.clone());
-                    if let Some(closed) = closed {
-                        closed();
-                    }
-                },
-            )
+            guard(|| {
+                let region = self.ivars().open.take().and_then(|weak| weak.load());
+                let closed = region
+                    .and_then(|region| region.ivars().menu.borrow().clone())
+                    .and_then(|menu| menu.closed.clone());
+                if let Some(closed) = closed {
+                    closed();
+                }
+            })
         }
     }
 );
@@ -213,7 +240,7 @@ impl Delegate {
             .replace(Some(ObjcWeak::from_retained(&region)));
         let mtm = MainThreadMarker::from(self);
         let provider = RcBlock::new(move |_: NonNull<NSArray<UIMenuElement>>| -> *mut UIMenu {
-            guarded(std::ptr::null_mut, || {
+            guard(|| {
                 let children = menu_elements(mtm, &menu.entries, 0, &menu.pick);
                 Retained::autorelease_return(UIMenu::menuWithChildren(&children, mtm))
             })

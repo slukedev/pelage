@@ -102,6 +102,8 @@ pub(crate) struct WindowState {
     /// from work GPUI starts (a layout pass, a first-responder change); those notifications are
     /// queued instead of re-entering GPUI.
     gpui_depth: Cell<u32>,
+    /// Inside `frame`, including the transaction flush that ends it.
+    in_frame: Cell<bool>,
     pub(crate) touches: RefCell<collections::HashMap<usize, u64>>,
     pub(crate) next_touch_id: Cell<u64>,
     pub(crate) held_modifiers: Cell<HeldModifiers>,
@@ -164,21 +166,27 @@ impl WindowState {
         result
     }
 
-    /// Delivers one input event and returns GPUI's verdict. Events arriving while GPUI is busy
-    /// (a nested run loop inside a GPUI callback) are dropped rather than re-entering it.
-    pub(crate) fn dispatch_input(&self, input: PlatformInput) -> DispatchEventResult {
+    /// Delivers one input event and returns GPUI's verdict, or `None` when GPUI never saw it:
+    /// the window closed, or GPUI is busy (a nested run loop inside a GPUI callback) and the
+    /// event is dropped rather than re-entering it.
+    pub(crate) fn dispatch_input(&self, input: PlatformInput) -> Option<DispatchEventResult> {
         if self.closed.get() {
-            return DispatchEventResult::default();
+            return None;
         }
-        let Some(mut callback) = self.callbacks.borrow_mut().input.take() else {
-            return DispatchEventResult::default();
-        };
+        let mut callback = self.callbacks.borrow_mut().input.take()?;
         let result = self.in_gpui(|| callback(input));
         let mut callbacks = self.callbacks.borrow_mut();
         if callbacks.input.is_none() {
             callbacks.input = Some(callback);
         }
-        result
+        Some(result)
+    }
+
+    /// Delivers a key and returns whether it should go on to UIKit: GPUI left it unhandled,
+    /// or never saw it.
+    pub(crate) fn propagates(&self, input: PlatformInput) -> bool {
+        self.dispatch_input(input)
+            .is_none_or(|result| result.propagate)
     }
 
     /// After a batch of input: draws the frame it dirtied now, so feedback lands on the next
@@ -198,9 +206,17 @@ impl WindowState {
         if self.closed.get() || !self.visible.get() || !self.attached.get() {
             return false;
         }
+        let outer = self.in_frame.replace(true);
+        let wants_more = self.frame_inner();
+        self.in_frame.set(outer);
+        wants_more
+    }
+
+    fn frame_inner(&self) -> bool {
         self.sample_keyboard();
+        // Nothing to draw with yet: the link stops, and registering the callback asks again.
         let Some(mut callback) = self.callbacks.borrow_mut().request_frame.take() else {
-            return true;
+            return false;
         };
         self.frame_requested.set(false);
         self.presented.set(false);
@@ -234,6 +250,14 @@ impl WindowState {
     /// the new size commits with the new bounds and nothing shows stretched.
     pub(crate) fn layout_frame(self: &Rc<Self>) {
         if self.gpui_depth.get() == 0 && self.frame() {
+            self.start_display_link();
+        }
+    }
+
+    /// Draws now if GPUI is dirty, inside the UIKit pass that is running: content that follows
+    /// a UIKit view (a list cell as it scrolls) commits in the same transaction as the view.
+    pub(crate) fn follow_frame(self: &Rc<Self>) {
+        if self.gpui_depth.get() == 0 && !self.in_frame.get() && self.frame() {
             self.start_display_link();
         }
     }
@@ -768,6 +792,7 @@ impl IosWindow {
                 force_render: Cell::new(true),
                 last_input_frame: Cell::new(Instant::now() - INPUT_FRAME_SHADOW),
                 gpui_depth: Cell::new(0),
+                in_frame: Cell::new(false),
                 touches: RefCell::new(Default::default()),
                 next_touch_id: Cell::new(1),
                 held_modifiers: Cell::new(HeldModifiers::default()),
@@ -937,6 +962,7 @@ impl PlatformWindow for IosWindow {
 
     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
         self.0.callbacks.borrow_mut().request_frame = Some(callback);
+        self.0.request_frame();
     }
 
     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>) {

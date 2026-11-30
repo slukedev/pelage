@@ -134,10 +134,11 @@ anything that has a window handle, such as `gpui::Window`:
 ```rust
 let native = gpui_ios::NativeWindow::from_window_handle(window).expect("a gpui_ios window");
 
-let root: Retained<UIView> = native.view();                       // add hosted UIKit views here
-let controller: Retained<UIViewController> = native.view_controller(); // present from here
-let traits: Retained<UITraitCollection> = native.trait_collection();
-let insets: gpui::WindowInsets = native.insets();                 // safe area and keyboard, in points
+// Each getter is None once the window has closed.
+let root: Option<Retained<UIView>> = native.view();                // add hosted UIKit views here
+let controller: Option<Retained<UIViewController>> = native.view_controller(); // present from here
+let traits: Option<Retained<UITraitCollection>> = native.trait_collection();
+let insets: Option<gpui::WindowInsets> = native.insets();          // safe area and keyboard, in points
 
 let traits_subscription = native.observe_traits(
     &[gpui_ios::Trait::PreferredContentSizeCategory, gpui_ios::Trait::AccessibilityContrast],
@@ -150,6 +151,7 @@ let enable_paste = native.can_paste(); // hasStrings/hasImages, never prompts
 // Dropping a Subscription unsubscribes; `detach()` keeps it for the window's life.
 ```
 
+`NativeWindow` holds the window weakly, so a callback may capture it without a cycle.
 `observe_traits` uses `registerForTraitChanges:withHandler:` on the root view; nothing polls.
 `can_paste` asks `hasStrings`/`hasImages`, which never shows iOS's paste permission prompt; the
 pasteboard is read only by `read_from_clipboard`, which GPUI calls only when the app pastes.

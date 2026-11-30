@@ -9,7 +9,11 @@
 //! would read changed, never for a move alone.
 //!
 //! The tree is built only while an assistive technology asks for it: the first query activates
-//! GPUI's tree, and VoiceOver and Switch Control both turning off deactivates it.
+//! GPUI's tree, and VoiceOver and Switch Control both turning off deactivates it, as does a
+//! quiet spell with no queries while neither runs (a one-off inspection, a UI test).
+//!
+//! The root's element array is built once and kept until the tree, the hosted views or the
+//! view's layout change: UIKit asks for it once per `accessibilityElementAtIndex:`.
 
 use crate::{guard, window::WindowState};
 use accesskit_consumer::{FilterResult, Node, NodeId, Tree, TreeChangeHandler, common_filter};
@@ -22,7 +26,7 @@ use gpui::{
 use objc2::{
     ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
     rc::{Retained, Weak as ObjcWeak},
-    runtime::{AnyObject, NSObjectProtocol, ProtocolObject},
+    runtime::{AnyClass, AnyObject, NSObjectProtocol, ProtocolObject},
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
@@ -50,7 +54,11 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     ptr::NonNull,
     rc::{Rc, Weak},
+    time::{Duration, Instant},
 };
+
+/// With no assistive technology running, the tree goes after this long without a query.
+const QUIET: Duration = Duration::from_secs(30);
 
 /// What GPUI's AccessKit tree means to VoiceOver: a node is a leaf element when it has its own
 /// action, value or toggle (its label children are folded into its label), a container when it
@@ -279,6 +287,9 @@ pub(crate) struct Accessibility {
     /// over on it.
     awaiting_first_tree: Cell<bool>,
     hosted: Cell<u64>,
+    /// The root's elements as last handed to UIKit, until something they depend on changes.
+    root: RefCell<Option<Retained<NSArray<NSObject>>>>,
+    last_query: Cell<Instant>,
     observers: RefCell<Vec<Retained<ProtocolObject<dyn objc2_foundation::NSObjectProtocol>>>>,
 }
 
@@ -291,6 +302,8 @@ impl Accessibility {
             elements: RefCell::new(HashMap::default()),
             awaiting_first_tree: Cell::new(false),
             hosted: Cell::new(0),
+            root: RefCell::new(None),
+            last_query: Cell::new(Instant::now()),
             observers: RefCell::new(Vec::new()),
         });
         this.observe_status();
@@ -335,7 +348,8 @@ impl Accessibility {
 
     /// An assistive technology asked: build GPUI's tree. GPUI answers with a placeholder root
     /// and draws a full tree on its next frame.
-    fn activate(&self) {
+    fn activate(self: &Rc<Self>) {
+        self.last_query.set(Instant::now());
         if self.is_active() {
             return;
         }
@@ -347,9 +361,36 @@ impl Accessibility {
         };
         *self.tree.borrow_mut() = Some(tree);
         self.awaiting_first_tree.set(true);
+        self.invalidate_root();
         if let Some(window) = self.window.upgrade() {
             window.force_full_frame();
         }
+        self.deactivate_when_quiet(QUIET);
+    }
+
+    /// Checks after `delay` whether anything still asks; nothing running and no query for
+    /// [`QUIET`] turns the tree off.
+    fn deactivate_when_quiet(self: &Rc<Self>, delay: Duration) {
+        let this = Rc::downgrade(self);
+        crate::platform::defer_on_main_after(Some(delay), move |_| {
+            let Some(this) = this.upgrade() else { return };
+            if !this.is_active() {
+                return;
+            }
+            if UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning() {
+                this.deactivate_when_quiet(QUIET);
+                return;
+            }
+            match QUIET.checked_sub(this.last_query.get().elapsed()) {
+                Some(left) if !left.is_zero() => this.deactivate_when_quiet(left),
+                _ => this.deactivate(),
+            }
+        });
+    }
+
+    /// The root's elements must be gathered again on the next query.
+    pub(crate) fn invalidate_root(&self) {
+        self.root.take();
     }
 
     fn deactivate(&self) {
@@ -360,11 +401,12 @@ impl Accessibility {
             return;
         }
         drop(tree);
+        self.invalidate_root();
         self.elements.borrow_mut().clear();
         (self.callbacks.deactivation)();
     }
 
-    pub(crate) fn update(&self, update: TreeUpdate) {
+    pub(crate) fn update(self: &Rc<Self>, update: TreeUpdate) {
         let Ok(mut slot) = self.tree.try_borrow_mut() else {
             return;
         };
@@ -384,6 +426,7 @@ impl Accessibility {
             return;
         }
         drop(slot);
+        self.invalidate_root();
         {
             let mut elements = self.elements.borrow_mut();
             for id in &changes.removed {
@@ -416,6 +459,7 @@ impl Accessibility {
         if !self.is_active() {
             return;
         }
+        self.invalidate_root();
         let mut hasher = std::hash::DefaultHasher::new();
         let mut hosted = Vec::new();
         collect_hosted(view, &mut hosted);
@@ -440,6 +484,7 @@ impl Accessibility {
     }
 
     fn with_node<R>(&self, id: NodeId, f: impl FnOnce(&Node) -> R) -> Option<R> {
+        self.last_query.set(Instant::now());
         let tree = self.tree.try_borrow().ok()?;
         let tree = tree.as_ref()?;
         let node = tree.state().node_by_id(id)?;
@@ -474,6 +519,17 @@ impl Accessibility {
     /// The root's elements, interleaved with the hosted UIKit views in reading order.
     pub(crate) fn root_elements(self: &Rc<Self>, view: &UIView) -> Retained<NSArray<NSObject>> {
         self.activate();
+        if let Some(root) = self.root.borrow().as_ref() {
+            return root.clone();
+        }
+        let root = self.gather_root(view);
+        if self.is_active() {
+            *self.root.borrow_mut() = Some(root.clone());
+        }
+        root
+    }
+
+    fn gather_root(self: &Rc<Self>, view: &UIView) -> Retained<NSArray<NSObject>> {
         let mtm = MainThreadMarker::from(view);
         let scale = view.contentScaleFactor().max(1.0);
         let mut items: Vec<(CGRect, Retained<NSObject>)> = Vec::new();
@@ -570,8 +626,8 @@ fn collect_hosted(view: &UIView, out: &mut Vec<Retained<UIView>>) {
             continue;
         }
         let class = subview.class();
-        // SAFETY: `class` is the live class of a view, which `bundleForClass:` accepts.
-        let own_class = unsafe { NSBundle::bundleForClass(class) } == main;
+        let own_class = is_app_class(class, &main);
+
         let plain = !subview.isAccessibilityElement(mtm)
             && (class == UIView::class()
                 || (own_class
@@ -587,6 +643,22 @@ fn collect_hosted(view: &UIView, out: &mut Vec<Retained<UIView>>) {
             out.push(subview);
         }
     }
+}
+
+/// Whether `class` comes from the app's own bundle rather than a system framework, decided once
+/// per class: classes are never unloaded.
+fn is_app_class(class: &AnyClass, main: &NSBundle) -> bool {
+    thread_local! {
+        static APP_CLASSES: RefCell<HashMap<usize, bool>> = RefCell::new(HashMap::default());
+    }
+    let key = std::ptr::from_ref(class) as usize;
+    if let Some(known) = APP_CLASSES.with_borrow(|known| known.get(&key).copied()) {
+        return known;
+    }
+    // SAFETY: `class` is the live class of a view, which `bundleForClass:` accepts.
+    let own = &*unsafe { NSBundle::bundleForClass(class) } == main;
+    APP_CLASSES.with_borrow_mut(|known| known.insert(key, own));
+    own
 }
 
 /// Indexes of `frames` in reading order: lines from top to bottom, each read from its leading

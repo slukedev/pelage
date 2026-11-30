@@ -12,7 +12,7 @@ use objc2::{
     runtime::ProtocolObject,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::{NSComparisonResult, NSObject, NSObjectProtocol, NSRange};
+use objc2_foundation::{NSComparisonResult, NSNotFound, NSObject, NSObjectProtocol, NSRange};
 use objc2_ui_kit::{
     UIResponder, UIReturnKeyType, UITextAutocapitalizationType, UITextAutocorrectionType,
     UITextInput, UITextInputDelegate, UITextInputStringTokenizer, UITextInputTokenizer,
@@ -55,17 +55,17 @@ define_class!(
     impl TextRange {
         #[unsafe(method(isEmpty))]
         fn is_empty(&self) -> bool {
-            self.ivars().is_empty()
+            crate::guard(|| self.ivars().is_empty())
         }
 
         #[unsafe(method_id(start))]
         fn start(&self) -> Retained<UITextPosition> {
-            TextPosition::create(self.mtm(), self.ivars().start)
+            crate::guard(|| TextPosition::create(self.mtm(), self.ivars().start))
         }
 
         #[unsafe(method_id(end))]
         fn end(&self) -> Retained<UITextPosition> {
-            TextPosition::create(self.mtm(), self.ivars().end)
+            crate::guard(|| TextPosition::create(self.mtm(), self.ivars().end))
         }
     }
 
@@ -73,8 +73,9 @@ define_class!(
 );
 
 impl TextRange {
+    /// UIKit may name the ends in either order; the range always runs start to end.
     pub(crate) fn create(mtm: MainThreadMarker, range: Range<usize>) -> Retained<UITextRange> {
-        let this = Self::alloc(mtm).set_ivars(range);
+        let this = Self::alloc(mtm).set_ivars(ordered(range));
         // SAFETY: NSObject's `init` is UITextRange's designated initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         Retained::into_super(this)
@@ -89,6 +90,16 @@ pub(crate) fn offset(position: &UITextPosition) -> Option<usize> {
 
 pub(crate) fn range(range: &UITextRange) -> Option<Range<usize>> {
     range.downcast_ref::<TextRange>().map(|r| r.ivars().clone())
+}
+
+fn ordered(range: Range<usize>) -> Range<usize> {
+    range.start.min(range.end)..range.start.max(range.end)
+}
+
+/// The selection inside new marked text, or none when UIKit passes `NSNotFound`.
+fn marked_selection(selected: NSRange) -> Option<Range<usize>> {
+    let start = selected.location;
+    (start != NSNotFound as usize).then(|| start..start.saturating_add(selected.length))
 }
 
 #[derive(Default)]
@@ -121,19 +132,18 @@ impl TextInputSession {
         view: &UIResponder,
         mtm: MainThreadMarker,
     ) -> Retained<ProtocolObject<dyn UITextInputTokenizer>> {
-        let tokenizer = self
-            .tokenizer
-            .borrow_mut()
-            .get_or_insert_with(|| {
-                // SAFETY: `view` adopts UITextInput, as the initializer requires.
-                unsafe {
-                    UITextInputStringTokenizer::initWithTextInput(
-                        UITextInputStringTokenizer::alloc(mtm),
-                        view,
-                    )
-                }
-            })
-            .clone();
+        if let Some(tokenizer) = self.tokenizer.borrow().clone() {
+            return ProtocolObject::from_retained(tokenizer);
+        }
+        // Built outside the borrow: the initializer may ask the view about its text.
+        // SAFETY: `view` adopts UITextInput, as the initializer requires.
+        let tokenizer = unsafe {
+            UITextInputStringTokenizer::initWithTextInput(
+                UITextInputStringTokenizer::alloc(mtm),
+                view,
+            )
+        };
+        *self.tokenizer.borrow_mut() = Some(tokenizer.clone());
         ProtocolObject::from_retained(tokenizer)
     }
 }
@@ -247,17 +257,16 @@ fn synthesize_key(window: &Rc<WindowState>, key: &str, key_char: Option<&str>) -
     if window.text.in_press.get() {
         return false;
     }
-    let handled = !window
-        .dispatch_input(PlatformInput::KeyDown(KeyDownEvent {
-            keystroke: Keystroke {
-                modifiers: Default::default(),
-                key: key.to_string(),
-                key_char: key_char.map(str::to_string),
-            },
-            is_held: false,
-            prefer_character_input: false,
-        }))
-        .propagate;
+    let handled = !window.propagates(PlatformInput::KeyDown(KeyDownEvent {
+        keystroke: Keystroke {
+            modifiers: Default::default(),
+            key: key.to_string(),
+            key_char: key_char.map(str::to_string),
+        },
+        is_held: false,
+        prefer_character_input: false,
+    }));
+
     if handled {
         window.input_frame();
     }
@@ -308,10 +317,11 @@ pub(crate) fn delete_backward(window: &Rc<WindowState>) {
 }
 
 pub(crate) fn set_marked_text(window: &Rc<WindowState>, text: &str, selected: NSRange) {
-    let selected = selected.location..selected.location.saturating_add(selected.length);
+    let selected = marked_selection(selected);
     with_handler(window, |handler| {
-        handler.replace_and_mark_text_in_range(None, text, Some(selected));
+        handler.replace_and_mark_text_in_range(None, text, selected);
     });
+
     window.input_frame();
 }
 
@@ -444,5 +454,30 @@ pub(crate) fn return_key(configuration: &TextInputConfiguration) -> UIReturnKeyT
         TextInputAction::Previous => UIReturnKeyType::Default,
         TextInputAction::Search => UIReturnKeyType::Search,
         TextInputAction::Send => UIReturnKeyType::Send,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_range_named_end_first_runs_start_to_end() {
+        assert_eq!(ordered(Range { start: 7, end: 3 }), 3..7);
+    }
+
+    #[test]
+    fn an_ordered_range_is_unchanged() {
+        assert_eq!(ordered(2..5), 2..5);
+    }
+
+    #[test]
+    fn marked_text_without_a_selection_passes_none() {
+        assert_eq!(marked_selection(NSRange::new(NSNotFound as usize, 0)), None);
+    }
+
+    #[test]
+    fn marked_text_selection_is_a_utf16_range() {
+        assert_eq!(marked_selection(NSRange::new(2, 3)), Some(2..5));
     }
 }

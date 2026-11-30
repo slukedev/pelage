@@ -13,7 +13,7 @@ use std::ffi::CStr;
 use std::rc::Rc;
 
 use gpui::{Action, App, AsyncWindowContext, SharedString, Window};
-use objc2::rc::Retained;
+use objc2::rc::{Retained, Weak as ObjcWeak};
 use objc2::runtime::NSObjectProtocol;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{ClassType, Message, msg_send, sel};
@@ -29,7 +29,7 @@ use crate::core::menu::{MenuCommand, MenuSection, TextCommand};
 use crate::core::value::CheckState;
 use crate::platform::ios::host::defer;
 use crate::platform::ios::rules::{KeyInput, KeyModifiers, key_command, text_selector};
-use crate::platform::ios::uikit::guarded;
+use crate::platform::ios::uikit::guard;
 
 struct Row {
     title: String,
@@ -49,21 +49,40 @@ type StateCheck = Rc<dyn Fn(&dyn Action) -> Option<CheckState>>;
 type EnabledCheck = Rc<dyn Fn(&dyn Action) -> bool>;
 type TitleCheck = Rc<dyn Fn(&dyn Action) -> Option<SharedString>>;
 
+/// One view controller's commands, and the rows behind them by the index each command carries.
 struct Installed {
+    controller: ObjcWeak<UIViewController>,
     generation: u64,
     commands: Vec<Retained<UIKeyCommand>>,
+    rows: Vec<Rc<Row>>,
     cx: AsyncWindowContext,
 }
 
 thread_local! {
     static MENUS: RefCell<Vec<Menu>> = const { RefCell::new(Vec::new()) };
     static GENERATION: Cell<u64> = const { Cell::new(1) };
-    /// The rows behind the commands last installed, by the index each command carries.
-    static ROWS: RefCell<Vec<Rc<Row>>> = const { RefCell::new(Vec::new()) };
     static STATE: RefCell<Option<StateCheck>> = const { RefCell::new(None) };
     static ENABLED: RefCell<Option<EnabledCheck>> = const { RefCell::new(None) };
     static TITLE: RefCell<Option<TitleCheck>> = const { RefCell::new(None) };
+    /// By controller address, each checked against its weak reference before use: a freed
+    /// controller's address can come back as another's.
     static INSTALLED: RefCell<HashMap<usize, Installed>> = RefCell::new(HashMap::new());
+    /// The class `teach` added the command methods to.
+    static TAUGHT: Cell<Option<&'static AnyClass>> = const { Cell::new(None) };
+}
+
+fn address(controller: &AnyObject) -> usize {
+    std::ptr::from_ref(controller) as usize
+}
+
+/// Runs `f` with what is installed on `controller`, if it is still the controller it was
+/// installed on.
+fn installed<R>(controller: &AnyObject, f: impl FnOnce(&Installed) -> R) -> Option<R> {
+    INSTALLED.with_borrow(|installed| {
+        let held = installed.get(&address(controller))?;
+        let live = held.controller.load()?;
+        (address(&live) == address(controller)).then(|| f(held))
+    })
 }
 
 fn changed(edit: impl FnOnce(&mut Vec<Menu>)) {
@@ -202,17 +221,14 @@ fn escape_sel() -> Sel {
 /// Gives the window's view controller the current commands; `native_root` calls it each frame,
 /// and it does nothing until the rows change.
 pub(crate) fn sync(window: &mut Window, cx: &mut App) {
-    let Some(native) = gpui_ios::NativeWindow::from_window_handle(window) else {
+    let Some(controller) =
+        gpui_ios::NativeWindow::from_window_handle(window).and_then(|n| n.view_controller())
+    else {
         return;
     };
-    let controller = native.view_controller();
-    let key = std::ptr::from_ref::<UIViewController>(&controller) as usize;
+    let key = address(&controller);
     let generation = GENERATION.get();
-    let current = INSTALLED.with_borrow(|installed| {
-        installed
-            .get(&key)
-            .is_some_and(|held| held.generation == generation)
-    });
+    let current = installed(&controller, |held| held.generation == generation).unwrap_or(false);
     if current {
         return;
     }
@@ -249,11 +265,26 @@ pub(crate) fn sync(window: &mut Window, cx: &mut App) {
         KeyModifiers::default(),
         None,
     ));
-    INSTALLED.with_borrow_mut(|installed| {
+    let gone = INSTALLED.with_borrow_mut(|installed| {
+        // Windows that closed since: their controllers are gone, and so is any use for this.
+        let closed: Vec<usize> = installed
+            .iter()
+            .filter(|(at, held)| {
+                held.controller
+                    .load()
+                    .is_none_or(|live| address(&live) != **at)
+            })
+            .map(|(at, _)| *at)
+            .collect();
+        let mut gone: Vec<Installed> = closed
+            .iter()
+            .filter_map(|at| installed.remove(at))
+            .collect();
         if let Some(old) = installed.remove(&key) {
             for command in &old.commands {
                 controller.removeKeyCommand(command);
             }
+            gone.push(old);
         }
         for command in &commands {
             controller.addKeyCommand(command);
@@ -261,13 +292,17 @@ pub(crate) fn sync(window: &mut Window, cx: &mut App) {
         installed.insert(
             key,
             Installed {
+                controller: ObjcWeak::from_retained(&controller),
                 generation,
                 commands,
+                rows: flat,
                 cx: window.to_async(cx),
             },
         );
+        gone
     });
-    ROWS.set(flat);
+    // Dropped outside the borrow: a window context's drop may run app code.
+    drop(gone);
 }
 
 fn command(
@@ -362,9 +397,6 @@ fn flags(modifiers: KeyModifiers) -> UIKeyModifierFlags {
 /// class, which answers none of them itself; the methods are added once, at runtime, through
 /// the public Objective-C runtime.
 fn teach(controller: &UIViewController) -> bool {
-    thread_local! {
-        static TAUGHT: Cell<Option<&'static AnyClass>> = const { Cell::new(None) };
-    }
     let class = controller.class();
     if let Some(taught) = TAUGHT.get() {
         return std::ptr::eq(taught, class);
@@ -423,7 +455,8 @@ fn teach(controller: &UIViewController) -> bool {
     true
 }
 
-fn row_of(sender: *mut AnyObject) -> Option<Rc<Row>> {
+/// The row behind the key command `sender`, among those installed on `this` controller.
+fn row_of(this: &AnyObject, sender: *mut AnyObject) -> Option<Rc<Row>> {
     // SAFETY: UIKit sends the key command, or nil.
     let command = unsafe { sender.as_ref() }?.downcast_ref::<UIKeyCommand>()?;
     let index = command
@@ -431,7 +464,7 @@ fn row_of(sender: *mut AnyObject) -> Option<Rc<Row>> {
         .downcast::<NSNumber>()
         .ok()?
         .as_usize();
-    ROWS.with_borrow(|rows| rows.get(index).cloned())
+    installed(this, |held| held.rows.get(index).cloned()).flatten()
 }
 
 fn enabled(row: &Row) -> bool {
@@ -460,83 +493,72 @@ fn controller_view(this: &AnyObject) -> Option<Retained<UIView>> {
 }
 
 unsafe extern "C-unwind" fn perform(this: &AnyObject, _: Sel, sender: *mut AnyObject) {
-    guarded(
-        || (),
-        || {
-            let Some(row) = row_of(sender) else {
-                return;
-            };
-            if matches!(row.text, Some(TextCommand::Undo | TextCommand::Redo)) {
-                if let Some(text) = controller_view(this).and_then(|view| editing_text(&view)) {
-                    if let Some(undo) = text.undoManager() {
-                        if row.text == Some(TextCommand::Undo) {
-                            undo.undo();
-                        } else {
-                            undo.redo();
-                        }
+    guard(|| {
+        let Some(row) = row_of(this, sender) else {
+            return;
+        };
+        if matches!(row.text, Some(TextCommand::Undo | TextCommand::Redo)) {
+            if let Some(text) = controller_view(this).and_then(|view| editing_text(&view)) {
+                if let Some(undo) = text.undoManager() {
+                    if row.text == Some(TextCommand::Undo) {
+                        undo.undo();
+                    } else {
+                        undo.redo();
                     }
-                    return;
                 }
-            }
-            let Some(action) = row.action.as_ref().map(|action| action.boxed_clone()) else {
                 return;
-            };
-            let key = std::ptr::from_ref(this) as usize;
-            let cx = INSTALLED.with_borrow(|installed| installed.get(&key).map(|i| i.cx.clone()));
-            if let Some(cx) = cx {
-                defer(&cx, move |window, cx| window.dispatch_action(action, cx));
             }
-        },
-    )
+        }
+        let Some(action) = row.action.as_ref().map(|action| action.boxed_clone()) else {
+            return;
+        };
+        if let Some(cx) = installed(this, |held| held.cx.clone()) {
+            defer(&cx, move |window, cx| window.dispatch_action(action, cx));
+        }
+    })
 }
 
 unsafe extern "C-unwind" fn end_editing(this: &AnyObject, _: Sel, _: *mut AnyObject) {
-    guarded(
-        || (),
-        || {
-            if let Some(text) = controller_view(this).and_then(|view| editing_text(&view)) {
-                text.endEditing(true);
-            }
-        },
-    )
+    guard(|| {
+        if let Some(text) = controller_view(this).and_then(|view| editing_text(&view)) {
+            text.endEditing(true);
+        }
+    })
 }
 
-unsafe extern "C-unwind" fn validate(_: &AnyObject, _: Sel, sender: *mut AnyObject) {
-    guarded(
-        || (),
-        || {
-            // SAFETY: UIKit validates a command it is about to list or run.
-            let Some(command) =
-                unsafe { sender.as_ref() }.and_then(|s| s.downcast_ref::<UIKeyCommand>())
-            else {
-                return;
-            };
-            let Some(row) = row_of(sender) else {
-                return;
-            };
-            let Some(action) = &row.action else {
-                return;
-            };
-            if let Some(title) = TITLE
-                .with_borrow(Clone::clone)
-                .and_then(|f| f(action.as_ref()))
-            {
-                command.setTitle(&NSString::from_str(&title));
-            }
-            let state = STATE
-                .with_borrow(Clone::clone)
-                .and_then(|f| f(action.as_ref()))
-                .unwrap_or(row.checked);
-            command.setState(match state {
-                CheckState::Off => UIMenuElementState::Off,
-                CheckState::On => UIMenuElementState::On,
-                CheckState::Mixed => UIMenuElementState::Mixed,
-            });
-            if !enabled(&row) {
-                command.setAttributes(UIMenuElementAttributes::Disabled);
-            }
-        },
-    )
+unsafe extern "C-unwind" fn validate(this: &AnyObject, _: Sel, sender: *mut AnyObject) {
+    guard(|| {
+        // SAFETY: UIKit validates a command it is about to list or run.
+        let Some(command) =
+            unsafe { sender.as_ref() }.and_then(|s| s.downcast_ref::<UIKeyCommand>())
+        else {
+            return;
+        };
+        let Some(row) = row_of(this, sender) else {
+            return;
+        };
+        let Some(action) = &row.action else {
+            return;
+        };
+        if let Some(title) = TITLE
+            .with_borrow(Clone::clone)
+            .and_then(|f| f(action.as_ref()))
+        {
+            command.setTitle(&NSString::from_str(&title));
+        }
+        let state = STATE
+            .with_borrow(Clone::clone)
+            .and_then(|f| f(action.as_ref()))
+            .unwrap_or(row.checked);
+        command.setState(match state {
+            CheckState::Off => UIMenuElementState::Off,
+            CheckState::On => UIMenuElementState::On,
+            CheckState::Mixed => UIMenuElementState::Mixed,
+        });
+        if !enabled(&row) {
+            command.setAttributes(UIMenuElementAttributes::Disabled);
+        }
+    })
 }
 
 /// Escape is the text field's only while one has the keyboard; elsewhere it stays GPUI's.
@@ -547,28 +569,26 @@ unsafe extern "C-unwind" fn can_perform(
     action: Sel,
     sender: *mut AnyObject,
 ) -> Bool {
-    guarded(
-        || Bool::NO,
-        || {
-            if action == escape_sel() {
-                return Bool::new(
-                    controller_view(this)
-                        .and_then(|v| editing_text(&v))
-                        .is_some(),
-                );
-            }
-            if action == perform_sel() || text_action(action) {
-                return Bool::new(row_of(sender).is_some_and(|row| enabled(&row)));
-            }
-            let Some(superclass) = this.class().superclass() else {
-                return Bool::NO;
-            };
-            // SAFETY: the superclass's own `canPerformAction:withSender:`, with UIKit's arguments.
-            unsafe {
-                msg_send![super(this, superclass), canPerformAction: action, withSender: sender]
-            }
-        },
-    )
+    guard(|| {
+        if action == escape_sel() {
+            return Bool::new(
+                controller_view(this)
+                    .and_then(|v| editing_text(&v))
+                    .is_some(),
+            );
+        }
+        if action == perform_sel() || text_action(action) {
+            return Bool::new(row_of(this, sender).is_some_and(|row| enabled(&row)));
+        }
+        // The class the method was added to, not `this`'s runtime class: a subclass (a
+        // KVO class among them) would make `super` this method again.
+        let Some(superclass) = TAUGHT.get().and_then(AnyClass::superclass) else {
+            return Bool::NO;
+        };
+
+        // SAFETY: the superclass's own `canPerformAction:withSender:`, with UIKit's arguments.
+        unsafe { msg_send![super(this, superclass), canPerformAction: action, withSender: sender] }
+    })
 }
 
 fn text_action(action: Sel) -> bool {

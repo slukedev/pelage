@@ -98,6 +98,17 @@ impl PlatformState {
         })
     }
 
+    /// Whether `scene` is the application scene GPUI runs in. UIKit sends every scene's
+    /// lifecycle to its own delegate, and only that one scene may drive GPUI's windows.
+    fn is_our_scene(&self, scene: &UIScene) -> bool {
+        self.scene.borrow().as_ref().is_some_and(|entry| {
+            std::ptr::eq(
+                Retained::as_ptr(&entry.scene).cast::<UIScene>(),
+                std::ptr::from_ref(scene),
+            )
+        })
+    }
+
     pub(crate) fn scene_window(&self) -> Option<Retained<UIWindow>> {
         self.scene
             .borrow()
@@ -555,7 +566,7 @@ define_class!(
             _application: &UIApplication,
             _options: Option<&NSDictionary<NSString, AnyObject>>,
         ) -> bool {
-            true
+            guard(|| true)
         }
 
         #[unsafe(method_id(application:configurationForConnectingSceneSession:options:))]
@@ -566,14 +577,21 @@ define_class!(
             _options: &UISceneConnectionOptions,
         ) -> Retained<UISceneConfiguration> {
             guard(|| {
+                let role = session.role();
                 let configuration = UISceneConfiguration::configurationWithName_sessionRole(
                     None,
-                    &session.role(),
+                    &role,
                     self.mtm(),
                 );
-                // SAFETY: SceneDelegate is an NSObject subclass conforming to
-                // UIWindowSceneDelegate.
-                unsafe { configuration.setDelegateClass(Some(SceneDelegate::class())) };
+                // SAFETY: reading an immutable UIKit constant.
+                let application_role = unsafe { UIWindowSceneSessionRoleApplication };
+                // Other roles (an external display, CarPlay) get the system's default
+                // configuration: GPUI's windows live only in the application scene.
+                if &*role == application_role {
+                    // SAFETY: SceneDelegate is an NSObject subclass conforming to
+                    // UIWindowSceneDelegate.
+                    unsafe { configuration.setDelegateClass(Some(SceneDelegate::class())) };
+                }
                 configuration
             })
         }
@@ -631,10 +649,13 @@ define_class!(
         }
 
         #[unsafe(method(sceneDidDisconnect:))]
-        fn did_disconnect(&self, _scene: &UIScene) {
+        fn did_disconnect(&self, scene: &UIScene) {
             guard(|| {
                 self.ivars().window.borrow_mut().take();
                 let Some(state) = platform_state() else { return };
+                if !state.is_our_scene(scene) {
+                    return;
+                }
                 state.scene.borrow_mut().take();
                 for window in state.live_windows() {
                     window.scene_disconnected();
@@ -643,41 +664,46 @@ define_class!(
         }
 
         #[unsafe(method(sceneDidBecomeActive:))]
-        fn did_become_active(&self, _scene: &UIScene) {
-            guard(|| scene_event(AppLifecyclePhase::Active));
+        fn did_become_active(&self, scene: &UIScene) {
+            guard(|| scene_event(scene, AppLifecyclePhase::Active));
         }
 
         #[unsafe(method(sceneWillResignActive:))]
-        fn will_resign_active(&self, _scene: &UIScene) {
-            guard(|| scene_event(AppLifecyclePhase::Inactive));
+        fn will_resign_active(&self, scene: &UIScene) {
+            guard(|| scene_event(scene, AppLifecyclePhase::Inactive));
         }
 
         #[unsafe(method(sceneWillEnterForeground:))]
-        fn will_enter_foreground(&self, _scene: &UIScene) {
-            guard(|| scene_event(AppLifecyclePhase::Foreground));
+        fn will_enter_foreground(&self, scene: &UIScene) {
+            guard(|| scene_event(scene, AppLifecyclePhase::Foreground));
         }
 
         #[unsafe(method(sceneDidEnterBackground:))]
-        fn did_enter_background(&self, _scene: &UIScene) {
-            guard(|| scene_event(AppLifecyclePhase::Background));
+        fn did_enter_background(&self, scene: &UIScene) {
+            guard(|| scene_event(scene, AppLifecyclePhase::Background));
         }
 
         #[unsafe(method(scene:openURLContexts:))]
-        fn open_url_contexts(&self, _scene: &UIScene, contexts: &NSSet<UIOpenURLContext>) {
-            let urls = urls_from(contexts);
-            defer_on_main(move |state| state.deliver_urls(urls));
+        fn open_url_contexts(&self, scene: &UIScene, contexts: &NSSet<UIOpenURLContext>) {
+            guard(|| {
+                if !platform_state().is_some_and(|state| state.is_our_scene(scene)) {
+                    return;
+                }
+                let urls = urls_from(contexts);
+                defer_on_main(move |state| state.deliver_urls(urls));
+            });
         }
     }
 
     unsafe impl UIWindowSceneDelegate for SceneDelegate {
         #[unsafe(method_id(window))]
         fn window(&self) -> Option<Retained<UIWindow>> {
-            self.ivars().window.borrow().clone()
+            guard(|| self.ivars().window.borrow().clone())
         }
 
         #[unsafe(method(setWindow:))]
         fn set_window(&self, window: Option<&UIWindow>) {
-            *self.ivars().window.borrow_mut() = window.map(|window| window.retain());
+            guard(|| *self.ivars().window.borrow_mut() = window.map(|window| window.retain()));
         }
     }
 );
@@ -695,6 +721,10 @@ impl SceneDelegate {
         let application_role = unsafe { UIWindowSceneSessionRoleApplication };
         if &*scene.session().role() != application_role {
             log::warn!("ignoring a scene with a non-application role");
+            return;
+        }
+        if state.scene.borrow().is_some() {
+            log::warn!("ignoring a second application scene");
             return;
         }
         let window = UIWindow::initWithWindowScene(UIWindow::alloc(self.mtm()), &scene);
@@ -725,10 +755,14 @@ impl SceneDelegate {
     }
 }
 
-fn scene_event(phase: AppLifecyclePhase) {
+fn scene_event(scene: &UIScene, phase: AppLifecyclePhase) {
     let Some(state) = platform_state() else {
         return;
     };
+    if !state.is_our_scene(scene) {
+        return;
+    }
+
     for window in state.live_windows() {
         match phase {
             AppLifecyclePhase::Active => window.set_active(true),

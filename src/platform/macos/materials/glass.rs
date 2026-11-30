@@ -149,8 +149,11 @@ impl NativeElement for Glass {
         if view.tintColor().as_deref() != tint.as_deref() {
             view.setTintColor(tint.as_deref());
         }
-        if view.respondsToSelector(sel!(setEffectIsInteractive:)) {
-            // SAFETY: a BOOL property AppKit declares on NSGlassEffectView, checked above.
+        if view.respondsToSelector(sel!(effectIsInteractive))
+            && view.respondsToSelector(sel!(setEffectIsInteractive:))
+        {
+            // SAFETY: a BOOL property AppKit declares on NSGlassEffectView; both accessors are
+            // checked above.
             unsafe {
                 let interactive: bool = msg_send![&*view, effectIsInteractive];
                 if interactive != self.interactive {

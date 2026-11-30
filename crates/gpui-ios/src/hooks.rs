@@ -18,7 +18,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     cell::{Cell, RefCell},
     ptr::NonNull,
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
 /// A trait of the window's `UITraitCollection` that [`NativeWindow::observe_traits`] can watch.
@@ -99,8 +99,12 @@ impl Drop for Subscription {
 /// Get one from anything with a window handle, such as `gpui::Window`. Main thread only.
 /// Callbacks never run inside a GPUI update: they run on a later main-queue turn when UIKit
 /// reports a change while GPUI is on the stack.
+///
+/// It does not keep the window alive, so callbacks may capture it freely. Once the window
+/// closes, getters return `None` and everything else does nothing.
+#[derive(Clone)]
 pub struct NativeWindow {
-    window: Rc<WindowState>,
+    window: Weak<WindowState>,
 }
 
 impl NativeWindow {
@@ -114,27 +118,33 @@ impl NativeWindow {
         // SAFETY: a UiKit window handle's `ui_view` is a live UIView while the handle is
         // borrowed; it is only read here, on the main thread, and then checked to be a GPUIView.
         let view: &UIView = unsafe { handle.ui_view.cast::<UIView>().as_ref() };
-        WindowState::from_view(view).map(|window| Self { window })
+        WindowState::from_view(view).map(|window| Self {
+            window: Rc::downgrade(&window),
+        })
+    }
+
+    fn open(&self) -> Option<Rc<WindowState>> {
+        self.window.upgrade().filter(|window| !window.is_closed())
     }
 
     /// The root view. Hosted UIKit views are its subviews; UIKit hit testing sends touches on
     /// them to them and touches anywhere else to GPUI.
-    pub fn view(&self) -> Retained<UIView> {
-        Retained::into_super(self.window.view.clone())
+    pub fn view(&self) -> Option<Retained<UIView>> {
+        Some(Retained::into_super(self.open()?.view.clone()))
     }
 
     /// The scene's root view controller, for presenting alerts, sheets and pickers.
-    pub fn view_controller(&self) -> Retained<UIViewController> {
-        Retained::into_super(self.window.controller.clone())
+    pub fn view_controller(&self) -> Option<Retained<UIViewController>> {
+        Some(Retained::into_super(self.open()?.controller.clone()))
     }
 
-    pub fn trait_collection(&self) -> Retained<UITraitCollection> {
-        self.window.view.traitCollection()
+    pub fn trait_collection(&self) -> Option<Retained<UITraitCollection>> {
+        Some(self.open()?.view.traitCollection())
     }
 
     /// The safe area and keyboard insets, in GPUI pixels (points).
-    pub fn insets(&self) -> WindowInsets {
-        self.window.insets()
+    pub fn insets(&self) -> Option<WindowInsets> {
+        Some(self.open()?.insets())
     }
 
     /// Marks the frame being painted as one that moved, added, removed, showed or hid hosted
@@ -144,7 +154,20 @@ impl NativeWindow {
     /// thread. Call it from paint, where the views are committed; it costs one flag. It also lets
     /// VoiceOver know when the set of hosted views it can reach changed.
     pub fn sync_next_present(&self) {
-        self.window.sync_next_present();
+        if let Some(window) = self.open() {
+            window.sync_next_present();
+        }
+    }
+
+    /// Draws the frame GPUI has been asked for now, inside the UIKit pass that is running,
+    /// rather than on the next display link tick. For content that follows a UIKit view: call
+    /// it from a scroll view's `scrollViewDidScroll:` after marking the window dirty, and the
+    /// content moves in the same transaction as the scroll. Does nothing inside a GPUI callback
+    /// or a frame.
+    pub fn draw_now(&self) {
+        if let Some(window) = self.open() {
+            window.follow_frame();
+        }
     }
 
     /// Whether the general pasteboard holds text or an image, for enabling a Paste command.
@@ -156,12 +179,15 @@ impl NativeWindow {
 
     /// Calls `callback` after the insets change, once per change.
     pub fn observe_insets(&self, callback: impl FnMut(&WindowInsets) + 'static) -> Subscription {
-        let observers = &self.window.observers;
+        let Some(window) = self.open() else {
+            return Subscription(None);
+        };
+        let observers = &window.observers;
         let id = observers.next_id.get();
         observers.next_id.set(id + 1);
         let callback: InsetsCallback = Rc::new(RefCell::new(callback));
         observers.insets.borrow_mut().push((id, callback));
-        let window = Rc::downgrade(&self.window);
+        let window = Rc::downgrade(&window);
         Subscription(Some(Box::new(move || {
             if let Some(window) = window.upgrade() {
                 window
@@ -180,8 +206,11 @@ impl NativeWindow {
         traits: &[Trait],
         callback: impl FnMut(&UITraitCollection) + 'static,
     ) -> Subscription {
+        let Some(window) = self.open() else {
+            return Subscription(None);
+        };
         let callback = Rc::new(RefCell::new(callback));
-        let view = ObjcWeak::from_retained(&self.window.view);
+        let view = ObjcWeak::from_retained(&window.view);
         let handler = RcBlock::new(
             move |_: NonNull<ProtocolObject<dyn UITraitEnvironment>>,
                   _: NonNull<UITraitCollection>| {
@@ -200,9 +229,9 @@ impl NativeWindow {
         // SAFETY: `registerForTraitChanges:withHandler:` takes an array of UITraitDefinition
         // classes and a handler block, and returns the registration that unregisters it.
         let registration: Retained<ProtocolObject<dyn UITraitChangeRegistration>> = unsafe {
-            msg_send![&*self.window.view, registerForTraitChanges: &*traits, withHandler: &*handler]
+            msg_send![&*window.view, registerForTraitChanges: &*traits, withHandler: &*handler]
         };
-        let view = ObjcWeak::from_retained(&self.window.view);
+        let view = ObjcWeak::from_retained(&window.view);
         Subscription(Some(Box::new(move || {
             if let Some(view) = view.load() {
                 // SAFETY: `registration` came from this view's `registerForTraitChanges:`.

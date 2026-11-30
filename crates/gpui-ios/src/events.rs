@@ -186,22 +186,17 @@ pub(crate) fn handle_presses(
         let keystroke = keyboard::keystroke(&key);
         if !down {
             window.key_repeat.release(usage);
-            if window
-                .dispatch_input(PlatformInput::KeyUp(KeyUpEvent { keystroke }))
-                .propagate
-            {
+            if window.propagates(PlatformInput::KeyUp(KeyUpEvent { keystroke })) {
                 handled = false;
             }
             continue;
         }
         window.key_repeat.stop();
-        let propagate = window
-            .dispatch_input(PlatformInput::KeyDown(KeyDownEvent {
-                keystroke: keystroke.clone(),
-                is_held: false,
-                prefer_character_input: false,
-            }))
-            .propagate;
+        let propagate = window.propagates(PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        }));
         if propagate {
             handled = false;
         } else {
@@ -220,13 +215,12 @@ pub(crate) fn escape(window: &Rc<WindowState>) -> bool {
         key: "escape".into(),
         key_char: None,
     };
-    let handled = !window
-        .dispatch_input(PlatformInput::KeyDown(KeyDownEvent {
-            keystroke: keystroke.clone(),
-            is_held: false,
-            prefer_character_input: false,
-        }))
-        .propagate;
+    let handled = !window.propagates(PlatformInput::KeyDown(KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    }));
+
     window.dispatch_input(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
     window.input_frame();
     handled

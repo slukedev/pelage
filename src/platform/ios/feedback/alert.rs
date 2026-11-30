@@ -11,6 +11,7 @@ use futures_channel::oneshot;
 use std::time::{Duration, Instant};
 
 use gpui::{App, Pixels, Point, Task, Window};
+use objc2::Message;
 use objc2::rc::{Retained, Weak as ObjcWeak};
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
@@ -26,7 +27,7 @@ use objc2_ui_kit::{
 use crate::controls::alert::{Alert, AlertRole};
 use crate::core::alert::{AlertKeys, chosen};
 use crate::platform::ios::rules::{AlertShape, Turns, alert_shape, preferred_action};
-use crate::platform::ios::uikit::{gpui_view, guarded};
+use crate::platform::ios::uikit::{gpui_view, guard};
 
 /// The answer a presented alert owes its task. Dropped unanswered, as when its window closes and
 /// takes the alert with it, it answers as the cancel button.
@@ -51,7 +52,7 @@ impl Drop for Answer {
         // UIKit has finished releasing this one.
         if SHOWN.with_borrow(|shown| shown.as_ref().is_some_and(|s| s.serial == self.serial)) {
             SHOWN.set(None);
-            let block = RcBlock::new(|| guarded(|| (), next));
+            let block = RcBlock::new(|| guard(next));
             // SAFETY: the main queue copies the block and runs it on the main thread.
             unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&block) };
         }
@@ -134,13 +135,10 @@ pub(crate) fn present_alert(
         // The block holds the answer, never the controller: the controller owns its actions.
         let answer = answer.clone();
         let handler = RcBlock::new(move |_: NonNull<UIAlertAction>| {
-            guarded(
-                || (),
-                || {
-                    answer.give(chosen(Some(index), count));
-                    closed();
-                },
-            )
+            guard(|| {
+                answer.give(chosen(Some(index), count));
+                closed();
+            })
         });
         let action = UIAlertAction::actionWithTitle_style_handler(
             Some(&NSString::from_str(label)),
@@ -176,7 +174,7 @@ pub(crate) fn present_alert(
 }
 
 /// The view controller on top of `host`'s scene, which an alert is presented from.
-pub(crate) fn presenter(host: &UIView) -> Option<Retained<UIViewController>> {
+fn presenter(host: &UIView) -> Option<Retained<UIViewController>> {
     let mut top = host.window()?.rootViewController()?;
     while let Some(presented) = top.presentedViewController() {
         if presented.isBeingDismissed() {
@@ -187,19 +185,98 @@ pub(crate) fn presenter(host: &UIView) -> Option<Retained<UIViewController>> {
     Some(top)
 }
 
+/// The controller whose presentation or dismissal is running at `top`, if one is: UIKit
+/// refuses to present from `top` until it ends.
+fn transitioning(top: &UIViewController) -> Option<Retained<UIViewController>> {
+    if top.isBeingPresented() || top.isBeingDismissed() {
+        return Some(top.retain());
+    }
+    // `presenter` stops under a controller only while that one is being dismissed.
+    top.presentedViewController()
+}
+
+/// How many transitions, or main-queue turns, a presentation waits out before it gives up.
+const SETTLE_TRIES: u8 = 8;
+
+/// Presents `controller` from the top of `host`'s scene once no presentation or dismissal is
+/// running there. `refused` runs instead when there is nothing to present from, or UIKit still
+/// declines after [`SETTLE_TRIES`] waits.
+pub(crate) fn present_settled(
+    host: &UIView,
+    controller: Retained<UIViewController>,
+    refused: Box<dyn FnOnce()>,
+) {
+    settle(ObjcWeak::new(host), controller, refused, SETTLE_TRIES);
+}
+
+fn settle(
+    host: ObjcWeak<UIView>,
+    controller: Retained<UIViewController>,
+    refused: Box<dyn FnOnce()>,
+    tries: u8,
+) {
+    let Some(top) = host.load().as_deref().and_then(presenter) else {
+        refused();
+        return;
+    };
+    let busy = transitioning(&top);
+    if busy.is_none() {
+        top.presentViewController_animated_completion(&controller, true, None);
+        if controller.presentingViewController().is_some() {
+            return;
+        }
+    }
+    let Some(tries) = tries.checked_sub(1) else {
+        refused();
+        return;
+    };
+    let retry = Rc::new(Cell::new(Some((host, controller, refused))));
+    let again = move || {
+        if let Some((host, controller, refused)) = retry.take() {
+            settle(host, controller, refused, tries);
+        }
+    };
+    if let Some(coordinator) = busy.and_then(|busy| busy.transitionCoordinator()) {
+        let again = again.clone();
+        let completion = RcBlock::new(
+            move |_: NonNull<ProtocolObject<dyn UIViewControllerTransitionCoordinatorContext>>| {
+                guard(&again);
+            },
+        );
+        if coordinator.animateAlongsideTransition_completion(None, Some(&completion)) {
+            return;
+        }
+    }
+    let block = RcBlock::new(move || guard(&again));
+    // SAFETY: the main queue copies the block and runs it on the main thread.
+    unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&block) };
+}
+
 fn show(pending: Pending) {
-    let Some(presenter) = pending.host.load().as_deref().and_then(presenter) else {
+    let Some(host) = pending.host.load() else {
         // Its window is gone: dropping the alert answers it as cancelled.
         drop(pending);
         closed();
         return;
     };
+    let serial = pending.answer.serial;
     SHOWN.set(Some(Shown {
-        serial: pending.answer.serial,
+        serial,
         controller: ObjcWeak::from_retained(&pending.controller),
         answer: Rc::downgrade(&pending.answer),
     }));
-    presenter.presentViewController_animated_completion(&pending.controller, true, None);
+    let answer = pending.answer;
+    present_settled(
+        &host,
+        Retained::into_super(pending.controller),
+        Box::new(move || {
+            answer.give(answer.cancel);
+            if SHOWN.with_borrow(|shown| shown.as_ref().is_some_and(|s| s.serial == serial)) {
+                SHOWN.set(None);
+                next();
+            }
+        }),
+    );
 }
 
 /// The alert up has been answered: the next one waiting is presented once it has gone.
@@ -218,7 +295,7 @@ fn closed() {
                 move |_: NonNull<
                     ProtocolObject<dyn UIViewControllerTransitionCoordinatorContext>,
                 >| {
-                    guarded(|| (), next);
+                    guard(next);
                 },
             );
             coordinator.animateAlongsideTransition_completion(None, Some(&completion));
@@ -239,7 +316,7 @@ fn watch_teardown(mtm: MainThreadMarker) {
     TEARDOWN.with(|observer| {
         observer.get_or_init(|| {
             let block = RcBlock::new(move |_: NonNull<NSNotification>| {
-                guarded(|| (), || cancel_all(mtm));
+                guard(|| cancel_all(mtm));
             });
             // SAFETY: the block takes the notification UIKit posts and is copied by the center;
             // the main queue runs it on the main thread, where these alerts live.

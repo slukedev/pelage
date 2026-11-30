@@ -29,7 +29,7 @@ use crate::controls::scroll::{Content, NativeScroll, scrolling_div};
 use crate::core::scroll::{self, Candidate, ScrollAxes};
 use crate::core::value::{Layer, element_key};
 use crate::platform::ios::host::NativeHost;
-use crate::platform::ios::uikit::{gpui_view, guarded};
+use crate::platform::ios::uikit::{gpui_view, guard};
 
 thread_local! {
     /// Every live scroll, for deciding which one a pan belongs to.
@@ -181,14 +181,14 @@ define_class!(
         fn did_move_to_window(&self) {
             // SAFETY: UIView's `didMoveToWindow` takes no arguments and returns nothing.
             let _: () = unsafe { msg_send![super(self), didMoveToWindow] };
-            guarded(|| (), || self.attach_pan());
+            guard(|| self.attach_pan());
         }
 
         #[unsafe(method(gestureRecognizerShouldBegin:))]
         fn should_begin(&self, gesture: &UIGestureRecognizer) -> bool {
             // SAFETY: forwards UIKit's own argument to UIScrollView's implementation.
             let uikit = || -> bool { unsafe { msg_send![super(self), gestureRecognizerShouldBegin: gesture] } };
-            guarded(|| false, || {
+            guard(|| {
                 if !self.is_pan(gesture) {
                     return uikit();
                 }
@@ -200,6 +200,42 @@ define_class!(
     unsafe impl NSObjectProtocol for Proxy {}
 
     unsafe impl UIGestureRecognizerDelegate for Proxy {
+        /// A hosted scroll view inside this one, such as a form's list, waits for this pan to
+        /// decline before taking it: this one declines whenever the inner one has content to
+        /// scroll that way, and takes pans the inner one could only bounce.
+        #[unsafe(method(gestureRecognizer:shouldBeRequiredToFailByGestureRecognizer:))]
+        fn should_be_required_to_fail(
+            &self,
+            gesture: &UIGestureRecognizer,
+            other: &UIGestureRecognizer,
+        ) -> bool {
+            let uikit = || -> bool {
+                let selector = sel!(gestureRecognizer:shouldBeRequiredToFailByGestureRecognizer:);
+                if UIScrollView::class().instance_method(selector).is_none() {
+                    return false;
+                }
+                // SAFETY: UIScrollView implements this delegate method, checked above.
+                unsafe {
+                    msg_send![
+                        super(self),
+                        gestureRecognizer: gesture,
+                        shouldBeRequiredToFailByGestureRecognizer: other
+                    ]
+                }
+            };
+            guard(|| {
+                let inner = self.is_pan(gesture)
+                    && other.view().is_some_and(|view| {
+                        !view.isKindOfClass(Proxy::class())
+                            && view.isKindOfClass(UIScrollView::class())
+                            && hosted_inside(self).iter().any(|inner| {
+                                std::ptr::eq::<UIView>(&***inner, &*view)
+                            })
+                    });
+                inner || uikit()
+            })
+        }
+
         #[unsafe(method(gestureRecognizer:shouldReceiveTouch:))]
         fn should_receive_touch(&self, gesture: &UIGestureRecognizer, touch: &UITouch) -> bool {
             let uikit = || -> bool {
@@ -212,7 +248,7 @@ define_class!(
                 // SAFETY: UIScrollView implements this delegate method, checked above.
                 unsafe { msg_send![super(self), gestureRecognizer: gesture, shouldReceiveTouch: touch] }
             };
-            guarded(|| false, || {
+            guard(|| {
                 let shared = self.ivars().shared.upgrade().filter(|_| self.is_pan(gesture));
                 if let (Some(shared), Some(gpui), Some(view)) =
                     (shared, self.ivars().gpui.load(), touch.view())
@@ -349,9 +385,10 @@ fn hosted_scroller(view: &UIView, gpui: &UIView) -> Option<Retained<UIScrollView
     None
 }
 
-/// Whether a hosted scroll view moves its content along `axis`.
+/// Whether a hosted scroll view has more content along `axis` than it shows. One that only
+/// bounces, such as a list sized to fit all its rows, leaves the pan to the scroll around it.
 fn scrolls_along(scroller: &UIScrollView, axis: Axis) -> bool {
-    if !scroller.isScrollEnabled() {
+    if !scroller.isScrollEnabled() || scroller.isHidden() {
         return false;
     }
     let (size, bounds, inset) = (
@@ -360,14 +397,8 @@ fn scrolls_along(scroller: &UIScrollView, axis: Axis) -> bool {
         scroller.adjustedContentInset(),
     );
     match axis {
-        Axis::Vertical => {
-            scroller.alwaysBounceVertical()
-                || size.height + inset.top + inset.bottom > bounds.height + 0.5
-        }
-        Axis::Horizontal => {
-            scroller.alwaysBounceHorizontal()
-                || size.width + inset.left + inset.right > bounds.width + 0.5
-        }
+        Axis::Vertical => size.height + inset.top + inset.bottom > bounds.height + 0.5,
+        Axis::Horizontal => size.width + inset.left + inset.right > bounds.width + 0.5,
     }
 }
 
@@ -383,7 +414,7 @@ define_class!(
     unsafe impl UIScrollViewDelegate for ScrollDelegate {
         #[unsafe(method(scrollViewDidScroll:))]
         fn did_scroll(&self, _: &UIScrollView) {
-            guarded(|| (), || {
+            guard(|| {
                 if let Some(shared) = self.ivars().upgrade() {
                     shared.wake();
                 }
@@ -392,7 +423,7 @@ define_class!(
 
         #[unsafe(method(scrollViewShouldScrollToTop:))]
         fn should_scroll_to_top(&self, _: &UIScrollView) -> bool {
-            guarded(|| false, || {
+            guard(|| {
                 self.ivars()
                     .upgrade()
                     .is_some_and(|shared| shared.scrolls_to_top.get())
@@ -621,7 +652,7 @@ impl Element for ScrollElement {
 }
 
 /// Brings the scroll view up to date with GPUI's layout; true when the content needs new insets.
-/// `yielded`: the content scrolls itself, so this one neither scrolls nor takes the status bar tap.
+/// `yielded`: the content holds a view that scrolls itself; while it does, this one stands aside.
 fn configure(
     proxy: &Proxy,
     shared: &Shared,
@@ -638,10 +669,18 @@ fn configure(
         proxy.setAlwaysBounceHorizontal(axes.horizontal);
         proxy.setShowsHorizontalScrollIndicator(axes.horizontal);
     }
-    if proxy.isScrollEnabled() == yielded {
-        proxy.setScrollEnabled(!yielded);
+    // Content that scrolls itself takes over only while it has more than it shows: a list sized
+    // to all its rows scrolls with the page around it.
+    let inner: Vec<_> = hosted_inside(proxy)
+        .into_iter()
+        .filter(|scroller| scrolls_along(scroller, Axis::Vertical))
+        .collect();
+    let enabled = !(yielded && !inner.is_empty());
+    if proxy.isScrollEnabled() != enabled {
+        proxy.setScrollEnabled(enabled);
     }
-    let to_top = shared.scrolls_to_top.get() && !yielded && !hosted_scrolls_to_top(proxy);
+    let inner_to_top = inner.iter().any(|scroller| scroller.scrollsToTop());
+    let to_top = shared.scrolls_to_top.get() && enabled && !inner_to_top;
     if proxy.scrollsToTop() != to_top {
         proxy.setScrollsToTop(to_top);
     }
@@ -688,36 +727,30 @@ fn configure(
     relayout
 }
 
-/// Whether a hosted UIKit scroll view inside this one answers the status bar tap: UIKit scrolls
-/// none when two on screen would, so this one leaves it to the inner one.
-fn hosted_scrolls_to_top(proxy: &Proxy) -> bool {
+/// The hosted UIKit scroll views over this one's frame, such as a form's list among its content.
+fn hosted_inside(proxy: &Proxy) -> Vec<Retained<UIScrollView>> {
     let Some(clip) = proxy.superview() else {
-        return false;
+        return Vec::new();
     };
     let Some(layer) = clip.superview() else {
-        return false;
+        return Vec::new();
     };
     let frame = proxy.convertRect_toView(proxy.bounds(), Some(&layer));
-    layer.subviews().iter().any(|slot| {
-        if std::ptr::eq(&*slot, &*clip) {
-            return false;
-        }
-        let Some(view) = slot.subviews().firstObject() else {
-            return false;
-        };
-        if view.isKindOfClass(Proxy::class()) {
-            return false;
-        }
-        let Ok(scroller) = view.downcast::<UIScrollView>() else {
-            return false;
-        };
-        let at = scroller.convertRect_toView(scroller.bounds(), Some(&layer));
-        let overlaps = at.origin.x < frame.origin.x + frame.size.width
-            && frame.origin.x < at.origin.x + at.size.width
-            && at.origin.y < frame.origin.y + frame.size.height
-            && frame.origin.y < at.origin.y + at.size.height;
-        scroller.scrollsToTop() && !scroller.isHidden() && overlaps
-    })
+    layer
+        .subviews()
+        .iter()
+        .filter(|slot| !std::ptr::eq(&**slot, &*clip))
+        .filter_map(|slot| slot.subviews().firstObject())
+        .filter(|view| !view.isKindOfClass(Proxy::class()))
+        .filter_map(|view| view.downcast::<UIScrollView>().ok())
+        .filter(|scroller| {
+            let at = scroller.convertRect_toView(scroller.bounds(), Some(&layer));
+            at.origin.x < frame.origin.x + frame.size.width
+                && frame.origin.x < at.origin.x + at.size.width
+                && at.origin.y < frame.origin.y + frame.size.height
+                && frame.origin.y < at.origin.y + at.size.height
+        })
+        .collect()
 }
 
 fn to_point(point: CGPoint) -> Point<f64> {

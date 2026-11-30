@@ -31,7 +31,7 @@ use crate::core::sidebar::model::Model;
 use crate::core::sidebar::plan::plan_diff;
 use crate::core::sidebar::{SidebarDiff, SidebarExpand};
 use crate::platform::ios::host::defer;
-use crate::platform::ios::uikit::{gpui_view, guarded};
+use crate::platform::ios::uikit::{gpui_view, guard};
 
 pub(crate) type SelectHandler = Rc<dyn Fn(&Option<SharedString>, &mut Window, &mut App)>;
 pub(crate) type ExpandHandler = Rc<dyn Fn(&SidebarExpand, &mut Window, &mut App)>;
@@ -264,7 +264,9 @@ impl Navigation {
             shown,
             moving,
         } = shared.navigator.borrow_mut().frame(Instant::now());
-        if let Some(interaction) = shared.interaction.borrow().as_ref() {
+        // Cloned out: finishing or cancelling calls back into the delegate, which sets this slot.
+        let interaction = shared.interaction.borrow().clone();
+        if let Some(interaction) = interaction {
             if let Some(percent) = percent {
                 interaction.updateInteractiveTransition(f64::from(percent));
             }
@@ -538,20 +540,17 @@ impl Shared {
             let weak = Rc::downgrade(self);
             let context = context.retain();
             RcBlock::new(move |_: Bool| {
-                guarded(
-                    || (),
-                    || {
-                        list.setMaskView(None);
-                        list.setTransform(identity());
-                        list.setAlpha(1.);
-                        dim.removeFromSuperview();
-                        let cancelled = context.transitionWasCancelled();
-                        context.completeTransition(!cancelled);
-                        if let Some(shared) = weak.upgrade() {
-                            shared.transition_ended(!cancelled);
-                        }
-                    },
-                )
+                guard(|| {
+                    list.setMaskView(None);
+                    list.setTransform(identity());
+                    list.setAlpha(1.);
+                    dim.removeFromSuperview();
+                    let cancelled = context.transitionWasCancelled();
+                    context.completeTransition(!cancelled);
+                    if let Some(shared) = weak.upgrade() {
+                        shared.transition_ended(!cancelled);
+                    }
+                })
             })
         };
         UIView::animateWithDuration_delay_options_animations_completion(
@@ -697,7 +696,7 @@ define_class!(
         fn hit_test(&self, point: CGPoint, event: *mut UIEvent) -> *mut UIView {
             // SAFETY: forwards UIKit's own arguments to the superclass implementation.
             let hit: *mut UIView = unsafe { msg_send![super(self), hitTest: point, withEvent: event] };
-            guarded(|| hit, || {
+            guard(|| {
                 let Some(shared) = self.ivars().upgrade() else {
                     return hit;
                 };
@@ -745,7 +744,7 @@ define_class!(
             _from: &UIViewController,
             _to: &UIViewController,
         ) -> Option<Retained<ProtocolObject<dyn UIViewControllerAnimatedTransitioning>>> {
-            guarded(|| None, || {
+            guard(|| {
                 let shared = self.ivars().upgrade()?;
                 if operation == UINavigationControllerOperation::Pop {
                     let mut navigator = shared.navigator.borrow_mut();
@@ -766,7 +765,7 @@ define_class!(
             _nav: &UINavigationController,
             _animator: &ProtocolObject<dyn UIViewControllerAnimatedTransitioning>,
         ) -> Option<Retained<ProtocolObject<dyn UIViewControllerInteractiveTransitioning>>> {
-            guarded(|| None, || {
+            guard(|| {
                 let shared = self.ivars().upgrade()?;
                 let interaction = UIPercentDrivenInteractiveTransition::new(shared.mtm);
                 *shared.interaction.borrow_mut() = Some(interaction.clone());
@@ -789,7 +788,7 @@ define_class!(
             &self,
             context: &ProtocolObject<dyn UIViewControllerContextTransitioning>,
         ) {
-            guarded(|| context.completeTransition(true), || {
+            guard(|| {
                 match self.ivars().upgrade() {
                     Some(shared) => shared.animate(context),
                     None => context.completeTransition(true),
@@ -820,7 +819,7 @@ define_class!(
     unsafe impl UIGestureRecognizerDelegate for EdgeTarget {
         #[unsafe(method(gestureRecognizerShouldBegin:))]
         fn should_begin(&self, _gesture: &UIGestureRecognizer) -> bool {
-            guarded(|| false, || {
+            guard(|| {
                 self.ivars()
                     .upgrade()
                     .is_some_and(|shared| shared.navigator.borrow().is_pushed())
@@ -831,7 +830,7 @@ define_class!(
     impl EdgeTarget {
         #[unsafe(method(pan:))]
         fn pan(&self, gesture: &UIScreenEdgePanGestureRecognizer) {
-            guarded(|| (), || {
+            guard(|| {
                 if let Some(shared) = self.ivars().upgrade() {
                     shared.edge_pan(gesture);
                 }

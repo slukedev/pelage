@@ -127,7 +127,10 @@ else
   [[ -n ${IOS_SIGN_IDENTITY:-} ]] || { printf 'bundle: set IOS_SIGN_IDENTITY to sign for a device\n' >&2; exit 1; }
   profile_path=${IOS_PROVISIONING_PROFILE:-}
   [[ -f $profile_path ]] || { printf 'bundle: set IOS_PROVISIONING_PROFILE to a provisioning profile\n' >&2; exit 1; }
-  decoded="$out_dir/$example.mobileprovision.plist"
+  # The decoded profile names the team and devices; it never lands next to the build.
+  decode_dir=$(mktemp -d "${TMPDIR:-/tmp}/ng-profile.XXXXXX")
+  trap 'rm -rf "$decode_dir"' EXIT
+  decoded="$decode_dir/profile.plist"
   entitlements="$out_dir/$example.device.entitlements"
   security cms -D -i "$profile_path" >"$decoded"
   plutil -extract Entitlements xml1 -o "$entitlements" "$decoded"
