@@ -52,7 +52,7 @@ pub(crate) fn present_alert(
     cx: &mut App,
 ) -> Task<Option<usize>> {
     let Some(host) = surface::host(window, cx) else {
-        return interim::present_alert(alert, window, cx);
+        return prompt(alert, window, cx);
     };
     let shared = host.inspect(|surface, _| surface.shared().clone());
     let roles: Vec<_> = alert
@@ -72,14 +72,14 @@ pub(crate) fn present_alert(
         Ok(dialog) => dialog,
         Err(error) => {
             report("alert.dialog", Err(error));
-            return interim::present_alert(alert, window, cx);
+            return prompt(alert, window, cx);
         }
     };
     let overlay = match shared.open_overlay() {
         Ok(overlay) => overlay,
         Err(error) => {
             report("alert.overlay", Err(error));
-            return interim::present_alert(alert, window, cx);
+            return prompt(alert, window, cx);
         }
     };
     if let Some(appearance) = shared.appearance() {
@@ -107,7 +107,7 @@ pub(crate) fn present_alert(
         Err(error) => {
             report("alert.loaded", Err(error));
             shared.close_overlay(&overlay);
-            return interim::present_alert(alert, window, cx);
+            return prompt(alert, window, cx);
         }
     };
     let forced = Rc::new(Cell::new(None::<DialogResult>));
@@ -135,45 +135,87 @@ pub(crate) fn present_alert(
         }
     });
 
+    // Detached, so the overlay closes with its dialog even when the caller drops the answer.
+    let (answered, answer) = oneshot::channel();
     cx.spawn(async move |cx| {
         let _on_loaded = on_loaded;
+        let open = Open {
+            shared,
+            overlay,
+            dialog,
+            shown: Cell::new(false),
+        };
         let shown = async {
             ready.await.ok()?;
-            let root = overlay
+            let root = open
+                .overlay
                 .root
                 .cast::<UIElement>()
                 .and_then(|root| root.XamlRoot())
                 .ok()?;
-            let shown = dialog
+            let shown = open
+                .dialog
                 .cast::<UIElement>()
                 .and_then(|element| element.SetXamlRoot(&root))
-                .and_then(|_| dialog.ShowAsync());
+                .and_then(|_| open.dialog.ShowAsync());
             let operation = shown
                 .map_err(|error| report("alert.show", Err(error)))
                 .ok()?;
+            open.shown.set(true);
             // The dialog opens a tick after ShowAsync, and focuses its first button then.
-            overlay.take_focus();
+            open.overlay.take_focus();
             for wait in [50, 250] {
                 cx.background_executor()
                     .timer(Duration::from_millis(wait))
                     .await;
-                overlay.take_focus();
+                open.overlay.take_focus();
             }
-            operation.await.ok()
+            let result = operation.await.ok();
+            open.shown.set(false);
+            result
         };
         let result = shown.await;
-        shared.close_overlay(&overlay);
+        drop(open);
         if closed.get() {
-            return None;
+            return;
         }
-        let result = match (forced.get(), result?) {
+        let result = result.map(|result| match (forced.get(), result) {
             (Some(forced), _) => forced,
             (None, ContentDialogResult::Primary) => DialogResult::Primary,
             (None, ContentDialogResult::Secondary) => DialogResult::Secondary,
             _ => DialogResult::None,
-        };
-        slots.answer(result)
+        });
+        let _ = answered.send(result.and_then(|result| slots.answer(result)));
     })
+    .detach();
+    cx.spawn(async move |_| answer.await.ok().flatten())
+}
+
+/// An alert's dialog on its overlay: dropped, however its task ends, it hides the dialog and
+/// closes the overlay, which would otherwise hold the window's keyboard and cover its content.
+struct Open {
+    shared: Rc<surface::Shared>,
+    overlay: Rc<surface::Overlay>,
+    dialog: ContentDialog,
+    shown: Cell<bool>,
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        if self.shown.get() {
+            report("alert.hide", self.dialog.Hide());
+        }
+        self.shared.close_overlay(&self.overlay);
+    }
+}
+
+/// GPUI's prompt in place of the dialog; the gallery smoke fails on this line.
+fn prompt(alert: Alert, window: &mut Window, cx: &mut App) -> Task<Option<usize>> {
+    log::warn!(
+        "native-gpui: {:?} is GPUI's prompt, not a ContentDialog",
+        alert.title
+    );
+    interim::present_alert(alert, window, cx)
 }
 
 fn dialog(alert: &Alert, slots: &DialogSlots) -> Result<ContentDialog> {

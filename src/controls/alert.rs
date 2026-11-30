@@ -60,6 +60,9 @@ impl Alert {
 /// Shows `alert` and resolves to the index of the chosen button, counted in the order the buttons
 /// were added (0 for the lone OK), or `None` when it is dismissed without one, as when Escape
 /// closes an alert that has no `Cancel` button. The window keeps drawing while it is up.
+///
+/// Dropping the task discards the answer only: the alert stays up and closes as it would, by a
+/// button, Escape or its window closing.
 pub fn present_alert(alert: Alert, window: &mut Window, cx: &mut App) -> Task<Option<usize>> {
     let buttons = alert.resolved_buttons().len();
     let answer = feedback::present_alert(alert, window, cx);
