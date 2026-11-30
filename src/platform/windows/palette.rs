@@ -75,11 +75,14 @@ pub(crate) fn apply(values: &SystemValues, theme: &mut Theme) {
 }
 
 /// `#AARRGGBB` in Light, then Dark: WinUI's Fluent theme resources.
-fn token(light: u32, dark: u32, appearance: Appearance) -> Hsla {
-    let argb = match appearance {
+pub(crate) fn token(light: u32, dark: u32, appearance: Appearance) -> Hsla {
+    argb(match appearance {
         Appearance::Light => light,
         Appearance::Dark => dark,
-    };
+    })
+}
+
+pub(crate) fn argb(argb: u32) -> Hsla {
     let channel = |shift: u32| ((argb >> shift) & 0xFF) as f32 / 255.;
     Rgba {
         r: channel(16),

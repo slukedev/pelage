@@ -27,7 +27,7 @@ use crate::controls::{native_popup, native_secure_field, native_switch, native_t
 use crate::core::a11y::labelled;
 use crate::core::element::ComposedElement;
 use crate::core::motion::{Animation, Easing, Motion, animate};
-use crate::core::theme::{Appearance, Theme};
+use crate::core::theme::Theme;
 use crate::core::value::{NativeHandler, NativeValue, ValueKind};
 use crate::platform::interim;
 use crate::platform::windows::alert_slots::{DialogResult, DialogSlots};
@@ -36,6 +36,7 @@ use crate::platform::windows::controls::{
 };
 use crate::platform::windows::focus::{Direction, Stop};
 use crate::platform::windows::glyphs::fluent_glyph;
+use crate::platform::windows::palette::{argb, token};
 use crate::platform::windows::root::native_opacity;
 use crate::platform::windows::surface::{self, Slot};
 use crate::platform::windows::titlebar::glyph_font;
@@ -253,10 +254,7 @@ pub(crate) fn toast(view: ToastView, window: &mut Window, cx: &mut App) -> AnyEl
         _ => {}
     });
     // The InfoBar's fill is translucent, made to sit in a page; afloat it needs a flyout's.
-    let backing = argb(match Theme::global(cx).appearance {
-        Appearance::Light => 0xFFF9_F9F9,
-        Appearance::Dark => 0xFF2C_2C2C,
-    });
+    let backing = token(0xFFF9_F9F9, 0xFF2C_2C2C, Theme::global(cx).appearance);
     native_opacity(
         opacity.clamp(0., 1.),
         div()
@@ -444,24 +442,9 @@ struct Ink {
     focus_inner: Hsla,
 }
 
-fn argb(value: u32) -> Hsla {
-    let channel = |shift: u32| ((value >> shift) & 0xFF) as f32 / 255.;
-    gpui::Rgba {
-        r: channel(16),
-        g: channel(8),
-        b: channel(0),
-        a: channel(24),
-    }
-    .into()
-}
-
 fn ink(cx: &App) -> Ink {
-    let pick = |light: u32, dark: u32| {
-        argb(match Theme::global(cx).appearance {
-            Appearance::Light => light,
-            Appearance::Dark => dark,
-        })
-    };
+    let appearance = Theme::global(cx).appearance;
+    let pick = |light, dark| token(light, dark, appearance);
     // Opaque: each is Fluent's translucent fill as it composes over the content layer, since
     // GPUI's translucent fills stacked over Mica come out darker than DWM composes them.
     Ink {
