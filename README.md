@@ -11,11 +11,6 @@ Native controls, chrome and menus for GPUI apps on macOS, Windows and Linux, fro
 GPUI owns layout and state. Each platform owns what it can: pixels, input, accessibility and motion.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/macos-dark.png">
-  <img alt="Gallery on macOS" src="docs/screenshots/macos-light.png">
-</picture>
-
-<picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/windows-dark.png">
   <img alt="Gallery on Windows" src="docs/screenshots/windows-light.png">
 </picture>
@@ -24,6 +19,8 @@ GPUI owns layout and state. Each platform owns what it can: pixels, input, acces
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/linux-dark.png">
   <img alt="Gallery on Linux" src="docs/screenshots/linux-light.png">
 </picture>
+
+macOS screenshots are pending: this revision was not run on a Mac.
 
 ## Quick start
 
@@ -48,24 +45,62 @@ gpui_windows = { git = "https://github.com/slukedev/NativeGPUI" }
 
 On Windows the app needs the Windows App SDK runtime installed and `Microsoft.WindowsAppRuntime.Bootstrap.dll` next to the exe. A missing runtime is an error that says what to install, not a crash. See [docs/windows.md](docs/windows.md). Linux specifics, such as portals and the header bar, are in [docs/linux.md](docs/linux.md).
 
+A settings page: a switch row, and a button row that asks before it acts and confirms with a toast.
+
 ```rust
-use gpui::{App, Context, Render, Window, div, prelude::*};
-use native_gpui::{install_menus, native_button, native_root, window_options};
+use gpui::{App, Context, Render, Window, prelude::*};
+use native_gpui::{
+    Alert, AlertRole, Toast, form_button_row, form_row, form_section, install_menus, native_form,
+    native_root, present_alert, show_toast, window_options,
+};
 
-struct Hello;
+struct Account {
+    sync: bool,
+}
 
-impl Render for Hello {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        native_root(div().size_full().p_5().child(
-            native_button("go", "Say hello").on_click(|_, _, _| println!("hello")),
-        ))
+impl Account {
+    fn sign_out(&mut self, _: &(), window: &mut Window, cx: &mut Context<Self>) {
+        let alert = Alert::new("Sign Out?")
+            .button("Cancel", AlertRole::Cancel)
+            .button("Sign Out", AlertRole::Destructive);
+        let answer = present_alert(alert, window, cx);
+        cx.spawn_in(window, async move |_, cx| {
+            if answer.await == Some(1) {
+                cx.update(|window, cx| show_toast(Toast::new("Signed out"), window, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+}
+
+impl Render for Account {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        native_root(
+            native_form("account").section(
+                form_section()
+                    .title("Account")
+                    .row(form_row("sync", "Sync").switch(
+                        self.sync,
+                        cx.listener(|this, on: &bool, _, cx| {
+                            this.sync = *on;
+                            cx.notify();
+                        }),
+                    ))
+                    .row(
+                        form_button_row("sign-out", "Sign Out", cx.listener(Self::sign_out))
+                            .destructive(),
+                    ),
+            ),
+        )
     }
 }
 
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
         install_menus(cx);
-        cx.open_window(window_options(), |_, cx| cx.new(|_| Hello)).unwrap();
+        cx.open_window(window_options(), |_, cx| cx.new(|_| Account { sync: true }))
+            .unwrap();
         cx.activate(true);
     });
 }
@@ -76,6 +111,9 @@ Run the gallery with `cargo run --release --example gallery`. On macOS, `custom_
 ## Features
 
 - **Controls:** buttons, checkboxes, radios, switches, segmented controls, pop-ups and combo boxes, sliders, steppers, progress and level indicators, spinners, text, search and secure fields, date pickers, color wells, path controls, labels, images, symbols, rules and scroll bars.
+- **Forms:** settings pages of titled sections and rows (`native_form`, `form_section`, `form_row`): System Settings' grouped form on macOS, Settings cards on Windows, `AdwPreferencesGroup` on Linux. A row's title names its control for screen readers.
+- **Alerts and toasts:** `present_alert` (NSAlert sheet, `ContentDialog`, `AdwAlertDialog`) resolves to the chosen button; `show_toast` queues one toast at a time (`InfoBar` on Windows, `AdwToast` on Linux).
+- **Accessibility:** every control reports its platform role; `accessible_label` names icon-only controls and controls outside a form row.
 - **Window and chrome:** platform title bars and toolbars; Mica and dark captions on Windows; a header bar on GNOME.
 - **Sidebar:** a source list with groups, icons, expand and collapse, drag and drop, and minimal updates when the model changes.
 - **Menus:** the menu bar on macOS, a title-area menu bar on Windows, a primary menu on Linux, and context menus everywhere, all from one menu model.

@@ -27,13 +27,15 @@ Before you send a change, run it on your platform:
 ./scripts/check.sh
 ```
 
-It must end with `== VERDICT: PASS`. What it runs depends on the host:
+It must end with `== VERDICT: PASS`. Per host:
 
-- **macOS:** both feature configs, formatting, unit tests, the probes in `probes/`, docs, zero warnings, and `./scripts/surface.sh`, which keeps the public surface additive. It opens a few small windows, so run it in an unlocked session.
-- **Linux:** the build, formatting, clippy, unit tests, docs, zero warnings, and the gallery example screenshotted under Xvfb in light and dark.
-- **Windows** (from Git Bash): the build, formatting, clippy, unit tests, docs and zero warnings. The WinUI smoke runs in CI.
+| Host | `check.sh` runs | Also run |
+|---|---|---|
+| macOS | both feature configs, formatting, unit tests, the probes in `probes/`, docs, zero warnings, `./scripts/surface.sh` (the public surface stays additive). Opens small windows: run it unlocked | |
+| Linux | build, formatting, clippy, unit tests, docs, zero warnings, the gallery in light and dark under Xvfb | `probes/linux_click.sh` after `cargo build --example linux_click` |
+| Windows (Git Bash) | build, formatting, clippy, unit tests, docs, zero warnings | `scripts/windows/gallery.ps1 -Exe target/release/examples/gallery.exe` and `scripts/windows/smoke.ps1 -Exe target/release/examples/fluent_gallery.exe` (they click, type and screenshot; leave the desktop alone while they run) |
 
-CI runs the gate on all three, plus `cargo deny check`. A change that touches `src/core` or `src/controls` affects every platform; check at least one other with `cargo check --target <triple>`.
+CI runs all of it on the three hosts, plus `cargo deny check`, and uploads screenshots and logs. A change to `src/core` or `src/controls` reaches every platform: `cargo check --all-targets --target <triple>` for the others at least (`aarch64-apple-darwin`, `x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`).
 
 `./scripts/keys.sh` and `./scripts/menubar.sh` are macOS-only and list their permission needs at the top.
 

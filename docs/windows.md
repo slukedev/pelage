@@ -40,18 +40,23 @@ nothing, and the log says once what to install.
 | `NativeSidebar` | `NavigationView` on the left; collapsing leaves the compact icon rail |
 | `window_options()` | Mica on build 22621+, opaque below; content extends into the caption and `native_root` draws the title bar (pane button, title, caption buttons with Snap Layouts); content beside the pane sits on `LayerFillColorDefault`; rounded corners |
 | `dialogs` | `IFileOpenDialog` / `IFileSaveDialog` on a dedicated STA thread owned by the window |
+| `present_alert` | `ContentDialog` on an overlay island over the content, with WinUI 3's style and its smoke layer; the title bar dims to match, caption buttons left live. Escape answers Cancel, Return the default button |
+| `show_toast` | `InfoBar` floating bottom center on a flyout's fill, with its action and close buttons; it raises its own UIA notification |
+| `native_form` | Settings cards and expanders, as the Community Toolkit's `SettingsCard` and `SettingsExpander`, drawn by GPUI around WinUI controls. A card that leads somewhere is a Tab stop between the islands around it, clicked by Space or Enter, with Fluent's two-stroke focus visual under keyboard focus only |
+| `accessible_label` | `AutomationProperties.Name`; a form row's title names its control |
 | `Theme` | `UISettings` accent, dark mode, animations, transparency and text scale; `AccessibilitySettings` high contrast |
 
 ## Checking it runs
 
-`scripts/windows/smoke.ps1 -Exe target/release/examples/fluent_gallery.exe` opens the gallery in
-light and dark, follows a live switch between them, clicks a button, a switch, a checkbox and a
-sidebar row, and checks the log that each handler fired. It reads back through UI Automation that
-a slider ranged 10 to 20 follows the value the app sets, opens and closes the About window, and
-closes the gallery with `WM_CLOSE`, expecting exit code 0. The `hello` example of
-`crates/winui` runs and closes the same way. CI runs it on `windows-2025` with the
-signed bootstrapper from the pinned Foundation NuGet and uploads the screenshots and logs as
-`windows-smoke`.
+`scripts/windows/gallery.ps1 -Exe target/release/examples/gallery.exe` opens every gallery page
+in light and dark and screenshots it, clicks a switch, a checkbox and a button row, Tabs from
+GPUI's content through the pane, the menu bar, islands and cards until Enter opens an expander
+and Space presses a button row, and opens an alert and a toast, checking the log each time.
+`scripts/windows/smoke.ps1 -Exe target/release/examples/fluent_gallery.exe` follows a live
+theme switch, reads a slider back through UI Automation, answers alerts by click and by Escape,
+opens and closes a second window and closes the gallery with `WM_CLOSE`, expecting exit code 0.
+CI runs both on `windows-2025` with the signed bootstrapper from the pinned Foundation NuGet and
+uploads screenshots and logs as `windows-smoke`.
 
 ![The gallery in light mode](screenshots/windows-light.png)
 ![The gallery in dark mode](screenshots/windows-dark.png)
@@ -62,6 +67,13 @@ startup.
 
 ## Known limits
 
+- Mica is unverified: the CI runner renders in software, where DWM draws no backdrop; the
+  screenshots show the opaque fallback.
+- GPUI can log `RefCell already borrowed` when a window is removed: Windows reports focus and
+  activation changes at once while GPUI is still in the update that removed it, and GPUI drops
+  those events. It is harmless. The islands of a removed window close a turn later to keep it
+  from happening; no app change is needed.
+- A card scrolled out of view still takes Tab focus without scrolling into view.
 - Each hosted control is a child window: dozens are fine, thousands are not. Lists of rows
   belong in GPUI.
 - `Layer::Below` cannot go under GPUI's content on Windows; it stacks below other islands.

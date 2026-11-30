@@ -45,24 +45,34 @@ One public API. Three realizers behind it.
 ```
 src/
   lib.rs              re-exports; shared names everywhere, macOS-only names under cfg
+  dialogs.rs          file dialogs, links, the screen colour picker: one API, a Task per call
   core/               platform-neutral, #[deny(unsafe_code)]
     value.rs          NativeValue, ValueKind, ControlSize, Layer, CheckState, FileType, Symbol, handlers
     host.rs           Host<S: Surface>: slots, generation GC, paint order, restack plan, focus links, Dispatch
+    host/tests.rs     Host driven against a recording fake Surface
     element.rs        NativeElement + hosted_element!, ComposedElement + composed_element!, Slot<H>
+    a11y.rs           accessible_name, labelled: a form row's title names the control in it
     theme.rs          Theme global and feed(), Appearance, SystemColor names
     motion.rs         Spring, Curve, Easing, Motion presets (APPLE, FLUENT, ADWAITA), Animation, animate
     exec.rs           Latest/Ticket, spawn_background, Debounce/debounce
     menu.rs           MenuEntry, MenuView, MenuCommand, MenuSection, TextCommand
     sidebar/          SidebarItem and events, model.rs (tree), plan.rs (plan_diff)
+    dialogs.rs        what a dialog is asked for: file types, starting folder, link schemes
     alert.rs          AlertStyle, AlertRole, AlertKeys: the buttons Return and Escape pick
     toast.rs          ToastQueue: one toast shown, the rest queued, timed while not hovered
-  controls/           builders: props and setters, shared by every platform; alerts, toasts, forms
+  controls/           builders, the public API: props and setters shared by every platform
+    alert.rs toast.rs form.rs   present_alert, show_toast, native_form and its rows
   platform/
     mod.rs            the realizer contract
+    interim.rs        GPUI's prompt, where WinUI cannot show an alert
+    shell_dialogs.rs  GPUI's own file panels (macOS, Windows)
     macos/            AppKitSurface, NativeHost = Host<AppKitSurface>, controls/, chrome/, materials/,
-                      menus, quicklook, services, surfaces, system/ (tokens, thumbnails, wording)
-    windows/          WinUI 3 island realizer, DWM, UISettings; see docs/windows.md
-    linux/            GPUI-drawn realizer, portals, header bar (next)
+                      feedback.rs, menus, quicklook, services, surfaces, system/ (tokens, wording)
+    windows/          IslandSurface (surface.rs), controls/, feedback.rs, focus.rs (Tab ring),
+                      sidebar, menus, titlebar, palette, runtime; see docs/windows.md
+    linux/            composed controls/, feedback/ (alert, toast, form), chrome/ (header bar,
+                      frame, sidebar), tokens/ (Adwaita, Breeze), portals; see docs/linux.md
+crates/winui          WinUI 3 bindings, the island host and the Windows App SDK bootstrap
 crates/gpui-macos     vendored zed gpui_macos + patches
 crates/gpui-windows   vendored zed gpui_windows + patches (island z-order, message filter)
 ```
@@ -89,6 +99,16 @@ for it. Until a platform has one, its builders compile but are not elements.
   and `composed_element!` forwards layout and paint to them. Interaction state (hover, press,
   focus, the thumb position mid-drag) lives in keyed element state, so it updates in the same
   frame as the input.
+
+## Feedback seam
+
+Alerts, toasts and forms are one API in `controls/` over a `feedback` module per platform
+(`platform/mod.rs` lists its four items). The shared side owns what must not drift: button order
+and which button Return and Escape pick (`AlertKeys`), the toast queue and its timing
+(`ToastQueue`), and an expander's open state (`Disclosure`). The platform side draws: `NSAlert`,
+`ContentDialog` on an overlay island, or an `AdwAlertDialog` drawn in GPUI; a HUD capsule, an
+`InfoBar`, or an `AdwToast`; System Settings rows, Settings cards, or boxed lists. Form rows are
+GPUI-drawn everywhere and hold native controls, each named by its row's title (`core::a11y`).
 
 ## Threading
 

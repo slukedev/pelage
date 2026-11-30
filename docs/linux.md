@@ -73,6 +73,8 @@ spinner ask for frames only while on screen.
 
 ## Known limits
 
+- Tested only on X11 under Xvfb with lavapipe and a fake Settings portal (CI and
+  `scripts/linux/`). Not yet run on a real GNOME or KDE session, nor under Wayland.
 - Wayland dialogs open unparented: GPUI does not expose an xdg-foreign handle. X11 passes the XID.
 - Month and weekday names are English; the week starts on Sunday for the territories that use
   it (from `LC_ALL`, `LC_TIME`, `LANG`), Monday otherwise.
@@ -80,8 +82,9 @@ spinner ask for frames only while on screen.
 - Hover and press colours change at once rather than over libadwaita's 200 ms.
 - The scale knob stays round when marks show (libadwaita turns it into a pointer).
 - `MenuView` rows and macOS-only setters are ignored.
-- Accessibility: roles, labels and states are set through GPUI's AccessKit tree; it is only as
-  complete as GPUI's Linux AccessKit bridge. GPUI has no announcement call, so a toast is a
+- Accessibility: roles, labels and states are set through GPUI's AccessKit tree, and a control
+  in a form row takes the row's title as its label; it is only as complete as GPUI's Linux
+  AccessKit bridge. GPUI has no announcement call, so a toast is a
   polite live region with the alert role, as `AdwToastWidget` is; whether a screen reader speaks
   it depends on that bridge.
 - A toast's clock pauses while it is hovered, not while one of its buttons has keyboard focus.
@@ -93,4 +96,5 @@ spinner ask for frames only while on screen.
 
 `cargo test --lib` covers token maths, portal validation, the text model, slider and stepper
 maths, sidebar and menu keyboard navigation. `probes/linux_click.sh` clicks and types into
-`probes/linux_click.rs` under Xvfb and checks each handler fired.
+`probes/linux_click.rs` under Xvfb and checks each handler fired; `scripts/linux/smoke.sh`
+screenshots the gallery in light and dark (`docs/screenshots/linux-{light,dark}.png`).
