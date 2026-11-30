@@ -1520,6 +1520,14 @@ impl Gallery {
                 cx.listener(|this, _: &(), window, cx| this.delete_draft(window, cx)),
             ))
             .row(form_button_row(
+                "unheard-alert",
+                "Show Unheard Alert…",
+                |_: &(), window, cx| {
+                    note("alert unheard");
+                    drop(present_alert(Alert::new("Unheard Alert"), window, cx));
+                },
+            ))
+            .row(form_button_row(
                 "toggle-sidebar",
                 "Toggle Sidebar",
                 move |_: &(), window, _| {
@@ -2017,3 +2025,5 @@ fn init_log() {
 // - the "Notifications" switch row on Controls logs `gallery: switch Notifications -> <bool>`;
 // - the "Reminders" switch under Sounds on Controls logs `gallery: check Reminders -> On|Off`;
 // - the sidebar row "Text" logs `gallery: page Text`.
+// - on Motion, "Show Unheard Alert…" presents "Unheard Alert" and drops its task: Escape must
+//   still close it and give the window back.

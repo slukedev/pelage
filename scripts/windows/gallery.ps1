@@ -17,7 +17,39 @@ $report = Join-Path $Out "gallery-report.txt"
 Set-Content -Path $report -Value "smoke of $(Split-Path -Leaf $Exe)"
 Grow-Screen
 
-# Show Alert opens "Delete Draft?", whose Cancel answers 0; Show Toast shows "Backup finished".
+# Whether `element` is a WinUI ContentDialog or inside one, and the classes on the way up.
+function Test-ContentDialog($element) {
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $classes = [System.Collections.Generic.List[string]]::new()
+    for ($at = $element; $at -and $classes.Count -lt 12; $at = $walker.GetParent($at)) {
+        $classes.Add($at.Current.ClassName)
+        if ($at.Current.ClassName -like "*ContentDialog") { return $true, ($classes -join " < ") }
+    }
+    $false, ($classes -join " < ")
+}
+
+function Assert-ContentDialog($dialog, [string]$what, [bool]$strict) {
+    $native, $chain = Test-ContentDialog $dialog
+    if ($native) { Note "ok    $what is a ContentDialog ($chain)" }
+    elseif ($strict) { $failures.Add("$what is not a ContentDialog: $chain") }
+    else { Note "$what is not a ContentDialog: $chain" }
+}
+
+function Wait-Gone([int]$processId, [string]$name, [int]$milliseconds = 3000) {
+    $condition = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $processId),
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name))
+    $deadline = (Get-Date).AddMilliseconds($milliseconds)
+    while ((Get-Date) -lt $deadline) {
+        if (-not [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)) { return $true }
+        Start-Sleep -Milliseconds 200
+    }
+    $false
+}
+
+# Show Alert opens "Delete Draft?" as a ContentDialog, whose Cancel answers 0. Show Unheard Alert
+# drops its alert's task: Escape still closes it and the window takes clicks again, as Show Toast's
+# "Backup finished" shows.
 function Check-Feedback($app, [string]$name, [string]$log, [bool]$strict) {
     $elements = Dump-Tree $app (Join-Path $Out "$name.uia.txt")
     $ask = Find-Control $elements "" "Show Alert…"
@@ -27,6 +59,7 @@ function Check-Feedback($app, [string]$name, [string]$log, [bool]$strict) {
     if (-not $dialog) { $failures.Add("$name showed no alert"); return }
     Start-Sleep -Milliseconds 700
     Save-Shots $app "gallery-$name-alert"
+    Assert-ContentDialog $dialog "$name alert" $strict
     $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, "Cancel")
     $cancel = $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
     if ($cancel) { Click-Element $cancel } else { [Smoke]::Key(0x1B) }
@@ -36,12 +69,24 @@ function Check-Feedback($app, [string]$name, [string]$log, [bool]$strict) {
         $failures.Add("$name alert's Cancel did not answer 0")
     }
     Start-Sleep -Milliseconds 600
+    $unheard = Find-Control $elements "" "Show Unheard Alert…"
+    if (-not $unheard) { $failures.Add("$name has no Show Unheard Alert row"); return }
+    Click-Element $unheard
+    $dialog = Find-Anywhere $app.Id "Unheard Alert"
+    if (-not $dialog) { $failures.Add("$name showed no alert once its task was dropped"); return }
+    Start-Sleep -Milliseconds 700
+    Assert-ContentDialog $dialog "$name unheard alert" $strict
+    [Smoke]::Key(0x1B)
+    if (Wait-Gone $app.Id "Unheard Alert") { Note "ok    $name unheard alert closed on Escape" }
+    elseif ($strict) { $failures.Add("$name alert whose task was dropped did not close on Escape") }
+    Start-Sleep -Milliseconds 400
     $toast = Find-Control $elements "" "Show Toast"
     if (-not $toast) { $failures.Add("$name has no Show Toast row"); return }
     Click-Element $toast
     Start-Sleep -Milliseconds 800
     Save-Shots $app "gallery-$name-toast"
     if (Find-Anywhere $app.Id "Backup finished") { Note "ok    $name toast shown" } elseif ($strict) { $failures.Add("$name toast not in the UIA tree") }
+    if (Wait-Log $log "is GPUI's prompt, not a ContentDialog" 100) { $failures.Add("$name fell back to GPUI's prompt") }
 }
 
 # Tab walks islands and GPUI-drawn cards in the order they are drawn; Enter and Space activate a card.

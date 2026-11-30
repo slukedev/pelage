@@ -282,12 +282,29 @@ function Grow-Screen {
     Note "Windows build $build; Mica needs 22621 or later and a GPU-composited desktop"
 }
 
-# Lists every warning and error each run logged, and fails the job on any failure.
+# ERROR lines GPUI's Windows backend (rev 90d8514) logs as every window closes, ours or not:
+# WindowsWindow's Drop revokes drag and drop on, and destroys, a window WM_DESTROY already took;
+# the platform and dispatcher then post to their destroyed message windows; and a platform
+# callback that arrives after the window is gone finds no window to update.
+$BenignErrors = @(
+    '^ERROR gpui::window: window not found\s*$'
+    '^ERROR gpui-windows::(window|platform|dispatcher): Invalid window handle\.? \(0x80070578\)\s*$'
+    '^ERROR gpui-windows::window: Invalid window handle \(0x80040102\)\s*$'
+)
+
+# Lists every warning and error each run logged, and fails the job on any failure, on any panic,
+# contained or not, and on any ERROR line but GPUI's known teardown ones.
 function Finish-Smoke([string[]]$runs) {
     foreach ($name in $runs) {
         $log = Join-Path $Out "$name.stderr.log"
-        if (Test-Path $log) {
-            Select-String -Path $log -Pattern "^(ERROR|WARN)|panicked" | ForEach-Object { Note "$name log: $($_.Line)" }
+        if (-not (Test-Path $log)) { continue }
+        Select-String -Path $log -Pattern "^(ERROR|WARN)|panicked" | ForEach-Object {
+            $line = $_.Line
+            Note "$name log: $line"
+            if ($line -match "panicked") { $failures.Add("$name panicked: $line") }
+            elseif ($line -match "^ERROR" -and -not ($BenignErrors | Where-Object { $line -match $_ })) {
+                $failures.Add("$name logged an error: $line")
+            }
         }
     }
     if ($failures.Count) {
