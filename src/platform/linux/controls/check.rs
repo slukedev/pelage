@@ -1,12 +1,13 @@
 //! `GtkCheckButton`, as a check box (with its mixed state) and as a radio.
 
 use gpui::{
-    AnyElement, App, Hsla, InteractiveElement, IntoElement, ParentElement, Role,
+    AnyElement, App, Hsla, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
     StatefulInteractiveElement, Styled, Toggled, Window, div, prelude::FluentBuilder, px,
 };
 
 use super::{Disabled, Focus, font_scale, keyed, shape, text_base};
 use crate::controls::{NativeCheckbox, NativeRadio};
+use crate::core::a11y::accessible_name;
 use crate::core::element::{ComposedElement, composed_element};
 use crate::core::value::{CheckState, ControlSize, NativeHandler, NativeValue};
 use crate::platform::linux::controls::FocusStop;
@@ -111,6 +112,7 @@ fn indicator(indicator: Indicator, group: &'static str, p: &Palette) -> AnyEleme
 struct Parts<'a> {
     id: &'a gpui::ElementId,
     title: &'a str,
+    name: Option<SharedString>,
     state: CheckState,
     radio: bool,
     enabled: bool,
@@ -151,7 +153,7 @@ fn render(parts: Parts<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
             Role::CheckBox
         })
         .aria_toggled(toggled)
-        .aria_label(parts.title.to_owned())
+        .aria_label(parts.name.unwrap_or_else(|| parts.title.to_owned().into()))
         .focus_stop(&focus.handle, enabled)
         .relative()
         .flex()
@@ -197,6 +199,7 @@ impl ComposedElement for NativeCheckbox {
             Parts {
                 id: &self.id,
                 title: &self.title,
+                name: accessible_name(self.accessible_label.as_ref()),
                 state,
                 radio: false,
                 enabled: self.enabled,
@@ -218,6 +221,7 @@ impl ComposedElement for NativeRadio {
             Parts {
                 id: &self.id,
                 title: &self.title,
+                name: accessible_name(self.accessible_label.as_ref()),
                 state: self.selected.into(),
                 radio: true,
                 enabled: self.enabled,

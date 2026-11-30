@@ -31,8 +31,8 @@ use crate::controls::menu::*;
 use crate::core::element::NativeElement;
 use crate::platform::macos::appkit::{Container, guarded};
 use crate::platform::macos::controls::{
-    hash_of, measured, nsstring_is, place_control, symbol_image, sync_control_size, sync_enabled,
-    sync_font_size, with_width,
+    hash_of, measured, nsstring_is, place_control, symbol_image, sync_accessible_label,
+    sync_control_size, sync_enabled, sync_font_size, with_width,
 };
 use crate::platform::macos::host::{
     Layer, NativeHost, Slot, ValueKind, element_key, hosted_element,
@@ -830,6 +830,7 @@ impl NativeElement for NativePopup {
             popup.setBordered(self.bordered);
         }
         sync_enabled(&popup, self.enabled);
+        sync_accessible_label(&popup, self.accessible_label.as_ref());
         if popup.isTransparent() != self.tinted {
             popup.setTransparent(self.tinted);
         }

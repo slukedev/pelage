@@ -14,6 +14,7 @@ use gpui::{
 
 use super::{BOLD, Disabled, Focus, control_height, font_scale, keyed, shape, text_base};
 use crate::controls::{NativeContextMenu, NativePopup};
+use crate::core::a11y::accessible_name;
 use crate::core::element::{ComposedElement, composed_element};
 use crate::core::menu::{MenuEntry, MenuOrigin};
 use crate::core::value::CheckState;
@@ -520,6 +521,7 @@ fn popup_open(state: &mut PopupState) -> &mut Option<OpenMenu> {
 
 impl ComposedElement for NativePopup {
     fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
+        let name = accessible_name(self.accessible_label.as_ref());
         let p = palette();
         let state = keyed(window, cx, |cx| PopupState {
             focus: Focus::new(cx),
@@ -594,7 +596,10 @@ impl ComposedElement for NativePopup {
             .id(self.id.clone())
             .role(Role::ComboBox)
             .aria_expanded(is_open)
-            .aria_label(face.clone())
+            .map(|this| match &name {
+                Some(name) => this.aria_label(name.clone()).aria_value(face.clone()),
+                None => this.aria_label(face.clone()),
+            })
             .focus_stop(&focus, enabled)
             .relative()
             .flex()

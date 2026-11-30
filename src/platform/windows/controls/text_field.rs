@@ -424,6 +424,7 @@ impl NativeElement for NativeTextField {
             report("field.text", held.quiet(|| field.set_text(&self.text)));
         }
         sync_enabled(&live.control, &mut shadow.enabled, self.enabled);
+        live.sync_name(self.accessible_label.as_ref(), "");
 
         let host = &slot.host;
         slot.on_change(ValueKind::Text, held.acking(self.on_change.take()));

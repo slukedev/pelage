@@ -18,7 +18,8 @@ use objc2_foundation::{
 use crate::controls::text_field::*;
 use crate::core::element::NativeElement;
 use crate::platform::macos::controls::{
-    measured, nsstring_is, sync_control_size, sync_enabled, sync_font_size, with_width,
+    measured, nsstring_is, sync_accessible_label, sync_control_size, sync_enabled, sync_font_size,
+    with_width,
 };
 use crate::platform::macos::host::{
     Layer, NativeHost, NativeRead, Slot, Target, ValueKind, hosted_element, wire,
@@ -102,6 +103,7 @@ impl NativeElement for NativeTextField {
         sync_control_size(&field, self.control_size);
         sync_font_size(&field, self.font_size.map(f64::from));
         sync_enabled(&field, self.enabled);
+        sync_accessible_label(&field, self.accessible_label.as_ref());
         if self.borderless && field.drawsBackground() {
             field.setBezeled(false);
             field.setBordered(false);

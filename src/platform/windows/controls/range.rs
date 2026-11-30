@@ -88,6 +88,7 @@ impl NativeElement for NativeSwitch {
             &mut live.shadow.borrow_mut().enabled,
             self.enabled,
         );
+        live.sync_name(self.accessible_label.as_ref(), "");
         slot.on_change(ValueKind::Bool, held.acking(self.on_change.take()));
     }
 }
@@ -208,6 +209,7 @@ impl NativeElement for NativeSlider {
         });
         report("slider.sync", result);
         sync_enabled(&live.control, &mut shadow.enabled, self.enabled);
+        live.sync_name(self.accessible_label.as_ref(), "");
         slot.on_change(ValueKind::Number, held.acking(self.on_change.take()));
     }
 }
@@ -287,6 +289,7 @@ impl NativeElement for NativeStepper {
         });
         report("stepper.sync", result);
         sync_enabled(&live.control, &mut shadow.enabled, self.enabled);
+        live.sync_name(self.accessible_label.as_ref(), "");
         slot.on_change(ValueKind::Number, held.acking(self.on_change.take()));
     }
 }

@@ -11,6 +11,7 @@ use gpui::{
 
 use super::{Disabled, Focus, keyed, pointer_capture};
 use crate::controls::NativeSwitch;
+use crate::core::a11y::accessible_name;
 use crate::core::element::{ComposedElement, composed_element};
 use crate::core::motion::{Animation, Curve, Easing, animate};
 use crate::core::value::{ControlSize, NativeValue};
@@ -59,6 +60,7 @@ fn scale(size: ControlSize) -> f32 {
 
 impl ComposedElement for NativeSwitch {
     fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
+        let name = accessible_name(self.accessible_label.as_ref());
         let p = palette();
         let state = keyed(window, cx, |cx| SwitchState {
             focus: Focus::new(cx),
@@ -145,6 +147,7 @@ impl ComposedElement for NativeSwitch {
             .id(self.id.clone())
             .group("ng-switch")
             .role(Role::Switch)
+            .when_some(name, |this, name| this.aria_label(name))
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .focus_stop(&focus, enabled && self.focusable)
             .relative()

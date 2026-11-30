@@ -1,10 +1,11 @@
-use gpui::{App, ElementId, Window};
+use gpui::{App, ElementId, SharedString, Window};
 
 use crate::core::value::{ControlSize, NativeHandler, number_handler};
 
 pub fn native_slider(id: impl Into<ElementId>, value: f64) -> NativeSlider {
     NativeSlider {
         id: id.into(),
+        accessible_label: None,
         value,
         min: 0.,
         max: 1.,
@@ -19,6 +20,7 @@ pub fn native_slider(id: impl Into<ElementId>, value: f64) -> NativeSlider {
 
 pub struct NativeSlider {
     pub(crate) id: ElementId,
+    pub(crate) accessible_label: Option<SharedString>,
     pub(crate) value: f64,
     pub(crate) min: f64,
     pub(crate) max: f64,
@@ -31,6 +33,13 @@ pub struct NativeSlider {
 }
 
 impl NativeSlider {
+    /// The name assistive technology reads for this control. A form row gives its title to a
+    /// control without one; an icon-only control needs one.
+    pub fn accessible_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessible_label = Some(label.into());
+        self
+    }
+
     pub fn range(mut self, min: f64, max: f64) -> Self {
         self.min = min;
         self.max = max;

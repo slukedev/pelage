@@ -13,13 +13,14 @@ mod text_field;
 use std::ffi::CStr;
 use std::hash::Hash;
 
-use gpui::{Length, Style, px, relative, size};
+use gpui::{Length, SharedString, Style, px, relative, size};
 use objc2::Message;
 use objc2::rc::Retained;
-use objc2_app_kit::{NSControl, NSControlSize, NSFont, NSImage, NSView};
+use objc2_app_kit::{NSAccessibility, NSControl, NSControlSize, NSFont, NSImage, NSView};
 use objc2_foundation::{MainThreadMarker, NSSize, NSString};
 
 pub(crate) use crate::controls::with_width;
+use crate::core::a11y::accessible_name;
 pub(crate) use crate::core::element::snap_origin;
 pub(crate) use crate::core::value::CheckState;
 pub(crate) use crate::core::value::hash_of;
@@ -69,6 +70,19 @@ where
 fn sync_enabled(control: &NSControl, enabled: bool) {
     if control.isEnabled() != enabled {
         control.setEnabled(enabled);
+    }
+}
+
+/// An accessible name the control lacks is left as AppKit derives it.
+fn sync_accessible_label(view: &NSView, own: Option<&SharedString>) {
+    let Some(wanted) = accessible_name(own) else {
+        return;
+    };
+    if !view
+        .accessibilityLabel()
+        .is_some_and(|current| nsstring_is(&current, &wanted))
+    {
+        view.setAccessibilityLabel(Some(&NSString::from_str(&wanted)));
     }
 }
 

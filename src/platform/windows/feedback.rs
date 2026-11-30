@@ -24,6 +24,7 @@ use crate::controls::alert::Alert;
 use crate::controls::form::{Disclosure, FormRow, FormSection, NativeForm, RowKind};
 use crate::controls::toast::ToastView;
 use crate::controls::{native_popup, native_secure_field, native_switch, native_text_field};
+use crate::core::a11y::labelled;
 use crate::core::element::ComposedElement;
 use crate::core::motion::{Animation, Easing, Motion, animate};
 use crate::core::theme::{Appearance, Theme};
@@ -765,6 +766,9 @@ fn surface_row(
     } else {
         Role::ListItem
     };
+    let trailing = parts
+        .trailing
+        .map(|control| labelled(label.clone(), control).into_any_element());
     base.aria_label(label)
         .role(role)
         .when_some(parts.expanded, |this, open| this.aria_expanded(open))
@@ -778,7 +782,7 @@ fn surface_row(
                 .on_click(move |_, window, cx| activate(window, cx))
         })
         .child(header)
-        .children(parts.trailing)
+        .children(trailing)
         .when_some(parts.chevron, |this, chevron| {
             this.child(
                 div()

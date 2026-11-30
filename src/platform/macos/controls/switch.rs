@@ -6,7 +6,7 @@ use objc2_foundation::NSRect;
 use crate::controls::switch::*;
 use crate::core::element::NativeElement;
 use crate::platform::macos::controls::{
-    CheckState, measured, place_control, sync_control_size, sync_enabled,
+    CheckState, measured, place_control, sync_accessible_label, sync_control_size, sync_enabled,
 };
 use crate::platform::macos::host::{NativeHost, Slot, ValueKind, hosted_element};
 
@@ -43,6 +43,7 @@ impl NativeElement for NativeSwitch {
             switch.setState(wanted);
         }
         sync_enabled(&switch, self.enabled);
+        sync_accessible_label(&switch, self.accessible_label.as_ref());
         slot.on_change(ValueKind::Bool, self.on_change.take());
     }
 }

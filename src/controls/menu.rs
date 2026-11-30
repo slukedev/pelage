@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, ElementId, IntoElement, Length, Pixels, Point, Window};
+use gpui::{AnyElement, App, ElementId, IntoElement, Length, Pixels, Point, SharedString, Window};
 
 use crate::controls::button::ButtonBezel;
 pub use crate::core::menu::{MenuEntry, MenuOrigin, MenuView};
@@ -10,6 +10,7 @@ use crate::core::value::{ControlSize, NativeDispatch};
 pub fn native_popup(id: impl Into<ElementId>, selected: usize) -> NativePopup {
     NativePopup {
         id: id.into(),
+        accessible_label: None,
         selected,
         entries: Vec::new(),
         pull_down: false,
@@ -26,6 +27,7 @@ pub fn native_popup(id: impl Into<ElementId>, selected: usize) -> NativePopup {
 
 pub struct NativePopup {
     pub(crate) id: ElementId,
+    pub(crate) accessible_label: Option<SharedString>,
     pub(crate) selected: usize,
     pub(crate) entries: Vec<MenuEntry>,
     pub(crate) pull_down: bool,
@@ -40,6 +42,13 @@ pub struct NativePopup {
 }
 
 impl NativePopup {
+    /// The name assistive technology reads for this control. A form row gives its title to a
+    /// control without one; an icon-only control needs one.
+    pub fn accessible_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessible_label = Some(label.into());
+        self
+    }
+
     pub fn items(mut self, items: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.entries = items.into_iter().map(MenuEntry::item).collect();
         self

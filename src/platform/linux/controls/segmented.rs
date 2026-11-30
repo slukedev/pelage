@@ -10,6 +10,7 @@ use gpui::{
 
 use super::{BOLD, Disabled, Focus, control_height, font_scale, keyed, symbol, text_base};
 use crate::controls::{NativeSegmented, TrackingMode};
+use crate::core::a11y::accessible_name;
 use crate::core::element::{ComposedElement, composed_element};
 use crate::core::value::NativeValue;
 use crate::platform::linux::controls::FocusStop;
@@ -39,6 +40,7 @@ pub(crate) fn step(enabled: &[bool], from: usize, step: isize) -> Option<usize> 
 
 impl ComposedElement for NativeSegmented {
     fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
+        let name = accessible_name(self.accessible_label.as_ref());
         let p = palette();
         let count = self.segments.len().max(self.symbols.len());
         let enabled: Vec<bool> = (0..count)
@@ -85,6 +87,7 @@ impl ComposedElement for NativeSegmented {
         let mut group = text_base(div(), &p)
             .id(self.id.clone())
             .role(Role::RadioGroup)
+            .when_some(name, |this, name| this.aria_label(name))
             .focus_stop(&focus, self.enabled)
             .flex()
             .flex_none()

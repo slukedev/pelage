@@ -9,10 +9,11 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{App, Window};
-use winui::bindings::{Control, UIElement};
+use gpui::{App, SharedString, Window};
+use winui::bindings::{AutomationProperties, Control, UIElement};
 use winui::windows_core::{EventRevoker, Interface, Result};
 
+use crate::core::a11y::accessible_name;
 use crate::core::value::{ControlSize, Layer, NativeDispatch, NativeHandler, NativeValue};
 use crate::platform::windows::runtime;
 use crate::platform::windows::surface::{Events, Slot};
@@ -32,6 +33,7 @@ pub(crate) struct Live<X, S> {
     pub(crate) x: X,
     pub(crate) control: Control,
     pub(crate) shadow: RefCell<S>,
+    name: RefCell<Option<SharedString>>,
     _events: Vec<EventRevoker>,
 }
 
@@ -45,9 +47,24 @@ impl<X: Interface, S: Default> Live<X, S> {
             x,
             control,
             shadow: RefCell::new(S::default()),
+            name: RefCell::default(),
             _events: events,
         });
         Ok((live, element))
+    }
+}
+
+impl<X, S> Live<X, S> {
+    /// Its UI Automation name: the app's, else its form row's, else `fallback`.
+    pub(crate) fn sync_name(&self, own: Option<&SharedString>, fallback: &str) {
+        let wanted =
+            accessible_name(own).unwrap_or_else(|| SharedString::from(fallback.to_owned()));
+        if changed(&mut self.name.borrow_mut(), wanted.clone()) {
+            report(
+                "control.name",
+                AutomationProperties::SetName(&self.control, &wanted),
+            );
+        }
     }
 }
 

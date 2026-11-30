@@ -10,6 +10,7 @@ use gpui::{
 use super::label::TABULAR;
 use super::{Disabled, REPEAT_DELAY, REPEAT_EVERY, control_height, keyed, shape, text_base};
 use crate::controls::{NativeStepper, native_text_field};
+use crate::core::a11y::accessible_name;
 use crate::core::element::{ComposedElement, composed_element};
 use crate::core::value::{ControlSize, NativeHandler, NativeValue};
 use crate::platform::linux::glyph::Glyph;
@@ -147,6 +148,7 @@ fn press(
 
 impl ComposedElement for NativeStepper {
     fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
+        let name = accessible_name(self.accessible_label.as_ref());
         let p = palette();
         let value = self.value;
         let state = keyed(window, cx, |_| SpinState {
@@ -263,6 +265,7 @@ impl ComposedElement for NativeStepper {
         text_base(div(), &p)
             .id(self.id.clone())
             .role(Role::SpinButton)
+            .when_some(name, |this, name| this.aria_label(name))
             .aria_numeric_value(shown)
             .relative()
             .flex()

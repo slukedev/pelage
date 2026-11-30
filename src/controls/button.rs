@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{App, ElementId, FontWeight, Length, Pixels, Window};
+use gpui::{App, ElementId, FontWeight, Length, Pixels, SharedString, Window};
 
 use crate::core::theme::SystemColor;
 pub use crate::core::value::CheckState;
@@ -9,6 +9,7 @@ use crate::core::value::{ControlSize, NativeHandler, NativeValue, bool_handler};
 pub fn native_checkbox(id: impl Into<ElementId>, checked: bool) -> NativeCheckbox {
     NativeCheckbox {
         id: id.into(),
+        accessible_label: None,
         state: checked.into(),
         allows_mixed: false,
         title: String::new(),
@@ -20,6 +21,7 @@ pub fn native_checkbox(id: impl Into<ElementId>, checked: bool) -> NativeCheckbo
 
 pub struct NativeCheckbox {
     pub(crate) id: ElementId,
+    pub(crate) accessible_label: Option<SharedString>,
     pub(crate) state: CheckState,
     pub(crate) allows_mixed: bool,
     pub(crate) title: String,
@@ -29,6 +31,13 @@ pub struct NativeCheckbox {
 }
 
 impl NativeCheckbox {
+    /// The name assistive technology reads for this control. A form row gives its title to a
+    /// control without one; an icon-only control needs one.
+    pub fn accessible_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessible_label = Some(label.into());
+        self
+    }
+
     pub fn title(mut self, title: impl Into<String>) -> Self {
         self.title = title.into();
         self
@@ -74,6 +83,7 @@ impl NativeCheckbox {
 pub fn native_radio(id: impl Into<ElementId>, selected: bool) -> NativeRadio {
     NativeRadio {
         id: id.into(),
+        accessible_label: None,
         selected,
         title: String::new(),
         control_size: ControlSize::default(),
@@ -84,6 +94,7 @@ pub fn native_radio(id: impl Into<ElementId>, selected: bool) -> NativeRadio {
 
 pub struct NativeRadio {
     pub(crate) id: ElementId,
+    pub(crate) accessible_label: Option<SharedString>,
     pub(crate) selected: bool,
     pub(crate) title: String,
     pub(crate) control_size: ControlSize,
@@ -92,6 +103,13 @@ pub struct NativeRadio {
 }
 
 impl NativeRadio {
+    /// The name assistive technology reads for this control. A form row gives its title to a
+    /// control without one; an icon-only control needs one.
+    pub fn accessible_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessible_label = Some(label.into());
+        self
+    }
+
     pub fn title(mut self, title: impl Into<String>) -> Self {
         self.title = title.into();
         self
@@ -134,6 +152,7 @@ pub enum ButtonBezel {
 pub fn native_button(id: impl Into<ElementId>, title: impl Into<String>) -> NativeButton {
     NativeButton {
         id: id.into(),
+        accessible_label: None,
         title: title.into(),
         symbol: None,
         symbol_only: true,
@@ -153,6 +172,7 @@ pub fn native_button(id: impl Into<ElementId>, title: impl Into<String>) -> Nati
 
 pub struct NativeButton {
     pub(crate) id: ElementId,
+    pub(crate) accessible_label: Option<SharedString>,
     pub(crate) title: String,
     pub(crate) symbol: Option<String>,
     pub(crate) symbol_only: bool,
@@ -170,7 +190,15 @@ pub struct NativeButton {
 }
 
 impl NativeButton {
-    /// SF Symbol on the face; the title is the accessibility name.
+    /// The name assistive technology reads for this control. A form row gives its title to a
+    /// control without one; an icon-only control needs one.
+    pub fn accessible_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessible_label = Some(label.into());
+        self
+    }
+
+    /// SF Symbol on the face. The title is not drawn but named to assistive technology, unless
+    /// [`Self::accessible_label`] is set; leave neither empty, as no name is made from the symbol.
     pub fn symbol(mut self, name: impl Into<String>) -> Self {
         self.symbol = Some(name.into());
         self.symbol_only = true;
@@ -268,6 +296,7 @@ pub enum SegmentStyle {
 pub fn native_segmented(id: impl Into<ElementId>, selected: usize) -> NativeSegmented {
     NativeSegmented {
         id: id.into(),
+        accessible_label: None,
         selected,
         segments: Vec::new(),
         symbols: Vec::new(),
@@ -283,6 +312,7 @@ pub fn native_segmented(id: impl Into<ElementId>, selected: usize) -> NativeSegm
 
 pub struct NativeSegmented {
     pub(crate) id: ElementId,
+    pub(crate) accessible_label: Option<SharedString>,
     pub(crate) selected: usize,
     pub(crate) segments: Vec<String>,
     pub(crate) symbols: Vec<String>,
@@ -296,6 +326,13 @@ pub struct NativeSegmented {
 }
 
 impl NativeSegmented {
+    /// The name assistive technology reads for this control. A form row gives its title to a
+    /// control without one; an icon-only control needs one.
+    pub fn accessible_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessible_label = Some(label.into());
+        self
+    }
+
     pub fn segments(mut self, segments: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.segments = segments.into_iter().map(Into::into).collect();
         self

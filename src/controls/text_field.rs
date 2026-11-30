@@ -33,6 +33,7 @@ pub(crate) enum Kind {
 
 pub struct NativeTextField {
     pub(crate) id: ElementId,
+    pub(crate) accessible_label: Option<SharedString>,
     pub(crate) kind: Kind,
     pub(crate) text: SharedString,
     pub(crate) placeholder: SharedString,
@@ -56,9 +57,17 @@ pub struct NativeTextField {
 }
 
 impl NativeTextField {
+    /// The name assistive technology reads for this control. A form row gives its title to a
+    /// control without one; an icon-only control needs one.
+    pub fn accessible_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessible_label = Some(label.into());
+        self
+    }
+
     pub(crate) fn new(id: ElementId, kind: Kind, text: &str) -> Self {
         Self {
             id,
+            accessible_label: None,
             kind,
             text: SharedString::from(text.to_owned()),
             placeholder: SharedString::default(),

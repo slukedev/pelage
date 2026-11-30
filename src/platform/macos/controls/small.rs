@@ -18,7 +18,7 @@ use objc2_foundation::{
 use crate::controls::small::*;
 use crate::core::element::NativeElement;
 use crate::platform::macos::controls::{
-    fitting_size_of, measured, nsstring_is, place_control, sync_enabled,
+    fitting_size_of, measured, nsstring_is, place_control, sync_accessible_label, sync_enabled,
 };
 use crate::platform::macos::host::{
     NativeDispatch, NativeHost, NativeRead, Slot, ValueKind, hosted_element,
@@ -64,6 +64,7 @@ impl NativeElement for NativeStepper {
             stepper.setDoubleValue(self.value);
         }
         sync_enabled(&stepper, self.enabled);
+        sync_accessible_label(&stepper, self.accessible_label.as_ref());
         slot.on_change(ValueKind::Number, self.on_change.take());
     }
 }
@@ -107,6 +108,7 @@ impl NativeElement for NativeColorWell {
             ((), target)
         });
         sync_enabled(&well, self.enabled);
+        sync_accessible_label(&well, self.accessible_label.as_ref());
         let read: NativeRead = Rc::new(|sender: &AnyObject| {
             let color: Retained<NSColor> = unsafe { msg_send![sender, color] };
             Box::new(from_nscolor(&color)) as Box<dyn Any>
@@ -174,6 +176,7 @@ impl NativeElement for NativeDatePicker {
             ((), target)
         });
         sync_enabled(&picker, self.enabled);
+        sync_accessible_label(&picker, self.accessible_label.as_ref());
         let read: NativeRead = Rc::new(|sender: &AnyObject| {
             let date: Retained<NSDate> = unsafe { msg_send![sender, dateValue] };
             Box::new(Some(date.timeIntervalSince1970())) as Box<dyn Any>

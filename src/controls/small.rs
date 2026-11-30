@@ -9,6 +9,7 @@ pub(crate) type Handler<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
 pub fn native_stepper(id: impl Into<ElementId>, value: f64) -> NativeStepper {
     NativeStepper {
         id: id.into(),
+        accessible_label: None,
         value,
         min: f64::MIN,
         max: f64::MAX,
@@ -22,6 +23,7 @@ pub fn native_stepper(id: impl Into<ElementId>, value: f64) -> NativeStepper {
 
 pub struct NativeStepper {
     pub(crate) id: ElementId,
+    pub(crate) accessible_label: Option<SharedString>,
     pub(crate) value: f64,
     pub(crate) min: f64,
     pub(crate) max: f64,
@@ -33,6 +35,13 @@ pub struct NativeStepper {
 }
 
 impl NativeStepper {
+    /// The name assistive technology reads for this control. A form row gives its title to a
+    /// control without one; an icon-only control needs one.
+    pub fn accessible_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessible_label = Some(label.into());
+        self
+    }
+
     /// Inclusive; unbounded by default.
     pub fn range(mut self, min: f64, max: f64) -> Self {
         self.min = min;
@@ -78,6 +87,7 @@ pub enum ColorWellStyle {
 pub fn native_color_well(id: impl Into<ElementId>, color: Hsla) -> NativeColorWell {
     NativeColorWell {
         id: id.into(),
+        accessible_label: None,
         color,
         style: ColorWellStyle::default(),
         supports_alpha: true,
@@ -88,6 +98,7 @@ pub fn native_color_well(id: impl Into<ElementId>, color: Hsla) -> NativeColorWe
 
 pub struct NativeColorWell {
     pub(crate) id: ElementId,
+    pub(crate) accessible_label: Option<SharedString>,
     pub(crate) color: Hsla,
     pub(crate) style: ColorWellStyle,
     pub(crate) supports_alpha: bool,
@@ -96,6 +107,13 @@ pub struct NativeColorWell {
 }
 
 impl NativeColorWell {
+    /// The name assistive technology reads for this control. A form row gives its title to a
+    /// control without one; an icon-only control needs one.
+    pub fn accessible_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessible_label = Some(label.into());
+        self
+    }
+
     pub fn style(mut self, style: ColorWellStyle) -> Self {
         self.style = style;
         self
@@ -142,6 +160,7 @@ pub enum DateElements {
 pub fn native_date_picker(id: impl Into<ElementId>, seconds: f64) -> NativeDatePicker {
     NativeDatePicker {
         id: id.into(),
+        accessible_label: None,
         seconds,
         style: DatePickerStyle::default(),
         elements: DateElements::default(),
@@ -152,6 +171,7 @@ pub fn native_date_picker(id: impl Into<ElementId>, seconds: f64) -> NativeDateP
 
 pub struct NativeDatePicker {
     pub(crate) id: ElementId,
+    pub(crate) accessible_label: Option<SharedString>,
     pub(crate) seconds: f64,
     pub(crate) style: DatePickerStyle,
     pub(crate) elements: DateElements,
@@ -160,6 +180,13 @@ pub struct NativeDatePicker {
 }
 
 impl NativeDatePicker {
+    /// The name assistive technology reads for this control. A form row gives its title to a
+    /// control without one; an icon-only control needs one.
+    pub fn accessible_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessible_label = Some(label.into());
+        self
+    }
+
     pub fn style(mut self, style: DatePickerStyle) -> Self {
         self.style = style;
         self

@@ -6,7 +6,9 @@ use objc2_app_kit::NSSlider;
 
 use crate::controls::slider::*;
 use crate::core::element::NativeElement;
-use crate::platform::macos::controls::{measured, place_control, sync_control_size, sync_enabled};
+use crate::platform::macos::controls::{
+    measured, place_control, sync_accessible_label, sync_control_size, sync_enabled,
+};
 use crate::platform::macos::host::{
     NativeHandler, NativeHost, NativeValue, Slot, ValueKind, hosted_element,
 };
@@ -71,6 +73,7 @@ impl NativeElement for NativeSlider {
             held.0.set(Some(wanted));
         }
         sync_enabled(&slider, self.enabled);
+        sync_accessible_label(&slider, self.accessible_label.as_ref());
 
         let handler = self.on_change.take().map(|handler| -> NativeHandler {
             let held = held.0.clone();

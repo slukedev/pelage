@@ -27,6 +27,7 @@ use super::menu::{Hooks, OpenMenu, Pick, Row, panel};
 use super::{Disabled, control_height, font_scale, keyed, pointer_capture, shape, text_base};
 use crate::controls::NativeTextField;
 use crate::controls::text_field::Kind;
+use crate::core::a11y::accessible_name;
 use crate::core::element::{ComposedElement, composed_element};
 use crate::core::menu::TextCommand;
 use crate::core::value::{NativeDispatch, NativeHandler, NativeValue};
@@ -672,6 +673,7 @@ fn menu_open(state: &mut EntryState) -> &mut Option<OpenMenu> {
 
 impl ComposedElement for NativeTextField {
     fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
+        let name = accessible_name(self.accessible_label.as_ref());
         let p = palette();
         let text = self.text.clone();
         let state = keyed(window, cx, |cx| EntryState::new(&text, cx));
@@ -880,6 +882,7 @@ impl ComposedElement for NativeTextField {
                 Role::TextInput
             })
             .aria_placeholder(self.placeholder.clone())
+            .when_some(name, |this, name| this.aria_label(name))
             .focus_stop(&focus, enabled)
             .relative()
             .flex()

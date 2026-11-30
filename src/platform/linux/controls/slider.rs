@@ -12,6 +12,7 @@ use gpui::{
 
 use super::{Disabled, Focus, keyed, pointer_capture};
 use crate::controls::NativeSlider;
+use crate::core::a11y::accessible_name;
 use crate::core::element::{ComposedElement, composed_element};
 use crate::core::value::{ControlSize, NativeValue};
 use crate::platform::linux::controls::FocusStop;
@@ -150,6 +151,7 @@ fn fraction_at(position: Point<Pixels>, bounds: Bounds<Pixels>, vertical: bool) 
 
 impl ComposedElement for NativeSlider {
     fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
+        let name = accessible_name(self.accessible_label.as_ref());
         let p = palette();
         let scale = Scale::new(self.min, self.max, self.ticks, self.snap_to_ticks);
         let state = keyed(window, cx, |cx| SliderState {
@@ -222,6 +224,7 @@ impl ComposedElement for NativeSlider {
             .id(self.id.clone())
             .group("ng-scale")
             .role(Role::Slider)
+            .when_some(name, |this, name| this.aria_label(name))
             .aria_numeric_value(value)
             .aria_min_numeric_value(scale.min)
             .aria_max_numeric_value(scale.max)

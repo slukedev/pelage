@@ -17,6 +17,7 @@ use jiff::{Span, Timestamp, ZonedDateTime};
 use super::button::{Look, fills};
 use super::{BOLD, Disabled, Focus, control_height, keyed, shape, text_base};
 use crate::controls::{DateElements, DatePickerStyle, NativeDatePicker, native_stepper};
+use crate::core::a11y::accessible_name;
 use crate::core::element::{ComposedElement, composed_element};
 use crate::platform::linux::controls::FocusStop;
 use crate::platform::linux::glyph::Glyph;
@@ -455,6 +456,7 @@ fn time_row(date: DateTime, seconds: bool, handler: Option<Change>) -> AnyElemen
 
 impl ComposedElement for NativeDatePicker {
     fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
+        let name = accessible_name(self.accessible_label.as_ref());
         let p = palette();
         let twelve = cx
             .try_global::<DesktopSettings>()
@@ -565,7 +567,10 @@ impl ComposedElement for NativeDatePicker {
             .id(self.id.clone())
             .role(Role::DateTimeInput)
             .aria_expanded(open)
-            .aria_label(label.clone())
+            .map(|this| match &name {
+                Some(name) => this.aria_label(name.clone()).aria_value(label.clone()),
+                None => this.aria_label(label.clone()),
+            })
             .focus_stop(&focus, enabled)
             .relative()
             .flex()

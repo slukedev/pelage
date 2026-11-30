@@ -9,6 +9,7 @@ use gpui::{
 use super::button::{Look, fills};
 use super::{Disabled, Focus, control_height, keyed, shape, text_base};
 use crate::controls::NativeColorWell;
+use crate::core::a11y::accessible_name;
 use crate::core::element::{ComposedElement, composed_element};
 use crate::dialogs;
 use crate::platform::linux::controls::FocusStop;
@@ -62,6 +63,7 @@ fn same(a: Hsla, b: Rgba) -> bool {
 
 impl ComposedElement for NativeColorWell {
     fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
+        let name = accessible_name(self.accessible_label.as_ref());
         let p = palette();
         let color = self.color;
         let state = keyed(window, cx, |cx| WellState {
@@ -219,6 +221,7 @@ impl ComposedElement for NativeColorWell {
         text_base(div(), &p)
             .id(self.id.clone())
             .role(Role::ColorWell)
+            .when_some(name, |this, name| this.aria_label(name))
             .aria_expanded(open)
             .focus_stop(&focus, enabled)
             .relative()

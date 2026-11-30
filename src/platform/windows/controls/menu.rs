@@ -276,6 +276,7 @@ impl NativePopup {
             report("popup.select", result);
         }
         sync_enabled(&live.control, &mut shadow.enabled, self.enabled);
+        live.sync_name(self.accessible_label.as_ref(), "");
         slot.on_event(pass::<isize>(), held.acking_dispatch(handler));
     }
 
@@ -319,6 +320,7 @@ impl NativePopup {
             report("pull_down.menu", result);
         }
         sync_enabled(&live.control, &mut shadow.enabled, self.enabled);
+        live.sync_name(self.accessible_label.as_ref(), "");
         slot.on_event(pass::<isize>(), held.acking_dispatch(handler));
     }
 }

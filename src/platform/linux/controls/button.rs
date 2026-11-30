@@ -10,6 +10,7 @@ use gpui::{
 
 use super::{BOLD, Disabled, Focus, control_height, font_scale, keyed, symbol, text_base};
 use crate::controls::{ButtonBezel, NativeButton};
+use crate::core::a11y::accessible_name;
 use crate::core::element::{ComposedElement, composed_element};
 use crate::core::value::{ControlSize, NativeHandler, NativeValue};
 use crate::platform::linux::controls::FocusStop;
@@ -169,6 +170,7 @@ impl NativeButton {
 
 impl ComposedElement for NativeButton {
     fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
+        let name = accessible_name(self.accessible_label.as_ref());
         let p = palette();
         let focus = keyed(window, cx, Focus::new);
         let shape = self.shape();
@@ -232,7 +234,7 @@ impl ComposedElement for NativeButton {
         text_base(div(), &p)
             .id(self.id.clone())
             .role(Role::Button)
-            .aria_label(self.title.clone())
+            .aria_label(name.unwrap_or_else(|| self.title.clone().into()))
             .focus_stop(&focus.handle, enabled)
             .relative()
             .flex()

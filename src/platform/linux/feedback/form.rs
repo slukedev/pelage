@@ -21,6 +21,7 @@ use super::super::tokens::adwaita::{metrics as m, mix, motion as adw_motion, typ
 use super::super::tokens::rgba_pct;
 use crate::controls::form::{Disclosure, FormRow, FormSection, NativeForm, RowHandler, RowKind};
 use crate::controls::{native_secure_field, native_switch, native_text_field};
+use crate::core::a11y::labelled;
 use crate::core::element::ComposedElement;
 use crate::core::motion::{Animation, Curve, Easing, Motion, animate};
 
@@ -554,7 +555,7 @@ fn draw_row(
                         })
                         .items_center()
                         .gap(px(m::ROW_SPACING))
-                        .children(control)
+                        .children(control.map(|control| labelled(title.clone(), control)))
                         .children(chevron)
                         .into_any_element(),
                 ),
@@ -1028,6 +1029,7 @@ fn entry_row(
         native_text_field("field", &text)
     };
     let mut field = field
+        .accessible_label(title.clone())
         .borderless()
         .stretch()
         .enabled(enabled)

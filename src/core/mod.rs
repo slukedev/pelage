@@ -6,6 +6,7 @@
     allow(dead_code, unused_macros)
 )]
 
+pub mod a11y;
 pub mod alert;
 pub mod dialogs;
 pub mod element;

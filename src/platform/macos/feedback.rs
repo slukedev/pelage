@@ -30,6 +30,7 @@ use crate::controls::{
     ButtonBezel, MenuEntry, native_button, native_context_menu, native_label, native_popup,
     native_secure_field, native_switch, native_text_field,
 };
+use crate::core::a11y;
 use crate::core::element::ComposedElement;
 use crate::core::motion::{Animation, Curve, Easing, Motion, Spring, animate};
 use crate::core::theme::SystemColor;
@@ -452,6 +453,13 @@ fn flatten(row: FormRow, depth: usize, window: &mut Window, cx: &mut App, out: &
         }
     }
     let activate = activate.filter(|_| enabled);
+    let trailing = trailing.map(|control| {
+        if labelled {
+            a11y::labelled(title.clone(), control).into_any_element()
+        } else {
+            control
+        }
+    });
     let icon = icon.and_then(|name| {
         sf_symbol_colored(
             &name,

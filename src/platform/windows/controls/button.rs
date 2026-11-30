@@ -85,7 +85,6 @@ impl NativeButton {
                 let content = face(&self.title, self.symbol.as_deref(), self.symbol_only, size)?;
                 control.cast::<ContentControl>()?.SetContent(&content)?;
                 let element: UIElement = control.cast()?;
-                AutomationProperties::SetName(&element, &self.title)?;
                 let tip = (self.symbol.is_some() && self.symbol_only && !self.title.is_empty())
                     .then(|| text(&self.title))
                     .transpose()?;
@@ -168,6 +167,7 @@ impl NativeElement for NativeButton {
                     return;
                 };
                 self.sync(&live.control, &mut live.shadow.borrow_mut());
+                live.sync_name(self.accessible_label.as_ref(), &self.title);
                 slot.on_change(crate::core::value::ValueKind::None, handler);
             }
             Some(on) => {
@@ -193,6 +193,7 @@ impl NativeElement for NativeButton {
                     return;
                 };
                 self.sync(&live.control, &mut live.shadow.borrow_mut());
+                live.sync_name(self.accessible_label.as_ref(), &self.title);
                 if held.write(on) {
                     let result = held.quiet(|| live.x.SetIsChecked(Some(on)));
                     report("toggle.checked", result);
@@ -356,6 +357,7 @@ impl NativeElement for NativeCheckbox {
             font_size_for(self.control_size),
         );
         sync_enabled(&live.control, &mut shadow.enabled, self.enabled);
+        live.sync_name(self.accessible_label.as_ref(), "");
         slot.on_change(
             crate::core::value::ValueKind::Int,
             held.acking(self.on_change.take()),
@@ -420,6 +422,7 @@ impl NativeElement for NativeRadio {
             font_size_for(self.control_size),
         );
         sync_enabled(&live.control, &mut shadow.enabled, self.enabled);
+        live.sync_name(self.accessible_label.as_ref(), "");
         slot.on_change(
             crate::core::value::ValueKind::Bool,
             held.acking(self.on_change.take()),
@@ -570,6 +573,7 @@ impl NativeElement for NativeSegmented {
             report("segments.enabled", result);
         }
         sync_enabled(&live.control, &mut shadow.enabled, self.enabled);
+        live.sync_name(self.accessible_label.as_ref(), "");
         slot.on_change(
             crate::core::value::ValueKind::Int,
             held.acking(self.on_change.take()),

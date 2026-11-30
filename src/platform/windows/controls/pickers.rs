@@ -2,14 +2,16 @@ use std::rc::Rc;
 
 use gpui::{App, Hsla, SharedString, Style, Window, relative, size};
 use winui::bindings::{
-    Border, BreadcrumbBar, Button, CalendarDatePicker, ColorPicker, ContentControl, Control,
-    CornerRadius, Flyout, FlyoutBase, Orientation, StackPanel, TimePicker, UIElement,
+    AutomationProperties, Border, BreadcrumbBar, Button, CalendarDatePicker, ColorPicker,
+    ContentControl, Control, CornerRadius, Flyout, FlyoutBase, Orientation, StackPanel, TimePicker,
+    UIElement,
 };
 use winui::windows_collections::IVector;
 use winui::windows_core::{EventRevoker, IInspectable, Interface, Result};
 use winui::windows_time::{DateTime, TimeSpan};
 
 use crate::controls::small::*;
+use crate::core::a11y::accessible_name;
 use crate::core::value::NativeDispatch;
 use crate::platform::windows::controls::{
     Held, Live, NativeElement, Shared, WinHost, measured, place, sync_enabled, text,
@@ -110,6 +112,7 @@ impl NativeElement for NativeColorWell {
             );
         }
         sync_enabled(&live.control, &mut shadow.enabled, self.enabled);
+        live.sync_name(self.accessible_label.as_ref(), "");
         slot.on_event(
             pass::<Hsla>(),
             held.acking_dispatch(dispatch(self.on_change.take())),
@@ -186,7 +189,21 @@ struct DateLive {
     time: Option<TimePicker>,
     held: Held<i64>,
     enabled: Rc<std::cell::Cell<Option<bool>>>,
+    name: Rc<std::cell::RefCell<Option<SharedString>>>,
     _events: Rc<Vec<EventRevoker>>,
+}
+
+impl DateLive {
+    fn controls(&self) -> impl Iterator<Item = Control> {
+        [
+            self.calendar
+                .as_ref()
+                .and_then(|c| c.cast::<Control>().ok()),
+            self.time.as_ref().and_then(|t| t.cast::<Control>().ok()),
+        ]
+        .into_iter()
+        .flatten()
+    }
 }
 
 fn has_date(elements: DateElements) -> bool {
@@ -292,6 +309,7 @@ impl NativeElement for NativeDatePicker {
                 time,
                 held,
                 enabled: Rc::default(),
+                name: Rc::default(),
                 _events: Rc::new(revokers),
             };
             Ok((live, root))
@@ -316,16 +334,14 @@ impl NativeElement for NativeDatePicker {
             report("date.value", result);
         }
         if live.enabled.replace(Some(self.enabled)) != Some(self.enabled) {
-            for control in [
-                live.calendar
-                    .as_ref()
-                    .and_then(|c| c.cast::<Control>().ok()),
-                live.time.as_ref().and_then(|t| t.cast::<Control>().ok()),
-            ]
-            .into_iter()
-            .flatten()
-            {
+            for control in live.controls() {
                 report("date.enabled", control.SetIsEnabled(self.enabled));
+            }
+        }
+        let name = accessible_name(self.accessible_label.as_ref()).unwrap_or_default();
+        if changed(&mut live.name.borrow_mut(), name.clone()) {
+            for control in live.controls() {
+                report("date.name", AutomationProperties::SetName(&control, &name));
             }
         }
         slot.on_event(
