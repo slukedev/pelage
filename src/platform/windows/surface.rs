@@ -767,9 +767,16 @@ impl Surface for IslandSurface {
         }
     }
 
+    /// Closing an island moves focus and activation, which Windows reports at once; GPUI is mid
+    /// update here, so the islands close a turn later, or at `WM_DESTROY` if that comes first.
     fn release(&self) {
-        self.shared.close_islands();
         SURFACES.with_borrow_mut(|surfaces| surfaces.remove(&self.shared.hwnd));
+        let shared = self.shared.clone();
+        self.shared
+            .cx
+            .foreground_executor()
+            .spawn(async move { shared.close_islands() })
+            .detach();
     }
 
     fn reader(_: ValueKind) -> Read<dyn Any> {

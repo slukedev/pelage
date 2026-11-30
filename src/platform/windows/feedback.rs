@@ -742,8 +742,8 @@ fn card(row: FormRow, ink: &Rc<Ink>, window: &mut Window, cx: &mut App) -> AnyEl
 
 /// A card's surface: hover and press where it is clickable, and its name and role for UI
 /// Automation. A switch card leaves the toggling to its `ToggleSwitch`, which UIA already sees.
-/// A card that leads somewhere is a Tab stop between the islands around it: Space or Enter
-/// activates it, and keyboard focus draws Fluent's focus visual around it.
+/// A card that leads somewhere is a Tab stop between the islands around it; GPUI clicks it on
+/// Space or Enter, and keyboard focus draws Fluent's focus visual around it.
 #[allow(clippy::too_many_arguments)]
 fn surface_row(
     id: &ElementId,
@@ -757,10 +757,8 @@ fn surface_row(
     cx: &mut App,
 ) -> AnyElement {
     let activate = parts.activate.filter(|_| enabled);
-    let stop = activate
-        .as_ref()
-        .filter(|_| parts.chevron.is_some())
-        .map(|activate| CardStop::of(id, activate.clone(), window, cx));
+    let stop =
+        (activate.is_some() && parts.chevron.is_some()).then(|| CardStop::of(id, window, cx));
     let (hover, pressed) = (ink.card_hover, ink.card_pressed);
     let role = if parts.chevron.is_some() {
         Role::Button
@@ -804,11 +802,10 @@ struct CardStop {
     focus: FocusHandle,
     keyboard: Rc<Cell<bool>>,
     index: Rc<Cell<usize>>,
-    activate: Activate,
 }
 
 impl CardStop {
-    fn of(id: &ElementId, activate: Activate, window: &mut Window, cx: &mut App) -> Self {
+    fn of(id: &ElementId, window: &mut Window, cx: &mut App) -> Self {
         let key = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "stop".into());
         let state = window.use_keyed_state(key, cx, |_, cx| {
             (cx.focus_handle(), Rc::new(Cell::new(false)))
@@ -818,7 +815,6 @@ impl CardStop {
             focus,
             keyboard,
             index: Rc::new(Cell::new(0)),
-            activate,
         }
     }
 
@@ -836,7 +832,6 @@ impl CardStop {
             self.index.clone(),
         );
         let pointer = self.keyboard.clone();
-        let (on_down, on_up) = (self.activate.clone(), self.activate);
         card.relative()
             .track_focus(&self.focus)
             .on_mouse_down(gpui::MouseButton::Left, move |_, _, _| pointer.set(false))
@@ -859,17 +854,7 @@ impl CardStop {
                             window.blur(cx);
                         }
                     }
-                    "enter" if !keys.modifiers.modified() => {
-                        cx.stop_propagation();
-                        on_down(window, cx);
-                    }
                     _ => {}
-                }
-            })
-            .on_key_up(move |event, window, cx| {
-                if event.keystroke.key == "space" && !event.keystroke.modifiers.modified() {
-                    cx.stop_propagation();
-                    on_up(window, cx);
                 }
             })
             .child(

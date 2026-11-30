@@ -50,7 +50,11 @@ function Check-Keyboard($app, [string]$log) {
     $null = [Smoke]::SetForegroundWindow($app.MainWindowHandle)
     [Smoke]::Click($frame.Right - 30, $frame.Bottom - 30)
     Start-Sleep -Milliseconds 300
-    $want = @{ "Sounds" = @(0x0D, "gallery: expand Sounds ->"); "Back Up" = @(0x20, "gallery: backup started") }
+    # Each key must act once: the second line would mean a double activation.
+    $want = @{
+        "Sounds" = @(0x0D, "gallery: expand Sounds -> false", "gallery: expand Sounds -> true")
+        "Back Up" = @(0x20, "gallery: backup started", "gallery: backup stopped")
+    }
     $path = [System.Collections.Generic.List[string]]::new()
     for ($i = 0; $i -lt 40 -and $want.Count; $i++) {
         [Smoke]::Key(0x09)
@@ -59,12 +63,13 @@ function Check-Keyboard($app, [string]$log) {
         $name = if ($focused) { $focused.Current.Name } else { "" }
         $path.Add($name)
         if ($want.ContainsKey($name)) {
-            $key, $expect = $want[$name]
+            $key, $expect, $twice = $want[$name]
             $want.Remove($name)
             [Smoke]::Key([byte]$key)
             if (Wait-Log $log $expect) { Note "ok    Tab reached '$name'; its key logged '$expect'" }
             else { $failures.Add("keyboard: '$name' got focus, but its key did not log '$expect'") }
-            Start-Sleep -Milliseconds 300
+            Start-Sleep -Milliseconds 500
+            if (Wait-Log $log $twice 100) { $failures.Add("keyboard: one key activated '$name' twice") }
             Save-Shots $app "gallery-keyboard-$($name.Replace(' ', '-').ToLower())"
         }
     }
