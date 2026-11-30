@@ -42,6 +42,15 @@ impl AlertKeys {
     }
 }
 
+/// The button Return picks: the `Default` one; without one, `Cancel` when a button destroys, so
+/// Return never picks the loss. Otherwise Return picks nothing.
+pub fn return_button(roles: &[AlertRole]) -> Option<usize> {
+    let keys = AlertKeys::of(roles.iter().copied());
+    keys.default.or(keys
+        .cancel
+        .filter(|_| roles.contains(&AlertRole::Destructive)))
+}
+
 /// A chosen button's index, checked against how many there are: a platform's answer is untrusted.
 pub fn chosen(index: Option<usize>, buttons: usize) -> Option<usize> {
     index.filter(|index| *index < buttons)
@@ -63,6 +72,15 @@ mod tests {
     fn a_destructive_button_is_never_the_default() {
         assert_eq!(AlertKeys::of([Destructive, Cancel]).default, None);
         assert_eq!(AlertKeys::of([Destructive, Cancel]).cancel, Some(1));
+    }
+
+    #[test]
+    fn return_picks_the_safe_choice_over_a_loss() {
+        assert_eq!(return_button(&[Destructive, Cancel]), Some(1));
+        assert_eq!(return_button(&[Destructive, Cancel, Default]), Some(2));
+        assert_eq!(return_button(&[Normal, Cancel]), None);
+        assert_eq!(return_button(&[Destructive]), None);
+        assert_eq!(return_button(&[Default]), Some(0));
     }
 
     #[test]

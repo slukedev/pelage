@@ -3,6 +3,7 @@
 
 use std::cell::Cell;
 use std::mem;
+use std::ptr::{self, NonNull};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,12 +15,14 @@ use gpui::{
     KeyDownEvent, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Task,
     Window, div, prelude::FluentBuilder, px,
 };
+use objc2::rc::{Retained, Weak};
 use objc2::runtime::AnyObject;
 use objc2::sel;
 use objc2_app_kit::{
     NSAccessibilityAnnouncementKey, NSAccessibilityAnnouncementRequestedNotification,
     NSAccessibilityPostNotificationWithUserInfo, NSAccessibilityPriorityKey,
-    NSAccessibilityPriorityLevel, NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSModalResponse,
+    NSAccessibilityPriorityLevel, NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSEvent,
+    NSEventMask, NSEventModifierFlags, NSModalResponse, NSModalResponseCancel, NSWindow,
 };
 use objc2_foundation::{MainThreadMarker, NSDictionary, NSNumber, NSObjectProtocol, NSString};
 
@@ -31,6 +34,7 @@ use crate::controls::{
     native_secure_field, native_switch, native_text_field,
 };
 use crate::core::a11y;
+use crate::core::alert::return_button;
 use crate::core::element::ComposedElement;
 use crate::core::motion::{Animation, Curve, Easing, Motion, Spring, animate};
 use crate::core::theme::SystemColor;
@@ -65,12 +69,16 @@ pub(crate) fn present_alert(
         AlertStyle::Warning => NSAlertStyle::Warning,
         AlertStyle::Critical => NSAlertStyle::Critical,
     });
+    let roles: Vec<AlertRole> = buttons.iter().map(|(_, role)| *role).collect();
+    let on_return = return_button(&roles);
+    // A button holds one key: Escape needs a monitor when none holds it.
+    let escape_held = keys.cancel.is_some() && keys.cancel != on_return;
     for (index, (label, role)) in buttons.iter().enumerate() {
         let button = panel.addButtonWithTitle(&worded(label));
         // AppKit gives the first button Return and one titled Cancel Escape; the roles decide.
-        let key = if keys.default == Some(index) {
+        let key = if on_return == Some(index) {
             "\r"
-        } else if keys.cancel == Some(index) {
+        } else if escape_held && keys.cancel == Some(index) {
             "\u{1b}"
         } else {
             ""
@@ -88,22 +96,72 @@ pub(crate) fn present_alert(
     let async_cx = window.to_async(cx);
     let count = buttons.len();
     let retained = panel.clone();
-    let completion = RcBlock::new(move |response: NSModalResponse| {
-        // The alert lives as long as its sheet: this block is released when the sheet ends.
-        let _ = &retained;
-        let index = response
-            .checked_sub(NSAlertFirstButtonReturn)
-            .and_then(|index| usize::try_from(index).ok())
-            .filter(|index| *index < count);
-        if let Some(sender) = sender.take() {
-            defer(&async_cx, move |_, _| {
-                let _ = sender.send(index);
-            });
+    let monitor = Rc::new(Cell::new(None::<Retained<AnyObject>>));
+    let completion = RcBlock::new({
+        let monitor = monitor.clone();
+        move |response: NSModalResponse| {
+            // The alert lives as long as its sheet: this block is released when the sheet ends.
+            let _ = &retained;
+            if let Some(monitor) = monitor.take() {
+                // SAFETY: the monitor AppKit returned for this sheet, removed once.
+                unsafe { NSEvent::removeMonitor(&monitor) };
+            }
+            let index = response
+                .checked_sub(NSAlertFirstButtonReturn)
+                .and_then(|index| usize::try_from(index).ok())
+                .filter(|index| *index < count);
+            if let Some(sender) = sender.take() {
+                defer(&async_cx, move |_, _| {
+                    let _ = sender.send(index);
+                });
+            }
         }
     });
-    panel.beginSheetModalForWindow_completionHandler(&gpui_window(window), Some(&completion));
+    let parent = gpui_window(window);
+    panel.beginSheetModalForWindow_completionHandler(&parent, Some(&completion));
+    if !escape_held {
+        let response = keys.cancel.map_or(NSModalResponseCancel, |cancel| {
+            NSAlertFirstButtonReturn + cancel as NSModalResponse
+        });
+        monitor.set(on_escape(&parent, &panel.window(), response));
+    }
     cx.spawn(async move |_| answer.await.ok().flatten())
 }
+
+/// Escape ends the sheet with `response` when no button holds it: as `Cancel` when that button
+/// holds Return, and as a dismissal when the alert has none.
+fn on_escape(
+    parent: &NSWindow,
+    sheet: &NSWindow,
+    response: NSModalResponse,
+) -> Option<Retained<AnyObject>> {
+    let (parent, sheet) = (Weak::new(parent), Weak::new(sheet));
+    let block = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+        // SAFETY: AppKit hands the handler a live event for the length of the call.
+        let key = unsafe { event.as_ref() };
+        let modified = key.modifierFlags().intersects(
+            NSEventModifierFlags::Command
+                | NSEventModifierFlags::Control
+                | NSEventModifierFlags::Option,
+        );
+        let (Some(parent), Some(sheet)) = (parent.load(), sheet.load()) else {
+            return event.as_ptr();
+        };
+        if key.keyCode() != ESCAPE_KEY_CODE
+            || modified
+            || key.windowNumber() != sheet.windowNumber()
+        {
+            return event.as_ptr();
+        }
+        parent.endSheet_returnCode(&sheet, response);
+        ptr::null_mut()
+    });
+    // SAFETY: the handler returns the event it was given or null, as AppKit requires.
+    unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &block) }
+}
+
+/// `kVK_Escape`.
+const ESCAPE_KEY_CODE: u16 = 0x35;
 
 pub(crate) fn announce(text: &SharedString, window: &mut Window, _: &mut App) {
     let element = gpui_window(window);
