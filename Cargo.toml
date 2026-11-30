@@ -54,6 +54,8 @@ gpui_macos = { path = "crates/gpui-macos", features = ["font-kit"] }
 [target.'cfg(target_os = "ios")'.dependencies]
 block2 = "0.6"
 futures-channel = "0.3"
+# The realizer's hooks into the GPUI window (`NativeWindow`), like gpui_macos above.
+gpui_ios = { path = "crates/gpui-ios", features = ["font-kit"] }
 objc2 = "0.6"
 objc2-core-foundation = "0.3.2"
 objc2-foundation = "0.3.2"
@@ -200,6 +202,11 @@ required-features = ["gpui_macos/font-kit"]
 [[example]]
 name = "tokens"
 path = "examples/tokens.rs"
+required-features = ["gpui_macos/font-kit"]
+
+[[example]]
+name = "hud"
+path = "examples/hud.rs"
 required-features = ["gpui_macos/font-kit"]
 
 [[example]]

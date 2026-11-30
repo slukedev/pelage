@@ -1,4 +1,4 @@
-//! macOS: alerts as `NSAlert` sheets, toasts as a HUD capsule on a material, and forms in System
+//! macOS: alerts as `NSAlert` sheets, toasts as a Liquid Glass capsule, and forms in System
 //! Settings' grouped style with AppKit controls.
 
 use std::cell::Cell;
@@ -12,8 +12,8 @@ use block2::RcBlock;
 use futures_channel::oneshot;
 use gpui::{
     AnyElement, App, ElementId, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Task,
-    Window, div, prelude::FluentBuilder, px,
+    KeyDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled, Task, Window,
+    div, prelude::FluentBuilder, px,
 };
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::AnyObject;
@@ -38,14 +38,14 @@ use crate::core::alert::return_button;
 use crate::core::element::ComposedElement;
 use crate::core::motion::{Animation, Curve, Easing, Motion, Spring, animate};
 use crate::core::theme::SystemColor;
-use crate::core::value::{ControlSize, Layer};
+use crate::core::value::ControlSize;
 use crate::platform::macos::appkit::gpui_window;
 use crate::platform::macos::host::defer;
-use crate::platform::macos::materials::{Blending, Material, material};
+use crate::platform::macos::materials::glass;
 use crate::platform::macos::root::native_opacity;
 use crate::platform::macos::system::tokens::{
-    SymbolColor, sf_symbol_colored, small_system_font_size, system_color, system_font,
-    system_font_size,
+    SymbolColor, appkit_string_width, sf_symbol_colored, small_system_font_size, system_color,
+    system_font, system_font_family, system_font_size,
 };
 use crate::platform::macos::system::wording::worded;
 
@@ -185,6 +185,11 @@ pub(crate) fn announce(text: &SharedString, window: &mut Window, _: &mut App) {
 const SYSTEM_SPRING: Easing = Easing::Spring(Spring::new(0.55, 0.825));
 const REDUCED_FADE: Easing = Easing::Curve(Curve::LINEAR, Duration::from_millis(200));
 const TOAST_HEIGHT: f32 = 36.;
+const TOAST_FONT_SIZE: f32 = 13.;
+const TOAST_MAX_TITLE: f32 = 420.;
+const TOAST_TEXT_INSET: f32 = 16.;
+/// An `NSTextField` label's text sits this far inside its frame on each side.
+const LABEL_PADDING: f32 = 2.;
 const TOAST_MARGIN: f32 = 20.;
 const TOAST_TRAVEL: f32 = 48.;
 
@@ -231,41 +236,62 @@ pub(crate) fn toast(view: ToastView, window: &mut Window, _: &mut App) -> AnyEle
         on_hover,
         ..
     } = view;
-    let trailing = if action.is_some() || closable {
+    let interactive = action.is_some() || closable;
+    let trailing = if interactive {
         6.
     } else {
-        16.
+        TOAST_TEXT_INSET - LABEL_PADDING
     };
-    let capsule = material("hud", Material::Popover)
-        .blending(Blending::WithinWindow)
-        .layer(Layer::Above)
-        .corner_radius(px(TOAST_HEIGHT / 2.))
+    let title_width = appkit_string_width(
+        system_font_family(),
+        px(TOAST_FONT_SIZE),
+        FontWeight::SEMIBOLD,
+        &title,
+    )
+    .map_or(TOAST_MAX_TITLE, |width| {
+        (width + 2. * LABEL_PADDING).ceil().min(TOAST_MAX_TITLE)
+    });
+    let capsule = div()
+        .relative()
         .h(px(TOAST_HEIGHT))
         .flex()
         .items_center()
         .gap(px(10.))
-        .pl(px(16.))
+        .pl(px(TOAST_TEXT_INSET - LABEL_PADDING))
         .pr(px(trailing))
         .child(
-            native_label("title", &title)
-                .font_size(px(13.))
-                .weight(FontWeight::SEMIBOLD),
+            div().absolute().inset_0().child(
+                glass("hud")
+                    .corner_radius(px(TOAST_HEIGHT / 2.))
+                    .interactive(interactive),
+            ),
+        )
+        .child(
+            div().flex_none().w(px(title_width)).child(
+                native_label("title", &title)
+                    .font_size(px(TOAST_FONT_SIZE))
+                    .weight(FontWeight::SEMIBOLD),
+            ),
         )
         .when_some(action, |this, label| {
             this.child(
-                native_button("action", label.to_string())
-                    .control_size(ControlSize::Small)
-                    .on_click(move |_, window, cx| on_action(window, cx)),
+                div().flex_none().child(
+                    native_button("action", label.to_string())
+                        .control_size(ControlSize::Small)
+                        .on_click(move |_, window, cx| on_action(window, cx)),
+                ),
             )
         })
         .when(closable, |this| {
             this.child(
-                native_button("close", "Close")
-                    .symbol("xmark")
-                    .bezel_style(ButtonBezel::AccessoryBar)
-                    .border_on_hover(true)
-                    .control_size(ControlSize::Small)
-                    .on_click(move |_, window, cx| on_close(window, cx)),
+                div().flex_none().child(
+                    native_button("close", "Close")
+                        .symbol("xmark")
+                        .bezel_style(ButtonBezel::AccessoryBar)
+                        .border_on_hover(true)
+                        .control_size(ControlSize::Small)
+                        .on_click(move |_, window, cx| on_close(window, cx)),
+                ),
             )
         });
     native_opacity(
@@ -273,26 +299,34 @@ pub(crate) fn toast(view: ToastView, window: &mut Window, _: &mut App) -> AnyEle
         div()
             .id(id)
             .mb(px(TOAST_MARGIN - lowered))
-            .max_w(px(560.))
-            .rounded(px(TOAST_HEIGHT / 2.))
-            .shadow_md()
             .on_hover(move |hovered, window, cx| on_hover(*hovered, window, cx))
             .child(capsule),
     )
     .into_any_element()
 }
 
+// System Settings on macOS 26 and 27, measured: 20 pt margins, cards with a 12 pt radius and
+// no border, rows at least 42 pt tall, rules 10 pt in from both sides of the card.
 const FORM_WIDTH: f32 = 640.;
-const CARD_RADIUS: f32 = 10.;
+const FORM_MARGIN: f32 = 20.;
+const CARD_RADIUS: f32 = 12.;
 const ROW_INSET: f32 = 10.;
+const ROW_HEIGHT: f32 = 42.;
 const ICON_BOX: f32 = 20.;
-const ICON_GAP: f32 = 8.;
+const ICON_GAP: f32 = 10.;
 const NEST_INSET: f32 = 20.;
+/// The row's transparent border that turns into its keyboard focus ring.
+const FOCUS_RING: f32 = 2.;
+const SECTION_GAP: f32 = 10.;
+/// Leaves 32.5 pt from a card's foot to the next header's cap height.
+const HEADED_SECTION_GAP: f32 = 29.5;
+/// Leaves 12.5 pt from a header's baseline to its card.
+const HEADER_GAP: f32 = 10.;
 
 impl ComposedElement for NativeForm {
     fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
         let sections = mem::take(&mut self.sections);
-        let hairline = px(1. / window.scale_factor().max(1.));
+
         div()
             .w_full()
             .flex()
@@ -306,21 +340,26 @@ impl ComposedElement for NativeForm {
                     .max_w(px(FORM_WIDTH))
                     .flex()
                     .flex_col()
-                    .gap(px(20.))
-                    .p(px(20.))
-                    .children(
-                        sections
-                            .into_iter()
-                            .map(|section| render_section(section, hairline, window, cx)),
-                    ),
+                    .p(px(FORM_MARGIN))
+                    .children(sections.into_iter().enumerate().map(|(index, section)| {
+                        let headed = section.title.is_some() || section.header_suffix.is_some();
+                        let above = match (index, headed) {
+                            (0, _) => 0.,
+                            (_, true) => HEADED_SECTION_GAP,
+                            (_, false) => SECTION_GAP,
+                        };
+                        div()
+                            .mt(px(above))
+                            .child(render_section(index, section, window, cx))
+                    })),
             )
             .into_any_element()
     }
 }
 
 fn render_section(
+    index: usize,
     mut section: FormSection,
-    hairline: Pixels,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -336,10 +375,15 @@ fn render_section(
             .px(px(ROW_INSET))
             .child(
                 div()
+                    .id(("form-header", index))
                     .flex_1()
                     .min_w_0()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .children(section.title.take()),
+                    .ml(px(-LABEL_PADDING))
+                    .children(section.title.take().map(|title| {
+                        native_label("header", &title)
+                            .weight(FontWeight::BOLD)
+                            .truncates(true)
+                    })),
             )
             .children(section.header_suffix.take())
     });
@@ -348,9 +392,7 @@ fn render_section(
             .flex()
             .flex_col()
             .rounded(px(CARD_RADIUS))
-            .bg(system_color(SystemColor::QuinarySystemFill))
-            .border(hairline)
-            .border_color(system_color(SystemColor::Separator))
+            .bg(system_color(SystemColor::QuaternarySystemFill))
             .overflow_hidden()
             .children(rows.into_iter().enumerate().map(|(i, row)| {
                 div().relative().child(row.element).when(i > 0, |this| {
@@ -359,9 +401,9 @@ fn render_section(
                             .absolute()
                             .top_0()
                             .left(px(row.separator_inset))
-                            .right_0()
-                            .h(hairline)
-                            .bg(system_color(SystemColor::Separator)),
+                            .right(px(ROW_INSET))
+                            .h(px(1.))
+                            .bg(system_color(SystemColor::QuinaryLabel)),
                     )
                 })
             }))
@@ -369,7 +411,7 @@ fn render_section(
     div()
         .flex()
         .flex_col()
-        .gap(px(6.))
+        .gap(px(HEADER_GAP))
         .children(header)
         .children(card)
         .when_some(section.description, |this, text| {
@@ -386,7 +428,7 @@ fn render_section(
 
 struct Line {
     element: AnyElement,
-    /// Where the separator above this row starts: under the title, past any icon.
+    /// Where the separator above this row starts: at the row's own inset, under any icon.
     separator_inset: f32,
 }
 
@@ -526,12 +568,7 @@ fn flatten(row: FormRow, depth: usize, window: &mut Window, cx: &mut App, out: &
             &SymbolColor::Hierarchical(SystemColor::ControlAccent),
         )
     });
-    let separator_inset = inset
-        + if icon.is_some() {
-            ICON_BOX + ICON_GAP
-        } else {
-            0.
-        };
+    let separator_inset = inset;
     let title_color = if enabled {
         SystemColor::Label
     } else {
@@ -544,7 +581,13 @@ fn flatten(row: FormRow, depth: usize, window: &mut Window, cx: &mut App, out: &
         .flex()
         .flex_col()
         .when(labelled, |this| {
-            this.child(div().text_color(system_color(title_color)).child(title))
+            this.child(
+                div().ml(px(-LABEL_PADDING)).child(
+                    native_label("title", &title)
+                        .color(title_color)
+                        .truncates(true),
+                ),
+            )
         })
         .when_some(subtitle, |this, subtitle| {
             this.child(
@@ -556,16 +599,16 @@ fn flatten(row: FormRow, depth: usize, window: &mut Window, cx: &mut App, out: &
         });
     let element = div()
         .id(id.clone())
-        .min_h(px(40.))
-        .pl(px(inset))
-        .pr(px(ROW_INSET))
+        .min_h(px(ROW_HEIGHT))
+        .pl(px(inset - FOCUS_RING))
+        .pr(px(ROW_INSET - FOCUS_RING))
         .py(px(6.))
         .flex()
         .items_center()
         .gap(px(ICON_GAP))
         .border_2()
         .border_color(gpui::transparent_black())
-        .rounded(px(CARD_RADIUS - 2.))
+        .rounded(px(CARD_RADIUS - FOCUS_RING))
         .when_some(icon, |this, icon| {
             this.child(
                 div()
