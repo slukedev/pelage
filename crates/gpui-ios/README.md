@@ -44,8 +44,11 @@ the main thread, except a frame in which hosted UIKit views moved, appeared, dis
 changed visibility or alpha, or the view resized: that one is presented inside the
 CATransaction that carries the UIKit changes (`presentsWithTransaction`, after
 `waitUntilScheduled`), so GPUI content and the views over it land on the same refresh. The
-realizer marks those frames with `NativeWindow::sync_next_present()`. A resize draws its frame
-inside the layout pass that changed the bounds, so rotation never shows a stretched frame.
+realizer marks those frames with `NativeWindow::sync_next_present()`, or with
+`NativeWindow::hosted_views_changed()` when views were added, removed, restacked, shown or
+hidden, which also has VoiceOver read the hosted views again; frames that only move views never
+do. A resize draws its frame inside the layout pass that changed the bounds, so rotation never
+shows a stretched frame.
 
 In the background nothing touches Metal: `sceneDidEnterBackground:` stops the display link and
 `frame` and `draw` return before GPUI is asked for a frame, so frames requested during or after
@@ -146,7 +149,8 @@ let traits_subscription = native.observe_traits(
 );
 let insets_subscription = native.observe_insets(|insets| { /* re-layout */ });
 
-native.sync_next_present();  // from paint: hosted views changed in this frame
+native.sync_next_present();     // from paint: hosted views moved in this frame
+native.hosted_views_changed();  // from paint: hosted views were added, removed or restacked
 let enable_paste = native.can_paste(); // hasStrings/hasImages, never prompts
 // Dropping a Subscription unsubscribes; `detach()` keeps it for the window's life.
 ```

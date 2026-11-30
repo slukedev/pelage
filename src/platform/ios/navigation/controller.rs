@@ -1,6 +1,6 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
-use std::ptr;
+use std::ptr::{self, NonNull};
 use std::rc::{Rc, Weak};
 use std::time::Instant;
 
@@ -12,7 +12,7 @@ use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_core_foundation::{CGAffineTransform, CGPoint, CGRect, CGSize};
 use objc2_foundation::{MainThreadMarker, NSArray, NSObject, NSString, NSTimeInterval};
 use objc2_ui_kit::{
-    NSObjectUIAccessibility, UIAccessibilityIsReduceMotionEnabled, UIColor, UIEvent,
+    NSObjectUIAccessibility, UIAccessibilityIsReduceMotionEnabled, UIAction, UIColor, UIEvent,
     UIGestureRecognizer, UIGestureRecognizerDelegate, UIGestureRecognizerState,
     UINavigationController, UINavigationControllerDelegate, UINavigationControllerOperation,
     UINavigationItemLargeTitleDisplayMode, UIPercentDrivenInteractiveTransition, UIRectEdge,
@@ -343,10 +343,17 @@ impl Shared {
         match op {
             Op::Push => views.nav.pushViewController_animated(&views.detail, true),
             Op::Pop => {
+                self.end_editing();
                 let _ = views.nav.popViewControllerAnimated(true);
             }
         }
         self.ask_frame();
+    }
+
+    /// The page is leaving: its fields and GPUI's own text input give up the keyboard as it
+    /// starts to go, as UIKit's navigation controller ends editing on the page it pops.
+    fn end_editing(&self) {
+        self.views().gpui.endEditing(true);
     }
 
     /// A row was tapped: the page pushes at once, and the app hears of it a turn later.
@@ -614,6 +621,21 @@ fn build(shared: &Rc<Shared>, window: &Window, gpui: Retained<UIView>) -> Views 
     detail
         .navigationItem()
         .setLargeTitleDisplayMode(UINavigationItemLargeTitleDisplayMode::Never);
+    // Back ends editing before UIKit starts the pop, so the keyboard leaves with the page.
+    let back = {
+        let weak = weak.clone();
+        RcBlock::new(move |_: NonNull<UIAction>| {
+            guard(|| {
+                if let Some(shared) = weak.upgrade() {
+                    shared.end_editing();
+                    let _ = shared.views().nav.popViewControllerAnimated(true);
+                }
+            })
+        })
+    };
+    // SAFETY: the block is valid for the call, and UIKit copies it into the action.
+    let back = unsafe { UIAction::actionWithHandler(RcBlock::as_ptr(&back), mtm) };
+    detail.navigationItem().setBackAction(Some(&back));
 
     let nav = UINavigationController::initWithRootViewController(
         UINavigationController::alloc(mtm),

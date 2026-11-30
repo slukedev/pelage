@@ -300,38 +300,6 @@ pub(crate) fn stale_staging(name: &str, age: std::time::Duration, process: u32) 
     owner.is_some_and(|owner| owner != process) && age >= STALE_STAGING
 }
 
-/// A combo box's rows as a pop-up menu, and the row checked: its items, and before them, set
-/// apart, a current value that is none of them, so the face never shows a value it does not hold.
-pub(crate) fn combo_choices<'a>(items: &[&'a str], current: &'a str) -> ComboChoices<'a> {
-    match items.iter().position(|item| *item == current) {
-        Some(at) => ComboChoices {
-            rows: items.to_vec(),
-            checked: Some(at),
-            current_apart: false,
-        },
-        None if current.is_empty() => ComboChoices {
-            rows: items.to_vec(),
-            checked: None,
-            current_apart: false,
-        },
-        None => ComboChoices {
-            rows: std::iter::once(current)
-                .chain(items.iter().copied())
-                .collect(),
-            checked: Some(0),
-            current_apart: true,
-        },
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct ComboChoices<'a> {
-    pub rows: Vec<&'a str>,
-    pub checked: Option<usize>,
-    /// The first row is the current value, which no item matches.
-    pub current_apart: bool,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -361,29 +329,6 @@ mod tests {
         assert!(!stale_staging("ng-save-x-3", DAY * 3, 7));
         assert!(!stale_staging("notes.txt", DAY * 3, 7));
         assert!(!stale_staging("ng-saved", DAY * 3, 7));
-    }
-
-    #[test]
-    fn a_combo_value_among_its_items_checks_that_item() {
-        let choices = combo_choices(&["13", "17", "24"], "17");
-        assert_eq!(choices.rows, ["13", "17", "24"]);
-        assert_eq!(choices.checked, Some(1));
-        assert!(!choices.current_apart);
-    }
-
-    #[test]
-    fn a_typed_combo_value_leads_the_menu_apart_and_checked() {
-        let choices = combo_choices(&["13", "17"], "15");
-        assert_eq!(choices.rows, ["15", "13", "17"]);
-        assert_eq!(choices.checked, Some(0));
-        assert!(choices.current_apart);
-    }
-
-    #[test]
-    fn an_empty_combo_value_checks_nothing() {
-        let choices = combo_choices(&["13", "17"], "");
-        assert_eq!(choices.rows, ["13", "17"]);
-        assert_eq!(choices.checked, None);
     }
 
     #[test]

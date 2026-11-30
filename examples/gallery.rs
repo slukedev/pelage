@@ -790,14 +790,20 @@ impl Gallery {
                 form_row("interval", "Sync Interval")
                     .subtitle("Minutes")
                     .control(
-                        native_stepper("interval", s.interval)
-                            .range(1., 120.)
-                            .increment(5.)
-                            .on_change(cx.listener(|this, value: &f64, _, cx| {
-                                note(format_args!("stepper Sync Interval -> {value}"));
-                                this.settings.interval = value.round();
-                                cx.notify();
-                            })),
+                        hstack()
+                            .justify_end()
+                            .gap(px(12.))
+                            .child(secondary(tabular(format!("{}", s.interval))))
+                            .child(
+                                native_stepper("interval", s.interval)
+                                    .range(1., 120.)
+                                    .increment(5.)
+                                    .on_change(cx.listener(|this, value: &f64, _, cx| {
+                                        note(format_args!("stepper Sync Interval -> {value}"));
+                                        this.settings.interval = value.round();
+                                        cx.notify();
+                                    })),
+                            ),
                     ),
             )
             .row(
@@ -805,7 +811,7 @@ impl Gallery {
                     hstack()
                         .justify_end()
                         .gap(px(12.))
-                        .child(tabular("74 of 128 GB"))
+                        .child(secondary(tabular("74 of 128 GB")))
                         .child(
                             native_level("storage", 74.)
                                 .width(px(96.))
@@ -1128,8 +1134,8 @@ impl Gallery {
                     .min_h(px(34.))
                     .gap(px(6.))
                     .child(div().flex_1().font_weight(FontWeight::BOLD).child("Files"))
-                    .child(div().flex_none().size(px(34.)).child(new))
-                    .child(div().flex_none().size(px(34.)).child(sort)),
+                    .child(div().flex_none().min_w(px(34.)).min_h(px(34.)).child(new))
+                    .child(div().flex_none().min_w(px(34.)).min_h(px(34.)).child(sort)),
             )
             .child(grid)
     }
@@ -1157,7 +1163,8 @@ impl Gallery {
 
         let face = vstack()
             .id(("tile-face", id))
-            .size_full()
+            .w_full()
+            .min_h(px(120.))
             .p(px(8.))
             .items_center()
             .gap(px(6.))
@@ -1234,7 +1241,8 @@ impl Gallery {
                 }
                 cx.notify();
             }));
-        div().flex_none().w(px(112.)).h(px(120.)).child(menu)
+        // At least the tile's size: a name in large text makes it taller rather than spill.
+        div().flex_none().w(px(112.)).min_h(px(120.)).child(menu)
     }
 
     fn lists(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1314,7 +1322,8 @@ impl Gallery {
             .px(px(12.))
             .child(
                 hstack()
-                    .h(px(40.))
+                    .min_h(px(40.))
+                    .py(px(6.))
                     .px(px(12.))
                     .gap(px(12.))
                     .rounded(px(9.))
@@ -1335,8 +1344,14 @@ impl Gallery {
                         )
                         .ink(if selected { fg } else { dim }),
                     )
-                    .child(div().flex_1().min_w_0().truncate().child(item.name.clone()))
-                    .child(div().flex_none().child(tabular(match item.kind {
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(relative(0.5))
+                            .truncate()
+                            .child(item.name.clone()),
+                    )
+                    .child(div().min_w_0().truncate().child(tabular(match item.kind {
                         Kind::Folder => format!("{} items", item.bytes),
                         _ => file_size(item.bytes),
                     }))),
@@ -1385,7 +1400,7 @@ impl Gallery {
                     hstack()
                         .gap(px(12.))
                         .child(
-                            div().flex_1().min_w_0().child(
+                            hstack().flex_1().min_w_0().justify_end().child(
                                 native_label("opened", &opened)
                                     .align(LabelAlign::Right)
                                     .color(SystemColor::SecondaryLabel)
@@ -1402,7 +1417,7 @@ impl Gallery {
                     hstack()
                         .gap(px(12.))
                         .child(
-                            div().flex_1().min_w_0().child(
+                            hstack().flex_1().min_w_0().justify_end().child(
                                 native_label("saved", &saved)
                                     .align(LabelAlign::Right)
                                     .color(SystemColor::SecondaryLabel)
@@ -1471,49 +1486,49 @@ impl Gallery {
 
     fn motion(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let puck = px(24.);
-        let rows: Vec<FormRow> = self
-            .lanes
-            .iter()
-            .enumerate()
-            .map(|(i, lane)| {
-                let at = lane.at(window);
-                form_row(("lane", i), lane.name).control(
-                    hstack()
-                        .gap(px(12.))
-                        .child(
-                            div()
-                                .w(px(160.))
-                                .h(puck)
-                                .relative()
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .top(puck / 2. - px(2.))
-                                        .left_0()
-                                        .right_0()
-                                        .h(px(4.))
-                                        .rounded_full()
-                                        .bg(system_color(SystemColor::SystemFill)),
-                                )
-                                .child(
-                                    div().absolute().inset_0().mr(puck).child(
+        let rows: Vec<FormRow> =
+            self.lanes
+                .iter()
+                .enumerate()
+                .map(|(i, lane)| {
+                    let at = lane.at(window);
+                    form_row(("lane", i), lane.name).control(
+                        hstack()
+                            .gap(px(12.))
+                            .child(
+                                div()
+                                    .w(px(160.))
+                                    .flex_none()
+                                    .h(puck)
+                                    .relative()
+                                    .child(
                                         div()
                                             .absolute()
-                                            .top_0()
-                                            .left(relative(at))
-                                            .size(puck)
+                                            .top(puck / 2. - px(2.))
+                                            .left_0()
+                                            .right_0()
+                                            .h(px(4.))
                                             .rounded_full()
-                                            .bg(accent()),
+                                            .bg(system_color(SystemColor::SystemFill)),
+                                    )
+                                    .child(
+                                        div().absolute().inset_0().mr(puck).child(
+                                            div()
+                                                .absolute()
+                                                .top_0()
+                                                .left(relative(at))
+                                                .size(puck)
+                                                .rounded_full()
+                                                .bg(accent()),
+                                        ),
                                     ),
-                                ),
-                        )
-                        .child(div().w(px(44.)).flex().justify_end().child(tabular(format!(
-                            "{:.2} s",
-                            lane.easing.duration().as_secs_f32()
-                        )))),
-                )
-            })
-            .collect();
+                            )
+                            .child(div().min_w(px(44.)).flex().justify_end().child(tabular(
+                                format!("{:.2} s", lane.easing.duration().as_secs_f32()),
+                            ))),
+                    )
+                })
+                .collect();
         let now = Instant::now();
         for lane in &mut self.lanes {
             if lane
@@ -1581,41 +1596,47 @@ impl Gallery {
 
     fn theme(&self, theme: &Theme) -> impl IntoElement {
         let flag = |on: bool, yes: &'static str, no: &'static str| if on { yes } else { no };
-        let named = |color: Hsla| {
-            hstack()
-                .gap(px(8.))
-                .child(swatch(color))
-                .child(nearest_name(color))
+        // The platform's private name for its system font, such as `.AppleSystemUIFont`, is
+        // not one a person would recognize.
+        let family = if theme.font_family.starts_with('.') {
+            "System"
+        } else {
+            theme.font_family.as_ref()
         };
         let system = form_section()
             .title("System")
-            .row(form_row("appearance", "Appearance").control(div().child(
-                match theme.appearance {
+            .row(
+                form_row("appearance", "Appearance").control(value(match theme.appearance {
                     Appearance::Light => "Light",
                     Appearance::Dark => "Dark",
-                },
-            )))
-            .row(form_row("accent", "Accent").control(named(theme.accent)))
-            .row(form_row("contrast", "Contrast").control(div().child(flag(
+                })),
+            )
+            .row(
+                form_row("accent", "Accent").control(
+                    hstack()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(swatch(theme.accent))
+                        .child(value(nearest_name(theme.accent))),
+                ),
+            )
+            .row(form_row("contrast", "Contrast").control(value(flag(
                 theme.high_contrast,
                 "High",
                 "Standard",
             ))))
-            .row(form_row("motion", "Motion").control(div().child(flag(
+            .row(form_row("motion", "Motion").control(value(flag(
                 theme.reduced_motion,
                 "Reduced",
                 "Full",
             ))))
-            .row(
-                form_row("transparency", "Transparency").control(div().child(flag(
-                    theme.reduced_transparency,
-                    "Reduced",
-                    "Full",
-                ))),
-            )
-            .row(form_row("font", "Font").control(tabular(format!(
-                "{} {:.0} px",
-                theme.font_family,
+            .row(form_row("transparency", "Transparency").control(value(flag(
+                theme.reduced_transparency,
+                "Reduced",
+                "Full",
+            ))))
+            .row(form_row("font", "Font").control(value(format!(
+                "{family} {:.0} pt",
                 f32::from(theme.font_size)
             ))));
 
@@ -1641,19 +1662,26 @@ impl Gallery {
         let text = form_section()
             .title("Text")
             .row(form_row("label", "Label"))
-            .row(form_row("secondary", "Secondary").control(secondary("Secondary label")))
+            .row(
+                form_row("secondary", "Secondary")
+                    .control(hstack().justify_end().child(secondary("Secondary label"))),
+            )
             .row(
                 form_row("tertiary", "Tertiary").control(
-                    div()
-                        .text_color(system_color(SystemColor::TertiaryLabel))
-                        .child("Tertiary label"),
+                    hstack().justify_end().child(
+                        div()
+                            .text_color(system_color(SystemColor::TertiaryLabel))
+                            .child("Tertiary label"),
+                    ),
                 ),
             )
             .row(
                 form_row("link-color", "Link").control(
-                    div()
-                        .text_color(system_color(SystemColor::Link))
-                        .child("example.org"),
+                    hstack().justify_end().child(
+                        div()
+                            .text_color(system_color(SystemColor::Link))
+                            .child("example.org"),
+                    ),
                 ),
             );
 
@@ -1687,6 +1715,13 @@ fn column() -> Div {
 
 fn scrolled(handle: &ScrollHandle, page: AnyElement) -> NativeScroll {
     native_scroll("page", handle).child(page)
+}
+
+/// A row's value, trailing in secondary text as Settings shows one.
+fn value(text: impl Into<SharedString>) -> Div {
+    hstack()
+        .justify_end()
+        .child(secondary(text.into()).min_w_0().truncate())
 }
 
 fn secondary(child: impl IntoElement) -> Div {

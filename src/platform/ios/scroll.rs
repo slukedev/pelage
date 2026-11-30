@@ -28,7 +28,7 @@ use objc2_ui_kit::{
 use crate::controls::scroll::{Content, NativeScroll, scrolling_div};
 use crate::core::scroll::{self, Candidate, ScrollAxes};
 use crate::core::value::{Layer, element_key};
-use crate::platform::ios::host::NativeHost;
+use crate::platform::ios::host::{NativeHost, restack_generation};
 use crate::platform::ios::uikit::{gpui_view, guard};
 
 thread_local! {
@@ -72,6 +72,14 @@ struct Shared {
     gpui_allows: Cell<Option<bool>>,
     /// The hosted UIKit scroll view the latest touch landed in, if any.
     hosted_scroller: RefCell<ObjcWeak<UIScrollView>>,
+    /// The hosted scroll views over this one, as of a restack generation and this one's frame.
+    inner: RefCell<Option<InnerScrollers>>,
+}
+
+struct InnerScrollers {
+    generation: u64,
+    frame: [u64; 4],
+    views: Vec<ObjcWeak<UIScrollView>>,
 }
 
 impl Shared {
@@ -91,6 +99,7 @@ impl Shared {
             painting: Cell::new(false),
             touch_on_gpui: Cell::new(false),
             gpui_allows: Cell::new(None),
+            inner: RefCell::new(None),
             hosted_scroller: RefCell::new(ObjcWeak::default()),
         });
         LIVE.with_borrow_mut(|live| {
@@ -291,6 +300,7 @@ impl Proxy {
         }
         this.setBackgroundColor(None);
         this.setDirectionalLockEnabled(true);
+        this.setKeyboardDismissMode(objc2_ui_kit::UIScrollViewKeyboardDismissMode::Interactive);
         this
     }
 
@@ -671,7 +681,7 @@ fn configure(
     }
     // Content that scrolls itself takes over only while it has more than it shows: a list sized
     // to all its rows scrolls with the page around it.
-    let inner: Vec<_> = hosted_inside(proxy)
+    let inner: Vec<_> = cached_hosted_inside(proxy, shared)
         .into_iter()
         .filter(|scroller| scrolls_along(scroller, Axis::Vertical))
         .collect();
@@ -725,6 +735,30 @@ fn configure(
     let relayout = shared.insets.get() != insets;
     shared.insets.set(insets);
     relayout
+}
+
+/// [`hosted_inside`], scanned again only when hosted views were restacked or this one moved.
+fn cached_hosted_inside(proxy: &Proxy, shared: &Shared) -> Vec<Retained<UIScrollView>> {
+    let generation = restack_generation();
+    let frame = proxy.convertRect_toView(proxy.bounds(), None);
+    let frame = [
+        frame.origin.x.to_bits(),
+        frame.origin.y.to_bits(),
+        frame.size.width.to_bits(),
+        frame.size.height.to_bits(),
+    ];
+    if let Some(held) = shared.inner.borrow().as_ref() {
+        if held.generation == generation && held.frame == frame {
+            return held.views.iter().filter_map(ObjcWeak::load).collect();
+        }
+    }
+    let views = hosted_inside(proxy);
+    *shared.inner.borrow_mut() = Some(InnerScrollers {
+        generation,
+        frame,
+        views: views.iter().map(ObjcWeak::from_retained).collect(),
+    });
+    views
 }
 
 /// The hosted UIKit scroll views over this one's frame, such as a form's list among its content.

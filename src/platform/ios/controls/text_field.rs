@@ -7,12 +7,13 @@ use gpui::{App, SharedString, Style, Window, px, relative};
 use objc2::rc::{Retained, Weak};
 use objc2::{MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_core_foundation::CGRect;
-use objc2_foundation::{MainThreadMarker, NSObject, NSString};
+use objc2_foundation::{MainThreadMarker, NSObject, NSSet, NSString};
 use objc2_ui_kit::{
-    UIButton, UIButtonConfiguration, UIButtonConfigurationIndicator,
-    UIContentSizeCategoryAdjusting, UIControl, UIControlEvents, UIMenu, UIResponder,
-    UIReturnKeyType, UISearchTextField, UITextBorderStyle, UITextContentTypePassword, UITextField,
-    UITextFieldViewMode, UITextInput, UITextInputTraits, UIView,
+    NSObjectUIAccessibility, UIButton, UIButtonConfiguration, UIButtonConfigurationIndicator,
+    UIContentSizeCategoryAdjusting, UIControl, UIControlEvents, UIKeyboardHIDUsage, UIMenu,
+    UIPress, UIPressesEvent, UIResponder, UIReturnKeyType, UISearchTextField, UITextBorderStyle,
+    UITextContentTypePassword, UITextField, UITextFieldViewMode, UITextInput, UITextInputTraits,
+    UIView,
 };
 
 use crate::controls::text_field::*;
@@ -22,19 +23,20 @@ use crate::core::theme::SystemColor;
 use crate::core::value::hash_of;
 use crate::platform::ios::controls::menu::menu_elements;
 use crate::platform::ios::controls::{
-    measured, nsstring_is, symbol_image, sync_accessible_label, sync_enabled, with_width,
+    nsstring_is, symbol_image, sync_accessible_label, sync_enabled, with_width,
 };
 use crate::platform::ios::host::{
     Layer, NativeHost, NativeValue, Slot, Target, ValueKind, hosted_element, next_field,
 };
 use crate::platform::ios::plan::{TextStyle, min_touch_height};
-use crate::platform::ios::rules::combo_choices;
 use crate::platform::ios::system::tokens::{ui_font, ui_system_color};
-use crate::platform::ios::uikit::{fitting_size_keyed, send_forwarded};
+use crate::platform::ios::uikit::{fitting_size_keyed, guard, send_forwarded};
 
 const CHANGE_CHANNEL: u64 = 0;
 
 const SUBMIT_CHANNEL: u64 = 0x9e37_79b9_7f4a_7c15;
+
+const BEGAN_CHANNEL: u64 = 0x6265_6761_6e65_6469;
 
 thread_local! {
     /// Edits UIKit has reported that the app has not yet painted back, by slot key.
@@ -75,9 +77,14 @@ impl NativeTextField {
         ui_font(self.style(), self.font_size.map(px), None, false)
     }
 
+    /// In a form row a combo box is the row's value, as any field there is: no border, trailing.
+    fn drawn_borderless(&self) -> bool {
+        self.borderless || self.kind == Kind::Combo && crate::platform::ios::feedback::in_form_row()
+    }
+
     /// Bordered fields keep UIKit's own height; a borderless one is a row's whole touch area.
     fn min_height(&self) -> f32 {
-        if self.borderless {
+        if self.drawn_borderless() {
             min_touch_height(self.control_size)
         } else {
             0.
@@ -89,31 +96,16 @@ impl NativeElement for NativeTextField {
     type Host = NativeHost;
 
     fn layout(&self, _: &mut Window, _: &mut App) -> Style {
-        if self.is_choice() {
-            let style = measured(
-                "UIButton.choice",
-                (&self.text, self.control_size),
-                min_touch_height(self.control_size),
-                |mtm| {
-                    UIButton::buttonWithConfiguration_primaryAction(
-                        &self.choice_configuration(mtm),
-                        None,
-                    )
-                    .intrinsicContentSize()
-                },
-            );
-            return with_width(style, self.stretch.then(|| relative(1.).into()));
-        }
         let inputs = (
             self.kind.class(),
             self.control_size,
             self.font_size.map(f32::to_bits),
-            self.borderless,
+            self.drawn_borderless(),
         );
         let fitting = fitting_size_keyed(self.kind.class(), hash_of(inputs), |mtm| {
             let field = make(mtm, self.kind);
             field.setFont(Some(&self.font()));
-            field.setBorderStyle(border(self.borderless));
+            field.setBorderStyle(border(self.drawn_borderless()));
             field.setPlaceholder(Some(&NSString::from_str("Ag")));
             field.intrinsicContentSize()
         });
@@ -128,10 +120,6 @@ impl NativeElement for NativeTextField {
     }
 
     fn paint(&mut self, slot: Slot, window: &mut Window, _: &mut App) {
-        if self.is_choice() {
-            self.paint_choice(slot, window);
-            return;
-        }
         let key = slot.key;
         let kind = self.kind;
         let field: Retained<UITextField> = match kind {
@@ -162,22 +150,24 @@ impl NativeElement for NativeTextField {
                     field
                 })
                 .into_super(),
-            Kind::Plain | Kind::Combo => slot.place(Layer::Above, |mtm, target| {
-                let field = UITextField::new(mtm);
-                configure(&field, target, key);
-                field.setClearButtonMode(UITextFieldViewMode::WhileEditing);
-                field
-            }),
+            Kind::Plain | Kind::Combo => slot
+                .place(Layer::Above, |mtm, target| {
+                    let field = Field::new(mtm);
+                    configure(&field, target, key);
+                    field.setClearButtonMode(UITextFieldViewMode::WhileEditing);
+                    field
+                })
+                .into_super(),
         };
         if kind == Kind::Combo {
-            sync_items(&field, &self.items, &slot, window);
+            sync_items(&field, &self.items, &self.text, &slot, window);
         }
         let font = self.font();
         let font_changed = !field.font().is_some_and(|held| held == font);
         if font_changed {
             field.setFont(Some(&font));
         }
-        let wanted_border = border(self.borderless);
+        let wanted_border = border(self.drawn_borderless());
         if field.borderStyle() != wanted_border {
             field.setBorderStyle(wanted_border);
         }
@@ -185,7 +175,7 @@ impl NativeElement for NativeTextField {
         // shows a name; under the title at accessibility sizes it starts where the title does.
         let trailing = crate::platform::ios::feedback::form_row_placement()
             == Some(crate::platform::ios::form_layout::Placement::Trailing);
-        let alignment = if self.borderless && trailing {
+        let alignment = if self.drawn_borderless() && trailing {
             objc2_ui_kit::NSTextAlignment::Right
         } else {
             objc2_ui_kit::NSTextAlignment::Natural
@@ -246,81 +236,49 @@ impl NativeElement for NativeTextField {
 
 hosted_element!(NativeTextField);
 
-impl NativeTextField {
-    /// In a form row a combo box is Settings' pop-up: the value in secondary text with the
-    /// up and down chevrons, its items in a menu.
-    fn is_choice(&self) -> bool {
-        self.kind == Kind::Combo && crate::platform::ios::feedback::in_form_row()
-    }
-
-    fn choice_configuration(&self, mtm: MainThreadMarker) -> Retained<UIButtonConfiguration> {
-        let configuration = UIButtonConfiguration::plainButtonConfiguration(mtm);
-        configuration.setTitle(Some(&NSString::from_str(&self.text)));
-        configuration.setIndicator(UIButtonConfigurationIndicator::Popup);
-        configuration.setBaseForegroundColor(Some(&ui_system_color(SystemColor::SecondaryLabel)));
-        crate::platform::ios::controls::menu::flush_sides(&configuration);
-        configuration
-    }
-
-    fn paint_choice(&mut self, slot: Slot, window: &mut Window) {
-        let button = slot.place(Layer::Above, |mtm, _| {
-            let button = UIButton::buttonWithConfiguration_primaryAction(
-                &self.choice_configuration(mtm),
-                None,
-            );
-            button.setShowsMenuAsPrimaryAction(true);
-            button.setChangesSelectionAsPrimaryAction(true);
-            button
-        });
-        if let Some(placement) = crate::platform::ios::feedback::form_row_placement() {
-            crate::platform::ios::controls::menu::align_in_row(&button, placement);
-        }
-        if super::stale(window, &slot, &button, (&self.text, &self.items)) {
-            let mtm = MainThreadMarker::from(&*button);
-            button.setConfiguration(Some(&self.choice_configuration(mtm)));
-            let items: Vec<&str> = self.items.iter().map(SharedString::as_ref).collect();
-            let choices = combo_choices(&items, &self.text);
-            let mut entries: Vec<MenuEntry> = choices
-                .rows
-                .iter()
-                .enumerate()
-                .map(|(at, row)| MenuEntry::item(*row).checked(choices.checked == Some(at)))
-                .collect();
-            if choices.current_apart {
-                entries.insert(1, MenuEntry::Separator);
-            }
-            let texts: Rc<[String]> = entries
-                .iter()
-                .map(|entry| match entry {
-                    MenuEntry::Item { title, .. } => title.clone(),
-                    _ => String::new(),
-                })
-                .collect();
-            let send = slot.host.with_target(|target| target.sender(slot.key));
-            let pick: Rc<dyn Fn(usize)> = Rc::new(move |index| {
-                if let Some(text) = texts.get(index) {
-                    send(Box::new(NativeValue::Text(text.clone())) as Box<dyn Any>);
-                }
-            });
-            let children = menu_elements(mtm, &entries, 0, &pick);
-            button.setMenu(Some(&UIMenu::menuWithChildren(&children, mtm)));
-        }
-        sync_enabled(&button, self.enabled);
-        sync_accessible_label(&button, self.accessible_label.as_ref(), "");
-        slot.on_change(ValueKind::Text, self.on_change.take());
-        let _ = (
-            self.on_submit.take(),
-            self.on_cancel.take(),
-            self.on_command.take(),
-        );
-    }
-}
-
 fn make(mtm: MainThreadMarker, kind: Kind) -> Retained<UITextField> {
     match kind {
         Kind::Search => UISearchTextField::new(mtm).into_super(),
         Kind::Secure => SecureField::new(mtm).into_super(),
-        Kind::Plain | Kind::Combo => UITextField::new(mtm),
+        Kind::Plain | Kind::Combo => Field::new(mtm).into_super(),
+    }
+}
+
+/// Escape on a hardware keyboard ends editing, as it does in UIKit's own forms.
+fn escape_ends_editing(field: &UITextField, presses: &NSSet<UIPress>) -> bool {
+    let mtm = MainThreadMarker::from(field);
+    let escape = presses.iter().any(|press| {
+        press
+            .key(mtm)
+            .is_some_and(|key| key.keyCode() == UIKeyboardHIDUsage::KeyboardEscape)
+    });
+    if escape && field.isFirstResponder() {
+        field.resignFirstResponder();
+    }
+    escape
+}
+
+define_class!(
+    #[unsafe(super(UITextField, UIControl, UIView, UIResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "NGField"]
+    struct Field;
+
+    impl Field {
+        #[unsafe(method(pressesBegan:withEvent:))]
+        fn presses_began(&self, presses: &NSSet<UIPress>, event: Option<&UIPressesEvent>) {
+            if !guard(|| escape_ends_editing(self, presses)) {
+                // SAFETY: the superclass implementation of the overridden method.
+                let _: () = unsafe { msg_send![super(self), pressesBegan: presses, withEvent: event] };
+            }
+        }
+    }
+);
+
+impl Field {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        // SAFETY: `initWithFrame:` is UITextField's designated initializer.
+        unsafe { msg_send![Self::alloc(mtm), initWithFrame: CGRect::default()] }
     }
 }
 
@@ -329,6 +287,16 @@ define_class!(
     #[thread_kind = MainThreadOnly]
     #[name = "NGSecureField"]
     struct SecureField;
+
+    impl SecureField {
+        #[unsafe(method(pressesBegan:withEvent:))]
+        fn presses_began(&self, presses: &NSSet<UIPress>, event: Option<&UIPressesEvent>) {
+            if !guard(|| escape_ends_editing(self, presses)) {
+                // SAFETY: the superclass implementation of the overridden method.
+                let _: () = unsafe { msg_send![super(self), pressesBegan: presses, withEvent: event] };
+            }
+        }
+    }
 );
 
 impl SecureField {
@@ -355,20 +323,32 @@ fn configure(field: &UITextField, target: &Target, key: u64) {
     let changed = target.action_with(mtm, CHANGE_CHANNEL, move |_| add_pending(key, 1));
     field.addAction_forControlEvents(&changed, UIControlEvents::EditingChanged);
     let submitted = target.action_with(mtm, SUBMIT_CHANNEL, |view: &UIView| {
-        match next_field(view) {
-            Some(next) => {
-                next.becomeFirstResponder();
-            }
-            None => {
-                view.resignFirstResponder();
-            }
+        // A field that has gone from the screen cannot take the keyboard: Return then ends
+        // editing, as it does at the last field.
+        let moved = next_field(view)
+            .filter(|next| next.window().is_some() && !next.isHidden())
+            .is_some_and(|next| next.becomeFirstResponder());
+        if !moved {
+            view.resignFirstResponder();
         }
     });
     field.addAction_forControlEvents(&submitted, UIControlEvents::PrimaryActionTriggered);
+    let began = target.action_with(mtm, BEGAN_CHANNEL, |view: &UIView| {
+        crate::platform::ios::uikit::reveal(view);
+    });
+    field.addAction_forControlEvents(&began, UIControlEvents::EditingDidBegin);
 }
 
-/// A combo box's list: a chevron at the field's end whose menu fills the field.
-fn sync_items(field: &UITextField, items: &[SharedString], slot: &Slot, window: &mut Window) {
+/// A combo box's list: a chevron after the field whose menu fills it, checking the item it
+/// holds. In a form row it is the pop-up indicator a menu value wears, as iOS pairs a typed
+/// value with a menu.
+fn sync_items(
+    field: &UITextField,
+    items: &[SharedString],
+    text: &str,
+    slot: &Slot,
+    window: &mut Window,
+) {
     let mtm = MainThreadMarker::from(field);
     let button = match field
         .rightView()
@@ -376,10 +356,24 @@ fn sync_items(field: &UITextField, items: &[SharedString], slot: &Slot, window: 
     {
         Some(button) => button,
         None => {
+            let in_row = crate::platform::ios::feedback::in_form_row();
             let configuration = UIButtonConfiguration::plainButtonConfiguration(mtm);
-            configuration.setImage(symbol_image("chevron.down", TextStyle::Footnote).as_deref());
+            if in_row {
+                configuration.setIndicator(UIButtonConfigurationIndicator::Popup);
+                configuration
+                    .setBaseForegroundColor(Some(&ui_system_color(SystemColor::SecondaryLabel)));
+                let mut insets = configuration.contentInsets();
+                insets.leading = 4.;
+                insets.trailing = 0.;
+                configuration.setContentInsets(insets);
+            } else {
+                configuration
+                    .setImage(symbol_image("chevron.down", TextStyle::Footnote).as_deref());
+            }
             let button = UIButton::buttonWithConfiguration_primaryAction(&configuration, None);
             button.setShowsMenuAsPrimaryAction(true);
+            let view: &UIView = &button;
+            view.setAccessibilityLabel(Some(&NSString::from_str("Choices")), mtm);
             // Its own size: left unsized, the field stretches the symbol to its height.
             button.sizeToFit();
             field.setRightView(Some(&button));
@@ -387,12 +381,12 @@ fn sync_items(field: &UITextField, items: &[SharedString], slot: &Slot, window: 
             button
         }
     };
-    if !super::stale(window, slot, &button, items) {
+    if !super::stale(window, slot, &button, (items, text)) {
         return;
     }
     let entries: Vec<MenuEntry> = items
         .iter()
-        .map(|item| MenuEntry::item(item.to_string()))
+        .map(|item| MenuEntry::item(item.to_string()).checked(item.as_ref() == text))
         .collect();
     let texts: Rc<[SharedString]> = items.into();
     let send = slot.host.with_target(|target| target.sender(slot.key));

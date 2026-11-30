@@ -152,6 +152,8 @@ pub fn wire(control: &UIControl, target: &Target, key: u64, events: UIControlEve
 }
 
 thread_local! {
+    /// Bumped whenever a hosted view is added, removed, restacked, shown or hidden.
+    static RESTACKS: Cell<u64> = const { Cell::new(0) };
     /// Where hosted views go instead of over GPUI's view, while [`NativeHost::within`] runs.
     static PARENT: RefCell<Option<(Retained<UIView>, gpui::Point<Pixels>)>> =
         const { RefCell::new(None) };
@@ -166,6 +168,12 @@ const NEXT_PRUNE_AT: usize = 512;
 
 fn address(view: &UIView) -> usize {
     ptr::from_ref(view) as usize
+}
+
+/// Changes whenever the set or stacking of hosted views does, so a scan of them can be kept
+/// until then.
+pub(crate) fn restack_generation() -> u64 {
+    RESTACKS.get()
 }
 
 /// The field Return moves to from `view`, if focus order puts one next.
@@ -191,6 +199,9 @@ pub struct UIKitSurface {
     last_move: Cell<Option<Instant>>,
 }
 
+/// At or below this a hosted view is invisible, and VoiceOver skips it.
+const VISIBLE_ALPHA: f64 = 0.01;
+
 /// Moves closer together than this are one burst, such as views following a scroll.
 const MOVE_BURST: Duration = Duration::from_millis(50);
 
@@ -199,6 +210,15 @@ impl UIKitSurface {
     fn changed(&self) {
         if let Some(native) = &self.native {
             native.sync_next_present();
+        }
+    }
+
+    /// The set of hosted views changed: one was added, removed, restacked, shown or hidden.
+    /// VoiceOver reads them again; frames that only move them never ask it to.
+    fn restacked(&self) {
+        RESTACKS.set(RESTACKS.get().wrapping_add(1));
+        if let Some(native) = &self.native {
+            native.hosted_views_changed();
         }
     }
 
@@ -283,7 +303,7 @@ impl Surface for UIKitSurface {
     }
 
     fn add(&self, parent: &Retained<UIView>, child: &Retained<UIView>) {
-        self.changed();
+        self.restacked();
         parent.addSubview(child);
     }
 
@@ -294,7 +314,7 @@ impl Surface for UIKitSurface {
         edge: Edge,
         sibling: Option<&Retained<UIView>>,
     ) {
-        self.changed();
+        self.restacked();
         match (edge, sibling) {
             (Edge::Above, Some(sibling)) => parent.insertSubview_aboveSubview(child, sibling),
             (Edge::Below, Some(sibling)) => parent.insertSubview_belowSubview(child, sibling),
@@ -313,19 +333,25 @@ impl Surface for UIKitSurface {
     }
 
     fn remove(&self, view: &Retained<UIView>) {
-        self.changed();
+        self.restacked();
         view.removeFromSuperview();
     }
 
     fn set_frame(&self, view: &Retained<UIView>, frame: Bounds<Pixels>) {
         let rect = to_rect(frame);
-        if view.frame().size == rect.size {
+        let moved = view.frame().size == rect.size;
+        if moved {
             self.moved();
         } else {
             self.changed();
         }
         view.setFrame(rect);
-        let clip = if view.isKindOfClass(Container::class()) {
+        let container = view.isKindOfClass(Container::class());
+        // A clip that only moved still holds its control as it did: as rows follow a scroll.
+        if moved && container {
+            return;
+        }
+        let clip = if container {
             Some(view.clone())
         } else {
             view.superview()
@@ -337,13 +363,22 @@ impl Surface for UIKitSurface {
     }
 
     fn set_hidden(&self, view: &Retained<UIView>, hidden: bool) {
-        self.changed();
+        self.restacked();
+        // A hidden field keeps the keyboard unless it gives up first responder.
+        if hidden {
+            view.endEditing(true);
+        }
         view.setHidden(hidden);
     }
 
     fn set_alpha(&self, view: &Retained<UIView>, alpha: f32) {
-        self.changed();
-        view.setAlpha(alpha.into());
+        let alpha = f64::from(alpha);
+        if (view.alpha() <= VISIBLE_ALPHA) != (alpha <= VISIBLE_ALPHA) {
+            self.restacked();
+        } else {
+            self.changed();
+        }
+        view.setAlpha(alpha);
     }
 
     /// UIKit has no key-view loop: the order is kept for Return to walk through fields.

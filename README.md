@@ -12,6 +12,16 @@ Native controls, chrome and menus for GPUI apps on macOS, iOS, Windows and Linux
 GPUI owns layout and state. Each platform owns what it can: pixels, input, accessibility and motion.
 
 <picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/macos-dark.png">
+  <img alt="Gallery on macOS" src="docs/screenshots/macos-light.png">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ios-dark.png">
+  <img alt="Gallery on iPhone" src="docs/screenshots/ios-light.png">
+</picture>
+
+<picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/windows-dark.png">
   <img alt="Gallery on Windows" src="docs/screenshots/windows-light.png">
 </picture>
@@ -20,8 +30,6 @@ GPUI owns layout and state. Each platform owns what it can: pixels, input, acces
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/linux-dark.png">
   <img alt="Gallery on Linux" src="docs/screenshots/linux-light.png">
 </picture>
-
-macOS screenshots are pending: this revision was not run on a Mac. iOS screenshots will be `docs/screenshots/ios-light.png` and `ios-dark.png`.
 
 ## Quick start
 

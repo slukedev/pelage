@@ -2,7 +2,8 @@
 //! GPUI view, and a hosted, touch-transparent region view for every element with a menu. The
 //! system lifts a snapshot of the region and shows the native `UIMenu` beside it.
 
-use std::cell::RefCell;
+use std::any::Any;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ptr::NonNull;
 use std::rc::Rc;
@@ -22,22 +23,29 @@ use objc2_ui_kit::{
 };
 
 use crate::core::menu::MenuEntry;
+use crate::core::value::hash_of;
 use crate::platform::ios::controls::menu::{Pick, menu_elements};
 use crate::platform::ios::host::{Layer, NativeHost};
 use crate::platform::ios::uikit::{gpui_view, guard};
 
 /// What a region's menu shows and whom it tells.
-pub(crate) struct RegionMenu {
-    pub entries: Vec<MenuEntry>,
-    pub pick: Pick,
-    pub closed: Option<Rc<dyn Fn()>>,
+struct RegionMenu {
+    entries: Vec<MenuEntry>,
+    pick: Pick,
+    closed: Rc<dyn Fn()>,
 }
 
-/// Marks `bounds` as opening `menu` on a long press; `key` is the element's host key.
+/// Xored into an element's host key: the channel its menu reports closing on.
+pub(crate) const CLOSE_CHANNEL: u64 = 0x6c6f_7365_636c_6f73;
+
+/// Marks `bounds` as opening a menu of `entries` on a long press; `key` is the element's host
+/// key. A pick is sent to the handler under `key`, closing to the one under
+/// `key ^ CLOSE_CHANNEL`. The menu is rebuilt only when its entries change: a region that
+/// follows a scroll only moves.
 pub(crate) fn region(
     key: u64,
     bounds: Bounds<Pixels>,
-    menu: RegionMenu,
+    entries: Vec<MenuEntry>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -45,7 +53,21 @@ pub(crate) fn region(
     let host = NativeHost::get(window, cx);
     let mask = window.content_mask().bounds;
     let view = host.place(key, Layer::Above, bounds, mask, |mtm, _| Region::new(mtm));
-    view.ivars().menu.replace(Some(Rc::new(menu)));
+    let wanted = hash_of(&entries);
+    let ivars = view.ivars();
+    if ivars.menu.borrow().is_some() && ivars.entries.get() == wanted {
+        return;
+    }
+    ivars.entries.set(wanted);
+    let (send, close) =
+        host.with_target(|target| (target.sender(key), target.sender(key ^ CLOSE_CHANNEL)));
+    let pick: Pick = Rc::new(move |index| send(Box::new(index) as Box<dyn Any>));
+    let closed: Rc<dyn Fn()> = Rc::new(move || close(Box::new(()) as Box<dyn Any>));
+    ivars.menu.replace(Some(Rc::new(RegionMenu {
+        entries,
+        pick,
+        closed,
+    })));
 }
 
 /// A GPUI view's interaction delegate, which the interaction holds only weakly.
@@ -100,6 +122,8 @@ fn install(window: &Window) {
 
 struct RegionIvars {
     menu: RefCell<Option<Rc<RegionMenu>>>,
+    /// The hash of the entries `menu` was built from.
+    entries: Cell<u64>,
 }
 
 define_class!(
@@ -121,6 +145,7 @@ impl Region {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(RegionIvars {
             menu: RefCell::new(None),
+            entries: Cell::new(0),
         });
         // SAFETY: `initWithFrame:` is UIView's designated initializer.
         unsafe { msg_send![super(this), initWithFrame: CGRect::ZERO] }
@@ -206,7 +231,7 @@ define_class!(
                 let region = self.ivars().open.take().and_then(|weak| weak.load());
                 let closed = region
                     .and_then(|region| region.ivars().menu.borrow().clone())
-                    .and_then(|menu| menu.closed.clone());
+                    .map(|menu| menu.closed.clone());
                 if let Some(closed) = closed {
                     closed();
                 }

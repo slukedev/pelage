@@ -79,6 +79,24 @@ pub fn to_rect(bounds: Bounds<Pixels>) -> CGRect {
     )
 }
 
+/// Scrolls the scroll view `view` is in until `view` shows above the keyboard, with UIKit's
+/// own margin around it.
+pub(crate) fn reveal(view: &UIView) {
+    let mut parent = view.superview();
+    while let Some(at) = parent {
+        if let Some(scroller) = at.downcast_ref::<objc2_ui_kit::UIScrollView>() {
+            let mut rect = view.convertRect_toView(view.bounds(), Some(scroller));
+            rect.origin.y -= REVEAL_MARGIN;
+            rect.size.height += 2. * REVEAL_MARGIN;
+            scroller.scrollRectToVisible_animated(rect, true);
+            return;
+        }
+        parent = at.superview();
+    }
+}
+
+const REVEAL_MARGIN: f64 = 8.;
+
 /// Ends editing in hosted fields so a touch on GPUI's content takes the keyboard away from them.
 pub fn focus_gpui(window: &Window) {
     let view = gpui_view(window);

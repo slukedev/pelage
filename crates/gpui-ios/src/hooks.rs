@@ -147,15 +147,24 @@ impl NativeWindow {
         Some(self.open()?.insets())
     }
 
-    /// Marks the frame being painted as one that moved, added, removed, showed or hid hosted
-    /// UIKit views. That frame's drawable is presented inside the CATransaction carrying the
-    /// UIKit changes (`presentsWithTransaction`), so GPUI content and the views over it land on
-    /// the same refresh. Other frames present straight from the GPU without waiting on the main
-    /// thread. Call it from paint, where the views are committed; it costs one flag. It also lets
-    /// VoiceOver know when the set of hosted views it can reach changed.
+    /// Marks the frame being painted as one that moved or resized hosted UIKit views. That
+    /// frame's drawable is presented inside the CATransaction carrying the UIKit changes
+    /// (`presentsWithTransaction`), so GPUI content and the views over it land on the same
+    /// refresh. Other frames present straight from the GPU without waiting on the main thread.
+    /// Call it from paint, where the views are committed; it costs one flag.
     pub fn sync_next_present(&self) {
         if let Some(window) = self.open() {
             window.sync_next_present();
+        }
+    }
+
+    /// Marks the frame being painted as one that added, removed, restacked, showed or hid hosted
+    /// UIKit views: it presents as [`Self::sync_next_present`] does, and VoiceOver reads the
+    /// hosted views again after it. Frames that only move views should not call it, so
+    /// following a scroll never makes VoiceOver walk the view tree. It costs one flag.
+    pub fn hosted_views_changed(&self) {
+        if let Some(window) = self.open() {
+            window.hosted_views_changed();
         }
     }
 

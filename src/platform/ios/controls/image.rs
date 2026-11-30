@@ -15,7 +15,7 @@ use objc2_ui_kit::{
 
 use crate::controls::image::*;
 use crate::core::element::NativeElement;
-use crate::core::value::Symbol;
+use crate::core::value::{Symbol, hash_of};
 use crate::platform::ios::controls::snap_origin;
 use crate::platform::ios::host::{Layer, NativeHost, Slot, hosted_element};
 use crate::platform::ios::plan::TextStyle;
@@ -27,24 +27,41 @@ const RASTERS_KEPT: usize = 256;
 
 thread_local! {
     static RASTERS: RefCell<HashMap<ImageId, Retained<UIImage>>> = RefCell::new(HashMap::new());
-    /// By key and Dynamic Type generation: a symbol's size follows the text size.
-    static SYMBOLS: RefCell<HashMap<(SymbolKey, u64), Option<Retained<UIImage>>>> =
-        RefCell::new(HashMap::new());
+    /// By the hash of key and Dynamic Type generation: a symbol's size follows the text size.
+    static SYMBOLS: RefCell<(u64, HashMap<u64, Option<Retained<UIImage>>>)> =
+        RefCell::new((0, HashMap::new()));
 }
 
 impl NativeImage {
+    /// What the view shows: its source, its tint and the text size a symbol follows.
+    fn fingerprint(&self) -> u64 {
+        let source = match &self.source {
+            Source::Named(name) => hash_of((0u8, name)),
+            Source::Symbol(key) => hash_of((1u8, key)),
+            Source::Raster(raster) => hash_of((2u8, raster.image.id)),
+        };
+        let tint = match self.tint {
+            Tint::System(color) => hash_of((0u8, color)),
+            Tint::Fixed(color) => {
+                hash_of((1u8, [color.h, color.s, color.l, color.a].map(f32::to_bits)))
+            }
+            Tint::Untinted => hash_of(2u8),
+        };
+        hash_of((source, tint, fitting_generation()))
+    }
+
     fn image(&self) -> Option<Retained<UIImage>> {
         match &self.source {
             Source::Named(name) => UIImage::imageNamed(&NSString::from_str(name)),
-            Source::Symbol(key) => SYMBOLS.with_borrow_mut(|kept| {
+            Source::Symbol(key) => SYMBOLS.with_borrow_mut(|(at, kept)| {
                 let generation = fitting_generation();
-                if let Some(hit) = kept.get(&(key.clone(), generation)) {
-                    return hit.clone();
+                if *at != generation {
+                    kept.clear();
+                    *at = generation;
                 }
-                kept.retain(|(_, at), _| *at == generation);
-                let image = configured_symbol(key);
-                kept.insert((key.clone(), generation), image.clone());
-                image
+                kept.entry(hash_of(key))
+                    .or_insert_with(|| configured_symbol(key))
+                    .clone()
             }),
             Source::Raster(raster) => RASTERS.with_borrow_mut(|kept| {
                 if let Some(hit) = kept.get(&raster.image.id) {
@@ -82,6 +99,10 @@ impl NativeElement for NativeImage {
     fn paint(&mut self, mut slot: Slot, window: &mut Window, _: &mut App) {
         snap_origin(&mut slot, window.scale_factor());
         let view = slot.place(Layer::Above, |mtm, _| Glyph::new(mtm));
+        // A row that only moved, as rows do in a scroll, leaves its image and tint alone.
+        if !super::stale(window, &slot, &view, self.fingerprint()) {
+            return;
+        }
         let image = self.image();
         if view.image() != image {
             view.setImage(image.as_deref());

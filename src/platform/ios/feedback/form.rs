@@ -13,35 +13,39 @@
 //! and the content there, at the cell's live frame. While such a row is on screen the list draws
 //! GPUI inside its own scroll callbacks, so the drawing moves in the same transaction as the cell.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
 
 use block2::RcBlock;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AsyncWindowContext, AvailableSpace, Bounds, ContentMask, Element, ElementId,
     GlobalElementId, Hsla, InspectorElementId, InteractiveElement, IntoElement, LayoutId,
     ParentElement, Pixels, Point, SharedString, Style, Styled, Window, div, fill, px, relative,
     size,
 };
-use objc2::rc::{Allocated, Retained};
+use objc2::rc::{Allocated, Retained, Weak as ObjcWeak};
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
-use objc2::{ClassType, DefinedClass, MainThreadOnly, define_class, msg_send};
+use objc2::{ClassType, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{MainThreadMarker, NSArray, NSIndexPath, NSObject, NSString};
 use objc2_ui_kit::{
     NSDiffableDataSourceSnapshot, NSDirectionalEdgeInsets, NSIndexPathUIKitAdditions,
-    UICellAccessory, UICellAccessoryCustomView, UICellAccessoryDisclosureIndicator,
-    UICellAccessoryPlacement, UICollectionElementKindSectionFooter,
+    NSObjectUIAccessibility, UIAccessibilityExpandedStatus, UICellAccessory,
+    UICellAccessoryCustomView, UICellAccessoryDisclosureIndicator,
+    UICellAccessoryOutlineDisclosure, UICellAccessoryOutlineDisclosureStyle,
+    UICellAccessoryPlacement, UICellConfigurationState, UICollectionElementKindSectionFooter,
     UICollectionElementKindSectionHeader, UICollectionLayoutListAppearance,
     UICollectionLayoutListConfiguration, UICollectionLayoutListFooterMode,
     UICollectionLayoutListHeaderMode, UICollectionReusableView, UICollectionView,
     UICollectionViewCell, UICollectionViewCompositionalLayout, UICollectionViewDelegate,
     UICollectionViewDiffableDataSource, UICollectionViewLayoutAttributes, UICollectionViewListCell,
-    UIColor, UIContentSizeCategoryIsAccessibilityCategory, UIImage, UIListContentConfiguration,
-    UIResponder, UIScrollView, UIScrollViewDelegate, UITraitCollection, UITraitEnvironment,
-    UIUserInterfaceLayoutDirection, UIView,
+    UIColor, UIContentSizeCategoryIsAccessibilityCategory, UIGestureRecognizer,
+    UIGestureRecognizerDelegate, UIImage, UIListContentConfiguration, UIResponder, UIScrollView,
+    UIScrollViewDelegate, UITapGestureRecognizer, UITextField, UITraitCollection,
+    UITraitEnvironment, UIUserInterfaceLayoutDirection, UIView,
 };
 
 use crate::controls::form::{Disclosure, FormRow, FormSection, NativeForm, RowHandler, RowKind};
@@ -94,6 +98,8 @@ struct Row {
     enabled: bool,
     depth: usize,
     disclosure: bool,
+    /// An expander's state, which its outline disclosure shows.
+    expanded: Option<bool>,
     activate: Option<Activate>,
 }
 
@@ -116,6 +122,7 @@ impl Row {
             self.enabled,
             self.depth,
             self.disclosure,
+            self.expanded,
             self.activate.is_some(),
             control.map(|laid| {
                 (
@@ -301,6 +308,7 @@ fn flatten(
     let mut control: Option<AnyElement> = None;
     let mut activate: Option<Activate> = None;
     let mut disclosure = false;
+    let mut outline = None;
     let mut disclosed = Vec::new();
     match kind {
         RowKind::Plain {
@@ -365,7 +373,7 @@ fn flatten(
             if state.open {
                 disclosed = rows;
             }
-            disclosure = true;
+            outline = Some(state.open);
             activate = Some(Rc::new(move |window, cx| {
                 let open = state.toggle(cx);
                 if let Some(handler) = &on_expand {
@@ -388,12 +396,17 @@ fn flatten(
         controls.push(Control {
             key: key.clone(),
             // Laid out across the row's room: a control of its own size keeps it, anything else
-            // (a field, a composed row) takes the room. The cell then places what it took.
+            // (a field, a composed row) takes the room, except under a stacked title, where a
+            // composed row hugs its content from the leading edge. The cell then places what
+            // it took.
             element: div()
                 .id(ElementId::Name(key.clone().into()))
                 .w_full()
                 .flex()
                 .flex_col()
+                .when(placement == Placement::Stacked, |column| {
+                    column.items_start()
+                })
                 .child(Extent {
                     child: element,
                     bounds: extent.clone(),
@@ -419,6 +432,7 @@ fn flatten(
             enabled,
             depth,
             disclosure,
+            expanded: outline,
             activate: activate.filter(|_| enabled),
         },
     ));
@@ -643,6 +657,11 @@ impl Element for FormList {
         let list = host.place(element_key(id), Layer::Above, bounds, mask, |mtm, _| {
             List::new(mtm)
         });
+        list.sync_keyboard(crate::core::scroll::keyboard_inset(
+            bounds.intersect(&mask).bottom().to_f64(),
+            window.fully_visible_bounds().bottom().to_f64(),
+            list.safeAreaInsets().bottom,
+        ));
         if let Some(id) = id {
             let top = bounds.origin.y;
             let moved = window.with_element_state::<Held, _>(id, |held, _| {
@@ -737,7 +756,9 @@ impl Element for FormList {
                 }
                 // GPUI cannot draw past the mask around the list (a scroll's safe area): there
                 // the cell keeps its own fill.
-                let drawable = hole.intersect(&window.content_mask().bounds);
+                let drawable = hole
+                    .intersect(&window.content_mask().bounds)
+                    .intersect(&window.fully_visible_bounds());
                 cut_hole(&container, drawable, &gpui_view(window));
                 drew_any = true;
                 ContentMask { bounds: hole }
@@ -861,6 +882,71 @@ struct ListIvars {
     metrics: Rc<Metrics>,
     source: RefCell<Option<Retained<UICollectionViewDiffableDataSource<NSString, NSString>>>>,
     clear: Cell<bool>,
+    tap: OnceCell<Retained<TapAway>>,
+}
+
+define_class!(
+    /// A tap in the list outside the field being edited ends editing, as a tap on another row
+    /// or a control does in Settings. It watches alongside every other gesture and cancels none.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "NGFormTapAway"]
+    #[ivars = ObjcWeak<UIView>]
+    struct TapAway;
+
+    unsafe impl NSObjectProtocol for TapAway {}
+
+    unsafe impl UIGestureRecognizerDelegate for TapAway {
+        #[unsafe(method(gestureRecognizer:shouldRecognizeSimultaneouslyWithGestureRecognizer:))]
+        fn simultaneous(&self, _: &UIGestureRecognizer, _: &UIGestureRecognizer) -> bool {
+            true
+        }
+    }
+
+    impl TapAway {
+        #[unsafe(method(tapped:))]
+        fn tapped(&self, gesture: &UIGestureRecognizer) {
+            guard(|| {
+                let Some(list) = self.ivars().load() else {
+                    return;
+                };
+                let point = gesture.locationInView(Some(&list));
+                let mut hit = list.hitTest_withEvent(point, None);
+                while let Some(view) = hit {
+                    if view.isKindOfClass(UITextField::class()) {
+                        return;
+                    }
+                    if std::ptr::eq(&*view, &*list) {
+                        break;
+                    }
+                    hit = view.superview();
+                }
+                list.endEditing(true);
+            })
+        }
+    }
+);
+
+impl TapAway {
+    fn install(list: &UIView) -> Retained<Self> {
+        let mtm = MainThreadMarker::from(list);
+        let this =
+            Self::alloc(mtm).set_ivars(ObjcWeak::from_retained(&objc2::Message::retain(list)));
+        // SAFETY: NSObject's `init`.
+        let this: Retained<Self> = unsafe { msg_send![super(this), init] };
+        // SAFETY: the target answers `tapped:`, and the list keeps it alive in its ivars.
+        let tap = unsafe {
+            UITapGestureRecognizer::initWithTarget_action(
+                UITapGestureRecognizer::alloc(mtm),
+                Some(&this),
+                Some(sel!(tapped:)),
+            )
+        };
+        tap.setCancelsTouchesInView(false);
+        tap.setDelegate(Some(ProtocolObject::from_ref(&*this)));
+        list.addGestureRecognizer(&tap);
+        this
+    }
 }
 
 define_class!(
@@ -919,6 +1005,26 @@ const HEADER: &str = "header";
 const FOOTER: &str = "footer";
 
 impl List {
+    /// Keeps the rows clear of the keyboard, as a list in a view controller is kept: the
+    /// keyboard's overlap is added under the content, and a field being edited scrolls up over
+    /// it as the keyboard rises.
+    fn sync_keyboard(&self, keyboard: f64) {
+        let mut inset = self.contentInset();
+        if (inset.bottom - keyboard).abs() < 0.5 {
+            return;
+        }
+        let rising = keyboard > inset.bottom;
+        inset.bottom = keyboard;
+        self.setContentInset(inset);
+        let mut indicator = self.verticalScrollIndicatorInsets();
+        indicator.bottom = keyboard;
+        self.setVerticalScrollIndicatorInsets(indicator);
+        if rising {
+            if let Some(field) = editing_in(self) {
+                crate::platform::ios::uikit::reveal(&field);
+            }
+        }
+    }
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let configuration = UICollectionLayoutListConfiguration::initWithAppearance(
             UICollectionLayoutListConfiguration::alloc(mtm),
@@ -935,6 +1041,7 @@ impl List {
             metrics: Rc::new(Metrics::default()),
             source: RefCell::new(None),
             clear: Cell::new(false),
+            tap: OnceCell::new(),
         });
         // SAFETY: UICollectionView's designated initializer, with a list layout.
         let this: Retained<Self> = unsafe {
@@ -971,6 +1078,7 @@ impl List {
         this.setKeyboardDismissMode(objc2_ui_kit::UIScrollViewKeyboardDismissMode::Interactive);
         // SAFETY: the list is its own delegate and outlives being one.
         unsafe { this.setDelegate(Some(ProtocolObject::from_ref(&*this))) };
+        let _ = this.ivars().tap.set(TapAway::install(&this));
 
         let model = Rc::downgrade(&this.ivars().model);
         let metrics = Rc::downgrade(&this.ivars().metrics);
@@ -1249,6 +1357,9 @@ struct CellIvars {
     hosted: RefCell<Option<Hosted>>,
     /// The card's fill around a GPUI-drawn control, while the row has one.
     fill: RefCell<Option<Retained<UIView>>>,
+    /// An expander row's state, reported in the cell's configuration state so its outline
+    /// disclosure points down while open.
+    expanded: Cell<Option<bool>>,
 }
 
 define_class!(
@@ -1273,6 +1384,17 @@ define_class!(
             let this = this.set_ivars(CellIvars::default());
             // SAFETY: UICollectionViewCell's designated initializer, with UIKit's own frame.
             unsafe { msg_send![super(this), initWithFrame: frame] }
+        }
+
+        #[unsafe(method_id(configurationState))]
+        fn configuration_state(&self) -> Retained<UICellConfigurationState> {
+            // SAFETY: UIKit's own state for the cell, which overrides may add to.
+            let state: Retained<UICellConfigurationState> =
+                unsafe { msg_send![super(self), configurationState] };
+            if let Some(expanded) = self.ivars().expanded.get() {
+                state.setExpanded(expanded);
+            }
+            state
         }
 
         #[unsafe(method(layoutSubviews))]
@@ -1416,6 +1538,24 @@ impl FormCell {
     }
 }
 
+/// The view being edited among the list's visible rows.
+fn editing_in(list: &List) -> Option<Retained<UIView>> {
+    fn find(view: &UIView, depth: usize) -> Option<Retained<UIView>> {
+        if view.isFirstResponder() {
+            return Some(objc2::Message::retain(view));
+        }
+        if depth == 0 {
+            return None;
+        }
+        view.subviews()
+            .iter()
+            .find_map(|child| find(&child, depth - 1))
+    }
+    list.visibleCells()
+        .iter()
+        .find_map(|cell| find(&cell.contentView(), 4))
+}
+
 fn configure_row(cell: &FormCell, model: &Model, id: &str, metrics: &Weak<Metrics>) {
     let mtm = MainThreadMarker::from(cell);
     let Some(row) = model.rows.get(id) else {
@@ -1483,7 +1623,50 @@ fn configure_row(cell: &FormCell, model: &Model, id: &str, metrics: &Weak<Metric
             )),
         ));
     }
+    let was = cell.ivars().expanded.replace(row.expanded);
+    if let Some(open) = row.expanded {
+        accessories.push(outline_disclosure(
+            mtm,
+            row.activate.clone(),
+            model.cx.clone(),
+        ));
+        let view: &UIView = cell;
+        view.setAccessibilityExpandedStatus(
+            if open {
+                UIAccessibilityExpandedStatus::Expanded
+            } else {
+                UIAccessibilityExpandedStatus::Collapsed
+            },
+            mtm,
+        );
+    } else if was.is_some() {
+        let view: &UIView = cell;
+        view.setAccessibilityExpandedStatus(UIAccessibilityExpandedStatus::Unsupported, mtm);
+    }
     cell.setAccessories(&NSArray::from_retained_slice(&accessories));
+    if was != row.expanded {
+        cell.setNeedsUpdateConfiguration();
+    }
+}
+
+/// UIKit's outline chevron, which points down while its cell's state is expanded. A tap on it
+/// opens or closes the row, as a tap on the row does.
+fn outline_disclosure(
+    mtm: MainThreadMarker,
+    activate: Option<Activate>,
+    cx: Option<AsyncWindowContext>,
+) -> Retained<UICellAccessory> {
+    let accessory = UICellAccessoryOutlineDisclosure::new(mtm);
+    accessory.setStyle(UICellAccessoryOutlineDisclosureStyle::Cell);
+    let handler = RcBlock::new(move || {
+        guard(|| {
+            if let (Some(activate), Some(cx)) = (activate.clone(), cx.as_ref()) {
+                defer(cx, move |window, cx| activate(window, cx));
+            }
+        })
+    });
+    accessory.setActionHandler(Some(&handler));
+    Retained::into_super(accessory)
 }
 
 fn custom_accessory(container: &UIView) -> Retained<UICellAccessory> {

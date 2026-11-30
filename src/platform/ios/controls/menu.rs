@@ -401,27 +401,18 @@ impl NativeContextMenu {
             Some(build) => build(bounds.origin, window, cx),
             None => std::mem::take(&mut self.entries),
         };
-        let host = NativeHost::get(window, cx);
         let key = element_key(Some(id));
-        let send = host.with_target(|target| target.sender(key));
-        let pick: Pick = Rc::new(move |index| send(Box::new(index) as Box<dyn Any>));
-        let async_cx = window.to_async(cx);
-        let closed = self.on_close.take().map(|handler| -> Rc<dyn Fn()> {
-            Rc::new(move || {
-                let handler = handler.clone();
-                crate::platform::ios::host::defer(&async_cx, move |window, cx| handler(window, cx));
-            })
-        });
-        crate::platform::ios::context_menu::region(
+        crate::platform::ios::context_menu::region(key, bounds, entries, window, cx);
+        let host = NativeHost::get(window, cx);
+        let closed = self
+            .on_close
+            .take()
+            .map(|handler| -> NativeDispatch { Rc::new(move |_, window, cx| handler(window, cx)) });
+        host.on_event_channel(
             key,
-            bounds,
-            crate::platform::ios::context_menu::RegionMenu {
-                entries,
-                pick,
-                closed,
-            },
-            window,
-            cx,
+            key ^ crate::platform::ios::context_menu::CLOSE_CHANNEL,
+            none_read(),
+            closed,
         );
         let picked = self.on_select.take().map(|handler| -> NativeDispatch {
             Rc::new(move |value, window, cx| {

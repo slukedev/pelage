@@ -51,23 +51,38 @@ impl NativeLabel {
 impl NativeElement for NativeLabel {
     type Host = NativeHost;
 
+    /// A label that wraps takes its container's width; one that does not is as wide as its
+    /// text, so a row it sits in can hug it, and shrinks below that to truncate.
     fn layout(&self, _: &mut Window, _: &mut App) -> Style {
-        let height = if self.wraps {
-            relative(1.).into()
-        } else {
-            let fitting = fitting_size_of("UILabel", self.size_key(), |mtm| {
-                let probe = Label::new(mtm);
-                // SAFETY: a plain setter on a label this function owns, on the main thread.
-                unsafe { probe.setFont(Some(&self.font())) };
-                probe.setText(Some(&NSString::from_str("Ag")));
-                probe.sizeThatFits(CGSize::new(f64::MAX, f64::MAX))
-            });
-            px(fitting.height.ceil() as f32).into()
-        };
-        Style {
-            size: size(relative(1.).into(), height),
-            ..Default::default()
+        if self.wraps {
+            return Style {
+                size: size(relative(1.).into(), relative(1.).into()),
+                ..Default::default()
+            };
         }
+        let fitting = fitting_size_of("UILabel", (self.size_key(), &self.text), |mtm| {
+            let probe = Label::new(mtm);
+            // SAFETY: a plain setter on a label this function owns, on the main thread.
+            unsafe { probe.setFont(Some(&self.font())) };
+            probe.setText(Some(&NSString::from_str(if self.text.is_empty() {
+                "Ag"
+            } else {
+                &self.text
+            })));
+            probe.sizeThatFits(CGSize::new(f64::MAX, f64::MAX))
+        });
+        let width = if self.text.is_empty() {
+            0.
+        } else {
+            fitting.width.ceil() as f32
+        };
+        let mut style = Style {
+            size: size(px(width).into(), px(fitting.height.ceil() as f32).into()),
+            ..Default::default()
+        };
+        style.min_size.width = px(0.).into();
+        style.max_size.width = relative(1.).into();
+        style
     }
 
     fn paint(&mut self, slot: Slot, window: &mut Window, _: &mut App) {

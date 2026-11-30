@@ -286,7 +286,6 @@ pub(crate) struct Accessibility {
     /// The first full tree after activation replaces GPUI's placeholder: VoiceOver should start
     /// over on it.
     awaiting_first_tree: Cell<bool>,
-    hosted: Cell<u64>,
     /// The root's elements as last handed to UIKit, until something they depend on changes.
     root: RefCell<Option<Retained<NSArray<NSObject>>>>,
     last_query: Cell<Instant>,
@@ -301,7 +300,6 @@ impl Accessibility {
             tree: RefCell::new(None),
             elements: RefCell::new(HashMap::default()),
             awaiting_first_tree: Cell::new(false),
-            hosted: Cell::new(0),
             root: RefCell::new(None),
             last_query: Cell::new(Instant::now()),
             observers: RefCell::new(Vec::new()),
@@ -453,24 +451,16 @@ impl Accessibility {
         }
     }
 
-    /// After a frame that changed hosted UIKit views: posts a layout change if the set of them
-    /// VoiceOver can reach changed, so it finds a control that just appeared.
-    pub(crate) fn hosted_views_changed(&self, view: &UIView) {
+    /// After a frame that added, removed or restacked hosted UIKit views: the root's elements
+    /// are gathered again when VoiceOver next asks, and a layout change lets it find a control
+    /// that just appeared. The realizer reports these frames, so nothing walks the view tree here.
+    pub(crate) fn hosted_views_changed(&self) {
         if !self.is_active() {
             return;
         }
         self.invalidate_root();
-        let mut hasher = std::hash::DefaultHasher::new();
-        let mut hosted = Vec::new();
-        collect_hosted(view, &mut hosted);
-        for view in &hosted {
-            (Retained::as_ptr(view) as usize).hash(&mut hasher);
-        }
-        let signature = hasher.finish();
-        if self.hosted.replace(signature) != signature {
-            // SAFETY: reading an immutable UIKit constant.
-            post(unsafe { UIAccessibilityLayoutChangedNotification }, None);
-        }
+        // SAFETY: reading an immutable UIKit constant.
+        post(unsafe { UIAccessibilityLayoutChangedNotification }, None);
     }
 
     fn element(self: &Rc<Self>, id: NodeId, mtm: MainThreadMarker) -> Option<Retained<Element>> {

@@ -237,7 +237,7 @@ impl WindowState {
         if self.hosted_changed.replace(false) {
             let accessibility = self.accessibility.borrow().clone();
             if let Some(accessibility) = accessibility {
-                accessibility.hosted_views_changed(&self.view);
+                accessibility.hosted_views_changed();
             }
         }
         // Commits the drawable together with any UIKit changes made during the frame, so a
@@ -262,8 +262,14 @@ impl WindowState {
         }
     }
 
-    /// The realizer moved, added or removed hosted UIKit views in the frame being painted.
+    /// The realizer moved or resized hosted UIKit views in the frame being painted.
     pub(crate) fn sync_next_present(&self) {
+        self.sync_present.set(true);
+    }
+
+    /// The realizer added, removed, restacked, showed or hid hosted UIKit views in the frame
+    /// being painted.
+    pub(crate) fn hosted_views_changed(&self) {
         self.sync_present.set(true);
         self.hosted_changed.set(true);
     }
