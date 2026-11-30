@@ -9,7 +9,8 @@ use gpui::SharedString;
 pub enum ToastPriority {
     #[default]
     Normal,
-    /// Shown at once; the toast it displaces waits at the front of the queue.
+    /// Shown at once; the toast it displaces waits at the front of the queue with the time it
+    /// had left.
     High,
 }
 
@@ -30,9 +31,26 @@ pub struct Shown<T> {
     running: Option<Instant>,
 }
 
+/// The least a displaced toast shows for when it comes back, so it can still be read.
+const MIN_RESUMED: Duration = Duration::from_secs(1);
+
 impl<T> Shown<T> {
     pub fn deadline(&self) -> Option<Instant> {
         Some(self.running? + self.left?)
+    }
+
+    /// Its entry, timed for the time it had left.
+    fn resumed(self, now: Instant) -> Entry<T> {
+        let left = match (self.left, self.running) {
+            (Some(left), Some(since)) => {
+                Some(left.saturating_sub(now.saturating_duration_since(since)))
+            }
+            (left, _) => left,
+        };
+        Entry {
+            timeout: left.map(|left| left.max(MIN_RESUMED)),
+            ..self.entry
+        }
     }
 }
 
@@ -95,15 +113,37 @@ impl<T> ToastQueue<T> {
             (None, _) => self.show(entry, now),
             (Some(_), ToastPriority::High) => {
                 if let Some(displaced) = self.shown.take() {
-                    self.waiting.push_front(displaced.entry);
+                    self.trim(MAX_WAITING - 1);
+                    self.waiting.push_front(displaced.resumed(now));
                 }
                 self.show(entry, now);
             }
-            (Some(_), ToastPriority::Normal) => self.waiting.push_back(entry),
+            (Some(_), ToastPriority::Normal) => {
+                self.waiting.push_back(entry);
+                self.trim(MAX_WAITING);
+            }
         }
-        while self.waiting.len() > MAX_WAITING {
+    }
+
+    /// Drops the oldest waiting toasts down to `len`.
+    fn trim(&mut self, len: usize) {
+        while self.waiting.len() > len {
             self.waiting.pop_front();
         }
+    }
+
+    /// Dismisses toast `serial` if it is the one shown; whether it was. A leaving toast's
+    /// controls can still be clicked, and must not act twice.
+    pub fn dismiss_shown(&mut self, serial: u64, now: Instant) -> bool {
+        if self
+            .shown
+            .as_ref()
+            .is_none_or(|shown| shown.serial != serial)
+        {
+            return false;
+        }
+        self.dismiss(now);
+        true
     }
 
     /// The pointer over the toast stops its clock; leaving it resumes with the time it had left.
@@ -255,6 +295,49 @@ mod tests {
         assert_eq!(title(&queue), Some("urgent"));
         queue.dismiss(t0);
         assert_eq!(title(&queue), Some("a"));
+    }
+
+    #[test]
+    fn a_displaced_toast_survives_a_full_queue_with_its_time_left() {
+        let t0 = Instant::now();
+        let s = Duration::from_secs;
+        let mut queue = ToastQueue::default();
+        for i in 0..9 {
+            queue.push(entry(format!("t{i}"), Some(5), ToastPriority::Normal), t0);
+        }
+        assert_eq!(queue.waiting.len(), MAX_WAITING);
+        queue.push(entry("urgent", Some(5), ToastPriority::High), t0 + s(3));
+        assert_eq!(title(&queue), Some("urgent"));
+        assert_eq!(queue.waiting.len(), MAX_WAITING);
+        assert_eq!(queue.waiting.front().map(|e| e.title.as_ref()), Some("t0"));
+        assert_eq!(queue.waiting.get(1).map(|e| e.title.as_ref()), Some("t2"));
+        queue.dismiss(t0 + s(4));
+        assert_eq!(title(&queue), Some("t0"));
+        assert_eq!(queue.deadline(), Some(t0 + s(6)));
+    }
+
+    #[test]
+    fn a_nearly_spent_toast_comes_back_long_enough_to_read() {
+        let t0 = Instant::now();
+        let mut queue = ToastQueue::default();
+        queue.push(entry("a", Some(5), ToastPriority::Normal), t0);
+        let late = t0 + Duration::from_millis(4900);
+        queue.push(entry("urgent", None, ToastPriority::High), late);
+        queue.dismiss(late);
+        assert_eq!(queue.deadline(), Some(late + MIN_RESUMED));
+    }
+
+    #[test]
+    fn a_toast_is_dismissed_once_by_its_own_serial() {
+        let t0 = Instant::now();
+        let mut queue = ToastQueue::default();
+        queue.push(entry("a", Some(5), ToastPriority::Normal), t0);
+        queue.push(entry("b", Some(5), ToastPriority::Normal), t0);
+        let a = queue.shown().unwrap().serial;
+        assert!(queue.dismiss_shown(a, t0));
+        assert_eq!(title(&queue), Some("b"));
+        assert!(!queue.dismiss_shown(a, t0));
+        assert_eq!(title(&queue), Some("b"));
     }
 
     #[test]

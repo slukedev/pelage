@@ -69,9 +69,18 @@ impl Toast {
 /// or waiting replaces it instead of queueing again.
 pub fn show_toast(toast: Toast, window: &mut Window, cx: &mut App) {
     let id = window.window_handle().window_id();
-    let open: Vec<WindowId> = cx.windows().iter().map(|w| w.window_id()).collect();
-    let toasts = &mut cx.default_global::<Toasts>().0;
-    toasts.retain(|window, _| open.contains(window));
+    let toasts = cx.default_global::<Toasts>();
+    if !std::mem::replace(&mut toasts.hooked, true) {
+        cx.on_window_closed(|cx, closed| {
+            if let Some(toasts) = cx.try_global::<Toasts>() {
+                if toasts.windows.contains_key(&closed) {
+                    cx.global_mut::<Toasts>().windows.remove(&closed);
+                }
+            }
+        })
+        .detach();
+    }
+    let toasts = &mut cx.global_mut::<Toasts>().windows;
     toasts.entry(id).or_default().queue.push(
         Entry {
             title: toast.title,
@@ -95,8 +104,12 @@ pub fn dismiss_toast(window: &mut Window, cx: &mut App) {
     }
 }
 
+/// Each window's toasts, forgotten with the window, its timer with them.
 #[derive(Default)]
-struct Toasts(HashMap<WindowId, WindowToasts>);
+struct Toasts {
+    windows: HashMap<WindowId, WindowToasts>,
+    hooked: bool,
+}
 
 impl Global for Toasts {}
 
@@ -111,13 +124,25 @@ fn toasts(cx: &mut App, id: WindowId) -> Option<&mut WindowToasts> {
     if !cx.has_global::<Toasts>() {
         return None;
     }
-    cx.global_mut::<Toasts>().0.get_mut(&id)
+    cx.global_mut::<Toasts>().windows.get_mut(&id)
 }
 
 /// The window's toasts while `serial` is the one shown: a leaving toast's hooks must not reach
 /// the toast that replaced it.
 fn showing(cx: &mut App, id: WindowId, serial: u64) -> Option<&mut WindowToasts> {
     toasts(cx, id).filter(|state| state.queue.shown().is_some_and(|s| s.serial == serial))
+}
+
+/// Dismisses toast `serial` if it is the one shown; whether it was. A second click on a leaving
+/// toast does nothing.
+fn close(owner: WindowId, serial: u64, window: &mut Window, cx: &mut App) -> bool {
+    let closed =
+        toasts(cx, owner).is_some_and(|state| state.queue.dismiss_shown(serial, Instant::now()));
+    if closed {
+        arm(window, cx);
+        window.refresh();
+    }
+    closed
 }
 
 /// One timer per window, for the shown toast's deadline; none while hovered or untimed.
@@ -191,6 +216,10 @@ impl ComposedElement for ToastLayer {
             return div().into_any_element();
         };
         state.queue.settle(exit, now);
+        // The platform's exit animation reads its own clock: it may finish before `now` does.
+        if state.queue.leaving().is_some() {
+            window.request_animation_frame();
+        }
 
         let mut views = Vec::new();
         let mut announce = None;
@@ -219,7 +248,7 @@ impl ComposedElement for ToastLayer {
             }
         }
         if state.queue.is_idle() {
-            cx.global_mut::<Toasts>().0.remove(&id);
+            cx.global_mut::<Toasts>().windows.remove(&id);
         }
         if let Some(title) = announce {
             feedback::announce(&title, window, cx);
@@ -253,22 +282,16 @@ fn view(
     reduced_motion: bool,
 ) -> ToastView {
     let on_close: ToastCallback = Rc::new(move |window, cx| {
-        if let Some(state) = showing(cx, owner, serial) {
-            state.queue.dismiss(Instant::now());
-            arm(window, cx);
-            window.refresh();
-        }
+        close(owner, serial, window, cx);
     });
     let action = entry.payload.clone();
-    let on_action: ToastCallback = {
-        let on_close = on_close.clone();
-        Rc::new(move |window, cx| {
-            on_close(window, cx);
+    let on_action: ToastCallback = Rc::new(move |window, cx| {
+        if close(owner, serial, window, cx) {
             if let Some((_, run)) = &action {
                 run(window, cx);
             }
-        })
-    };
+        }
+    });
     ToastView {
         id: ElementId::NamedInteger("ng-toast".into(), serial),
         title: entry.title.clone(),
