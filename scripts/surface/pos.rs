@@ -64,4 +64,15 @@ fn main() {
     let _ = ToolbarItem::selectable;
     let _ = ToolbarStyle::Preference;
     let _ = NativeSidebar::take_sidebar_resize;
+    let _ = |c: native_gpui::NativeButton| c.accessible_label("Name");
+    let _ = |c: native_gpui::NativeCheckbox| c.accessible_label("Name");
+    let _ = |c: native_gpui::NativeColorWell| c.accessible_label("Name");
+    let _ = |c: native_gpui::NativeDatePicker| c.accessible_label("Name");
+    let _ = |c: native_gpui::NativePopup| c.accessible_label("Name");
+    let _ = |c: native_gpui::NativeRadio| c.accessible_label("Name");
+    let _ = |c: native_gpui::NativeSegmented| c.accessible_label("Name");
+    let _ = |c: native_gpui::NativeSlider| c.accessible_label("Name");
+    let _ = |c: native_gpui::NativeStepper| c.accessible_label("Name");
+    let _ = |c: native_gpui::NativeSwitch| c.accessible_label("Name");
+    let _ = |c: native_gpui::NativeTextField| c.accessible_label("Name");
 }
