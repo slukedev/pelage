@@ -137,6 +137,23 @@ impl NativeWindow {
         self.window.insets()
     }
 
+    /// Marks the frame being painted as one that moved, added, removed, showed or hid hosted
+    /// UIKit views. That frame's drawable is presented inside the CATransaction carrying the
+    /// UIKit changes (`presentsWithTransaction`), so GPUI content and the views over it land on
+    /// the same refresh. Other frames present straight from the GPU without waiting on the main
+    /// thread. Call it from paint, where the views are committed; it costs one flag. It also lets
+    /// VoiceOver know when the set of hosted views it can reach changed.
+    pub fn sync_next_present(&self) {
+        self.window.sync_next_present();
+    }
+
+    /// Whether the general pasteboard holds text or an image, for enabling a Paste command.
+    /// It never reads the contents, so it never shows iOS's paste permission prompt; read only
+    /// when the person pastes (`cx.read_from_clipboard()`).
+    pub fn can_paste(&self) -> bool {
+        crate::pasteboard::can_paste()
+    }
+
     /// Calls `callback` after the insets change, once per change.
     pub fn observe_insets(&self, callback: impl FnMut(&WindowInsets) + 'static) -> Subscription {
         let observers = &self.window.observers;

@@ -1,4 +1,5 @@
 use crate::{
+    accessibility::Accessibility,
     display::IosDisplay,
     display_link::DisplayLink,
     guard,
@@ -9,29 +10,27 @@ use crate::{
 };
 use block2::RcBlock;
 use gpui::{
-    AnyWindowHandle, Bounds, Capslock, DevicePixels, DispatchEventResult, Edges, GpuSpecs,
-    Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler,
-    PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions, Scene, Size,
-    TextInputConfiguration, TextInputStateChange, WindowAppearance, WindowBackgroundAppearance,
-    WindowBounds, WindowControlArea, WindowInsets, WindowParams, WindowVisibility, px, size,
+    A11yCallbacks, AnyWindowHandle, Bounds, Capslock, DevicePixels, DispatchEventResult, Edges,
+    GpuSpecs, Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
+    PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
+    Scene, Size, TextInputConfiguration, TextInputStateChange, WindowAppearance,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowInsets, WindowParams,
+    WindowVisibility, px, size,
 };
 use gpui_apple::metal_renderer::MetalRenderer;
 use objc2::{
-    ClassType, DefinedClass, MainThreadMarker, msg_send,
+    ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, msg_send,
     rc::{Retained, Weak as ObjcWeak},
     runtime::{AnyObject, ProtocolObject},
 };
 use objc2_core_foundation::{CGFloat, CGRect};
-use objc2_foundation::{
-    NSArray, NSNotification, NSNotificationCenter, NSObjectProtocol, NSString, NSValue,
-};
+use objc2_foundation::{NSArray, NSString};
 use objc2_quartz_core::{CAMetalLayer, CATransaction};
 use objc2_ui_kit::{
-    NSValueUIGeometryExtensions, UIAlertAction, UIAlertActionStyle, UIAlertController,
-    UIAlertControllerStyle, UIEdgeInsets, UIKeyboardFrameEndUserInfoKey,
-    UIKeyboardWillChangeFrameNotification, UIKeyboardWillHideNotification,
-    UITraitChangeRegistration, UITraitCollection, UITraitDisplayScale, UITraitEnvironment,
-    UITraitUserInterfaceStyle, UIUserInterfaceStyle, UIView, UIViewController, UIWindow,
+    NSLayoutConstraint, UIAlertAction, UIAlertActionStyle, UIAlertController,
+    UIAlertControllerStyle, UIEdgeInsets, UITraitChangeRegistration, UITraitCollection,
+    UITraitDisplayScale, UITraitEnvironment, UITraitUserInterfaceStyle, UIUserInterfaceStyle,
+    UIView, UIViewController, UIWindow,
 };
 use raw_window_handle as rwh;
 use std::{
@@ -109,8 +108,19 @@ pub(crate) struct WindowState {
     pub(crate) capslock: Cell<Capslock>,
     pub(crate) mouse_position: Cell<Point<Pixels>>,
     pub(crate) observers: Observers,
-    notification_tokens: RefCell<Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>>,
     trait_registration: RefCell<Option<Retained<ProtocolObject<dyn UITraitChangeRegistration>>>>,
+    pub(crate) accessibility: RefCell<Option<Rc<Accessibility>>>,
+    /// Hosted UIKit views changed in this frame: present it with the CATransaction that
+    /// carries their changes, so both show on the same refresh.
+    sync_present: Cell<bool>,
+    hosted_changed: Cell<bool>,
+    /// A zero-width view pinned to the keyboard layout guide. Its layer's presentation frame
+    /// is the keyboard's position mid-animation, on the system's own curve.
+    keyboard_tracker: RefCell<Option<Retained<UIView>>>,
+    keyboard_animating: Cell<bool>,
+    /// The drawables were released after a memory warning in the background.
+    trimmed: Cell<bool>,
+    pub(crate) key_repeat: crate::keyboard::KeyRepeat,
 }
 
 impl WindowState {
@@ -188,6 +198,7 @@ impl WindowState {
         if self.closed.get() || !self.visible.get() || !self.attached.get() {
             return false;
         }
+        self.sample_keyboard();
         let Some(mut callback) = self.callbacks.borrow_mut().request_frame.take() else {
             return true;
         };
@@ -207,10 +218,36 @@ impl WindowState {
                 callbacks.request_frame = Some(callback);
             }
         }
+        if self.hosted_changed.replace(false) {
+            let accessibility = self.accessibility.borrow().clone();
+            if let Some(accessibility) = accessibility {
+                accessibility.hosted_views_changed(&self.view);
+            }
+        }
         // Commits the drawable together with any UIKit changes made during the frame, so a
         // hosted UIKit view and the scene under it update in the same refresh.
         CATransaction::flush();
-        self.frame_requested.get() || self.presented.get()
+        self.frame_requested.get() || self.presented.get() || self.keyboard_animating.get()
+    }
+
+    /// Draws now, inside the UIKit layout pass that changed the view's size, so the frame at
+    /// the new size commits with the new bounds and nothing shows stretched.
+    pub(crate) fn layout_frame(self: &Rc<Self>) {
+        if self.gpui_depth.get() == 0 && self.frame() {
+            self.start_display_link();
+        }
+    }
+
+    /// The realizer moved, added or removed hosted UIKit views in the frame being painted.
+    pub(crate) fn sync_next_present(&self) {
+        self.sync_present.set(true);
+        self.hosted_changed.set(true);
+    }
+
+    /// Redraws everything on the next refresh.
+    pub(crate) fn force_full_frame(self: &Rc<Self>) {
+        self.force_render.set(true);
+        self.request_frame();
     }
 
     fn tick(&self) {
@@ -324,6 +361,7 @@ impl WindowState {
         }
         if !active {
             self.held_modifiers.set(HeldModifiers::default());
+            self.key_repeat.stop();
         }
         self.notify(move |window| {
             let callback = window.callbacks.borrow_mut().active_status_change.take();
@@ -342,10 +380,15 @@ impl WindowState {
             return;
         }
         if visible {
+            if self.trimmed.replace(false) {
+                self.update_geometry();
+            }
             self.force_render.set(true);
             self.request_frame();
         } else {
             self.stop_display_link();
+            self.key_repeat.stop();
+            log::debug!("background: display link stopped");
         }
         let visibility = if visible {
             WindowVisibility::Visible
@@ -375,12 +418,16 @@ impl WindowState {
     }
 
     /// Reads the view's size and scale; on a change resizes the drawable and tells GPUI.
-    pub(crate) fn update_geometry(self: &Rc<Self>) {
+    pub(crate) fn update_geometry(self: &Rc<Self>) -> bool {
         let bounds = self.view.bounds();
         let content_size = size(px(bounds.size.width as f32), px(bounds.size.height as f32));
         let scale = self.view_scale();
         if content_size == self.content_size.get() && scale == self.scale.get() {
-            return;
+            return false;
+        }
+        if !self.visible.get() && self.trimmed.get() {
+            // The drawables stay released until the scene is back; `set_visible` restores them.
+            return false;
         }
         self.content_size.set(content_size);
         self.scale.set(scale);
@@ -391,8 +438,10 @@ impl WindowState {
             ((bounds.size.width * scale as f64).round() as i32).into(),
             ((bounds.size.height * scale as f64).round() as i32).into(),
         );
+        log::debug!("resized to {content_size:?} at {scale}x, drawable {device_size:?}");
         self.renderer.borrow_mut().update_drawable_size(device_size);
         self.force_render.set(true);
+        self.sync_present.set(true);
         self.notify(move |window| {
             let callback = window.callbacks.borrow_mut().resize.take();
             if let Some(mut callback) = callback {
@@ -402,6 +451,23 @@ impl WindowState {
             }
         });
         self.request_frame();
+        true
+    }
+
+    /// After a memory warning in the background, releases the drawables and path textures
+    /// (about three screens of pixels each) by shrinking the drawable. Nothing is drawn; the
+    /// first foreground frame restores the size. A visible window keeps them: it needs them.
+    pub(crate) fn trim_memory(&self) {
+        if self.visible.get() || self.trimmed.get() {
+            return;
+        }
+        let Ok(mut renderer) = self.renderer.try_borrow_mut() else {
+            return;
+        };
+        renderer.update_drawable_size(size(1.into(), 1.into()));
+        self.trimmed.set(true);
+        self.content_size.set(Size::default());
+        log::debug!("memory warning in the background: drawables released");
     }
 
     fn metal_layer(&self) -> Retained<CAMetalLayer> {
@@ -425,16 +491,7 @@ impl WindowState {
             left: px(left as f32),
         };
         if self.safe_area.replace(edges) != edges {
-            self.insets_changed();
-        }
-    }
-
-    pub(crate) fn set_keyboard_bottom(self: &Rc<Self>, bottom: f32) {
-        let edges = Edges {
-            bottom: px(bottom.max(0.0)),
-            ..Edges::default()
-        };
-        if self.ime.replace(edges) != edges {
+            log::debug!("safe area {edges:?}");
             self.insets_changed();
         }
     }
@@ -470,63 +527,87 @@ impl WindowState {
         self.view.setNeedsLayout();
     }
 
-    fn keyboard_frame_changed(self: &Rc<Self>, notification: &NSNotification) {
-        let name = notification.name();
-        // SAFETY: reading an immutable UIKit constant.
-        if &*name == unsafe { UIKeyboardWillHideNotification } {
-            self.set_keyboard_bottom(0.0);
+    /// Reads the keyboard's top edge from the tracker: the presentation layer while UIKit
+    /// animates it, so GPUI content rides the keyboard's own curve frame by frame, else the
+    /// model frame. Starts the display link when an animation begins and lets it stop when the
+    /// animation ends, so nothing ticks for a keyboard at rest.
+    pub(crate) fn sample_keyboard(&self) {
+        let Some(tracker) = self.keyboard_tracker.borrow().clone() else {
             return;
+        };
+        let height = self.view.bounds().size.height;
+        let covered = |top: CGFloat| if top >= height { 0.0 } else { height - top };
+        let at_rest = covered(tracker.frame().origin.y);
+        let layer = tracker.layer();
+        let in_flight = layer
+            .animationKeys()
+            .is_some_and(|keys| keys.count() > 0)
+            // SAFETY: the presentation layer is a read-only copy of the layer's current state.
+            .then(|| unsafe { layer.presentationLayer() })
+            .flatten()
+            .map(|presentation| covered(presentation.frame().origin.y));
+        // The tracker also animates when the view itself resizes (rotation); only a keyboard
+        // moving relative to the view is worth a frame.
+        let (covered, animating) = match in_flight {
+            Some(now) if (now - at_rest).abs() > 0.5 => (now, true),
+            _ => (at_rest, false),
+        };
+        if animating || self.keyboard_animating.get() {
+            log::debug!("keyboard covers {covered:.1} (animating: {animating})");
         }
-        let Some(frame) = keyboard_end_frame(notification) else {
-            return;
+        self.keyboard_animating.set(animating);
+        self.set_keyboard_bottom_now(covered as f32);
+    }
+
+    /// The layout pass that moves the tracker: begins sampling if UIKit animated the move.
+    pub(crate) fn keyboard_layout_changed(self: &Rc<Self>) {
+        let was_animating = self.keyboard_animating.get();
+        self.sample_keyboard();
+        if self.keyboard_animating.get() && !was_animating {
+            self.request_frame();
+        }
+    }
+
+    fn set_keyboard_bottom_now(&self, bottom: f32) {
+        let edges = Edges {
+            bottom: px(bottom.max(0.0)),
+            ..Edges::default()
         };
-        let Some(window) = self.view.window() else {
-            return;
-        };
-        let coordinate_space = window.screen().coordinateSpace();
-        // SAFETY: UIView conforms to UICoordinateSpace; the keyboard frame is in the screen's
-        // coordinate space and `convertRect:fromCoordinateSpace:` takes any coordinate space.
-        let frame: CGRect = unsafe {
-            msg_send![&*self.view, convertRect: frame, fromCoordinateSpace: &*coordinate_space]
-        };
-        let bounds = self.view.bounds();
-        let covered = if frame.size.width <= 0.0 || frame.size.height <= 0.0 {
-            0.0
-        } else {
-            (bounds.origin.y + bounds.size.height) - frame.origin.y
-        };
-        self.set_keyboard_bottom(covered as f32);
+        if self.ime.replace(edges) != edges
+            && let Some(window) = self.view.state()
+        {
+            window.insets_changed();
+        }
+    }
+
+    fn track_keyboard(&self) {
+        let tracker = UIView::initWithFrame(UIView::alloc(self.mtm), CGRect::default());
+        tracker.setUserInteractionEnabled(false);
+        tracker.setTranslatesAutoresizingMaskIntoConstraints(false);
+        self.view.addSubview(&tracker);
+        let guide = self.view.keyboardLayoutGuide();
+        guide.setUsesBottomSafeArea(false);
+        let constraints = [
+            tracker
+                .leadingAnchor()
+                .constraintEqualToAnchor(&self.view.leadingAnchor()),
+            tracker.widthAnchor().constraintEqualToConstant(0.0),
+            tracker
+                .bottomAnchor()
+                .constraintEqualToAnchor(&self.view.bottomAnchor()),
+            tracker
+                .topAnchor()
+                .constraintEqualToAnchor(&guide.topAnchor()),
+        ];
+        NSLayoutConstraint::activateConstraints(
+            &NSArray::from_retained_slice(&constraints),
+            self.mtm,
+        );
+        *self.keyboard_tracker.borrow_mut() = Some(tracker);
     }
 
     fn observe(self: &Rc<Self>) {
-        let center = NSNotificationCenter::defaultCenter();
-        let mut tokens = Vec::new();
-        // SAFETY: reading immutable UIKit constants.
-        let names = unsafe {
-            [
-                UIKeyboardWillChangeFrameNotification,
-                UIKeyboardWillHideNotification,
-            ]
-        };
-        for name in names {
-            let window = Rc::downgrade(self);
-            let block = RcBlock::new(move |notification: NonNull<NSNotification>| {
-                guard(|| {
-                    // SAFETY: NotificationCenter passes a valid notification for the call.
-                    let notification = unsafe { notification.as_ref() };
-                    if let Some(window) = window.upgrade() {
-                        window.keyboard_frame_changed(notification);
-                    }
-                });
-            });
-            // SAFETY: the block only runs on the main thread (UIKit posts keyboard notifications
-            // there and no queue is given), and the token is removed in Drop.
-            let token = unsafe {
-                center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &block)
-            };
-            tokens.push(token);
-        }
-        *self.notification_tokens.borrow_mut() = tokens;
+        self.track_keyboard();
 
         let window = Rc::downgrade(self);
         let handler = RcBlock::new(
@@ -599,16 +680,6 @@ impl WindowState {
     }
 }
 
-fn keyboard_end_frame(notification: &NSNotification) -> Option<CGRect> {
-    let info = notification.userInfo()?;
-    // SAFETY: reading an immutable UIKit constant.
-    let key: &AnyObject = unsafe { UIKeyboardFrameEndUserInfoKey };
-    let value = info.objectForKey(key)?;
-    let value = value.downcast::<NSValue>().ok()?;
-    // SAFETY: UIKit stores the keyboard frame as an NSValue wrapping a CGRect.
-    Some(unsafe { value.CGRectValue() })
-}
-
 pub(crate) fn trait_array(traits: &[&objc2::runtime::AnyClass]) -> Retained<NSArray<AnyObject>> {
     let objects: Vec<&AnyObject> = traits
         .iter()
@@ -620,17 +691,13 @@ pub(crate) fn trait_array(traits: &[&objc2::runtime::AnyClass]) -> Retained<NSAr
 
 impl Drop for WindowState {
     fn drop(&mut self) {
-        let center = NSNotificationCenter::defaultCenter();
-        for token in self.notification_tokens.take() {
-            // SAFETY: the token came from `addObserverForName:object:queue:usingBlock:`.
-            unsafe { center.removeObserver(token.as_ref()) };
-        }
         if let Some(registration) = self.trait_registration.take() {
             // SAFETY: the registration came from this view's `registerForTraitChanges:`.
             let _: () =
                 unsafe { msg_send![&*self.view, unregisterForTraitChanges: &*registration] };
         }
         self.display_link.take();
+        self.accessibility.take();
         self.view.ivars().clear();
         self.controller.clear();
         if let Some(window) = self.view.window() {
@@ -673,7 +740,7 @@ impl IosWindow {
                 .expect("GPUIView's layerClass is CAMetalLayer");
             let mut renderer =
                 MetalRenderer::from_layer(platform.renderer_context.clone(), &layer, transparent);
-            renderer.set_presents_with_transaction(true);
+            renderer.set_presents_with_transaction(false);
             let appearance = appearance_of(&view.traitCollection());
             WindowState {
                 mtm,
@@ -707,8 +774,14 @@ impl IosWindow {
                 capslock: Cell::new(Capslock::default()),
                 mouse_position: Cell::new(Point::default()),
                 observers: Observers::default(),
-                notification_tokens: RefCell::new(Vec::new()),
                 trait_registration: RefCell::new(None),
+                accessibility: RefCell::new(None),
+                sync_present: Cell::new(false),
+                hosted_changed: Cell::new(false),
+                keyboard_tracker: RefCell::new(None),
+                keyboard_animating: Cell::new(false),
+                trimmed: Cell::new(false),
+                key_repeat: Default::default(),
             }
         });
         state.create_display_link();
@@ -909,9 +982,12 @@ impl PlatformWindow for IosWindow {
 
     fn draw(&self, scene: &Scene) {
         if self.0.closed.get() || !self.0.visible.get() {
+            log::debug!("draw skipped: the scene is in the background");
             return;
         }
-        self.0.renderer.borrow_mut().draw(scene);
+        let mut renderer = self.0.renderer.borrow_mut();
+        renderer.set_presents_with_transaction(self.0.sync_present.replace(false));
+        renderer.draw(scene);
         self.0.presented.set(true);
     }
 
@@ -949,4 +1025,18 @@ impl PlatformWindow for IosWindow {
     fn text_input_state_changed(&self, change: TextInputStateChange) {
         crate::text_input::state_changed(&self.0, change);
     }
+
+    fn a11y_init(&self, callbacks: A11yCallbacks) {
+        *self.0.accessibility.borrow_mut() = Some(Accessibility::new(&self.0, callbacks));
+    }
+
+    fn a11y_tree_update(&self, tree_update: gpui::accesskit::TreeUpdate) {
+        let accessibility = self.0.accessibility.borrow().clone();
+        if let Some(accessibility) = accessibility {
+            accessibility.update(tree_update);
+        }
+    }
+
+    /// Frames are computed from the view whenever VoiceOver asks; nothing to update.
+    fn a11y_update_window_bounds(&self) {}
 }

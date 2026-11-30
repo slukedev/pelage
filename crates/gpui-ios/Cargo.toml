@@ -21,6 +21,7 @@ runtime_shaders = ["gpui_apple/runtime_shaders"]
 gpui = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232" }
 
 [target.'cfg(target_os = "ios")'.dependencies]
+accesskit_consumer = "0.38.0"
 anyhow = "1.0.86"
 block2 = "0.6"
 collections = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232" }

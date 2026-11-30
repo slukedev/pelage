@@ -7,8 +7,8 @@ use objc2::{
 };
 use objc2_core_foundation::{CGPoint, CGRect};
 use objc2_foundation::{
-    NSArray, NSComparisonResult, NSDictionary, NSInteger, NSObjectProtocol, NSRange, NSSet,
-    NSString,
+    NSArray, NSComparisonResult, NSDictionary, NSInteger, NSObject, NSObjectProtocol, NSRange,
+    NSSet, NSString,
 };
 use objc2_quartz_core::CAMetalLayer;
 use objc2_ui_kit::{
@@ -64,7 +64,11 @@ define_class!(
             let _: () = unsafe { msg_send![super(self), layoutSubviews] };
             guard(|| {
                 if let Some(window) = self.state() {
-                    window.update_geometry();
+                    let resized = window.update_geometry();
+                    window.keyboard_layout_changed();
+                    if resized {
+                        window.layout_frame();
+                    }
                 }
             });
         }
@@ -95,6 +99,33 @@ define_class!(
         #[unsafe(method(canBecomeFirstResponder))]
         fn can_become_first_responder(&self) -> bool {
             self.state().is_some_and(|window| window.text.active.get())
+        }
+
+        /// A container for VoiceOver, never an element itself.
+        #[unsafe(method(isAccessibilityElement))]
+        fn is_accessibility_element(&self) -> bool {
+            false
+        }
+
+        /// GPUI's nodes and the hosted UIKit views, in reading order. Asking activates GPUI's
+        /// accessibility tree.
+        #[unsafe(method_id(accessibilityElements))]
+        fn accessibility_elements(&self) -> Option<Retained<NSArray<NSObject>>> {
+            let accessibility = guard(|| {
+                self.state()
+                    .and_then(|window| window.accessibility.borrow().clone())
+            });
+            match accessibility {
+                Some(accessibility) => Some(guard(|| accessibility.root_elements(self))),
+                // SAFETY: calling the superclass implementation of the overridden getter.
+                None => unsafe { msg_send![super(self), accessibilityElements] },
+            }
+        }
+
+        /// The two-finger scrub: GPUI gets Escape, which dismisses what it shows.
+        #[unsafe(method(accessibilityPerformEscape))]
+        fn accessibility_perform_escape(&self) -> bool {
+            guard(|| self.state().is_some_and(|window| events::escape(&window)))
         }
 
         #[unsafe(method(touchesBegan:withEvent:))]

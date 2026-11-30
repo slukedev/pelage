@@ -497,6 +497,14 @@ fn urls_from(contexts: &NSSet<UIOpenURLContext>) -> Vec<String> {
 
 /// Runs `f` on the next main-queue turn, outside whatever UIKit callback is on the stack.
 pub(crate) fn defer_on_main(f: impl FnOnce(&PlatformState) + 'static) {
+    defer_on_main_after(None, f);
+}
+
+/// Runs `f` on the main queue after `delay`, or on the next turn without one.
+pub(crate) fn defer_on_main_after(
+    delay: Option<std::time::Duration>,
+    f: impl FnOnce(&PlatformState) + 'static,
+) {
     let f = std::cell::Cell::new(Some(f));
     let block = move || {
         if let (Some(f), Some(state)) = (f.take(), platform_state()) {
@@ -505,10 +513,13 @@ pub(crate) fn defer_on_main(f: impl FnOnce(&PlatformState) + 'static) {
     };
     // SAFETY: the block runs on the main queue, the thread this closure was created on, so the
     // non-Send state it captures never crosses threads.
-    unsafe { exec_on_main_unchecked(block) };
+    unsafe { exec_on_main_unchecked(delay, block) };
 }
 
-unsafe fn exec_on_main_unchecked(block: impl FnOnce() + 'static) {
+unsafe fn exec_on_main_unchecked(
+    delay: Option<std::time::Duration>,
+    block: impl FnOnce() + 'static,
+) {
     struct AssertSend<F>(F);
     // SAFETY: see `defer_on_main`; the value is only touched on the main thread.
     unsafe impl<F> Send for AssertSend<F> {}
@@ -518,7 +529,14 @@ unsafe fn exec_on_main_unchecked(block: impl FnOnce() + 'static) {
         }
     }
     let block = AssertSend(block);
-    DispatchQueue::main().exec_async(move || block.run());
+    let when = delay.and_then(|delay| dispatch2::DispatchTime::try_from(delay).ok());
+    match when {
+        Some(when) => {
+            // `after` only fails for a time it cannot represent, which `try_from` rules out.
+            let _ = DispatchQueue::main().after(when, move || block.run());
+        }
+        None => DispatchQueue::main().exec_async(move || block.run()),
+    }
 }
 
 define_class!(
@@ -562,6 +580,13 @@ define_class!(
 
         #[unsafe(method(applicationDidReceiveMemoryWarning:))]
         fn did_receive_memory_warning(&self, _application: &UIApplication) {
+            guard(|| {
+                if let Some(state) = platform_state() {
+                    for window in state.live_windows() {
+                        window.trim_memory();
+                    }
+                }
+            });
             defer_on_main(|state| {
                 PlatformState::with_callback(&state.memory_warning, |callback| callback());
             });

@@ -4,6 +4,7 @@ use gpui::{
     PlatformKeyboardMapper,
 };
 use objc2_ui_kit::{UIKey, UIKeyModifierFlags};
+use std::cell::Cell;
 
 /// UIKit has no API naming the hardware keyboard layout, and key equivalents need no remapping:
 /// `UIKey` already reports layout-translated characters.
@@ -32,6 +33,43 @@ impl PlatformKeyboardMapper for IosKeyboardMapper {
 
     fn get_key_equivalents(&self) -> Option<&HashMap<char, char>> {
         None
+    }
+}
+
+/// The hardware key GPUI is repeating. UIKit sends `pressesBegan` once for a held key, so GPUI
+/// bindings (Backspace, arrows) repeat from a main-queue timer while it is down. Keys UIKit's
+/// text system types repeat there instead.
+#[derive(Default)]
+pub(crate) struct KeyRepeat {
+    held: Cell<Option<isize>>,
+    generation: Cell<u64>,
+}
+
+impl KeyRepeat {
+    /// UIKit has no API for the user's Key Repeat setting; these are iOS's defaults.
+    pub(crate) const DELAY: std::time::Duration = std::time::Duration::from_millis(400);
+    pub(crate) const INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+
+    pub(crate) fn begin(&self, usage: isize) -> u64 {
+        let generation = self.generation.get().wrapping_add(1);
+        self.generation.set(generation);
+        self.held.set(Some(usage));
+        generation
+    }
+
+    pub(crate) fn is_current(&self, generation: u64) -> bool {
+        self.held.get().is_some() && self.generation.get() == generation
+    }
+
+    pub(crate) fn release(&self, usage: isize) {
+        if self.held.get() == Some(usage) {
+            self.stop();
+        }
+    }
+
+    pub(crate) fn stop(&self) {
+        self.held.set(None);
+        self.generation.set(self.generation.get().wrapping_add(1));
     }
 }
 
@@ -263,6 +301,93 @@ mod tests {
     fn return_key_is_enter() {
         let stroke = keystroke_from_parts(0x28, UIKeyModifierFlags::empty(), "\r", "\r");
         assert_eq!(stroke.key, "enter");
+    }
+
+    #[test]
+    fn up_arrow_is_named_and_types_nothing() {
+        let stroke = keystroke_from_parts(
+            0x52,
+            UIKeyModifierFlags::Shift,
+            "UIKeyInputUpArrow",
+            "UIKeyInputUpArrow",
+        );
+        assert_eq!(
+            (
+                stroke.key.as_str(),
+                stroke.key_char.as_deref(),
+                stroke.modifiers.shift
+            ),
+            ("up", None, true)
+        );
+    }
+
+    #[test]
+    fn escape_is_named() {
+        let stroke = keystroke_from_parts(0x29, UIKeyModifierFlags::empty(), "\u{1b}", "\u{1b}");
+        assert_eq!((stroke.key.as_str(), stroke.key_char), ("escape", None));
+    }
+
+    #[test]
+    fn backspace_and_tab_are_named() {
+        let backspace = keystroke_from_parts(0x2A, UIKeyModifierFlags::empty(), "\u{8}", "\u{8}");
+        let tab = keystroke_from_parts(0x2B, UIKeyModifierFlags::empty(), "\t", "\t");
+        assert_eq!(
+            (backspace.key.as_str(), tab.key.as_str()),
+            ("backspace", "tab")
+        );
+    }
+
+    #[test]
+    fn command_shift_letter_keeps_both_modifiers() {
+        let flags = UIKeyModifierFlags::Command | UIKeyModifierFlags::Shift;
+        let stroke = keystroke_from_parts(0x1D, flags, "Z", "Z");
+        assert!(stroke.modifiers.platform && stroke.modifiers.shift && stroke.key == "z");
+    }
+
+    #[test]
+    fn option_letter_types_its_character() {
+        let stroke = keystroke_from_parts(A, UIKeyModifierFlags::Alternate, "\u{e5}", "a");
+        assert_eq!(
+            (
+                stroke.key.as_str(),
+                stroke.key_char.as_deref(),
+                stroke.modifiers.alt
+            ),
+            ("a", Some("\u{e5}"), true)
+        );
+    }
+
+    #[test]
+    fn digit_types_itself() {
+        let stroke = keystroke_from_parts(ONE, UIKeyModifierFlags::empty(), "1", "1");
+        assert_eq!(
+            (stroke.key.as_str(), stroke.key_char.as_deref()),
+            ("1", Some("1"))
+        );
+    }
+
+    #[test]
+    fn releasing_the_repeating_key_stops_its_repeat() {
+        let repeat = KeyRepeat::default();
+        let generation = repeat.begin(A);
+        repeat.release(A);
+        assert!(!repeat.is_current(generation));
+    }
+
+    #[test]
+    fn releasing_another_key_keeps_the_repeat() {
+        let repeat = KeyRepeat::default();
+        let generation = repeat.begin(A);
+        repeat.release(ONE);
+        assert!(repeat.is_current(generation));
+    }
+
+    #[test]
+    fn a_new_key_supersedes_the_old_repeat() {
+        let repeat = KeyRepeat::default();
+        let first = repeat.begin(A);
+        repeat.begin(ONE);
+        assert!(!repeat.is_current(first));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 use crate::{
-    keyboard::{self, ModifierKey},
+    keyboard::{self, KeyRepeat, ModifierKey},
     window::WindowState,
 };
 use gpui::{
@@ -125,6 +125,32 @@ fn pointer_touch(window: &WindowState, view: &UIView, touch: &UITouch, phase: To
     window.dispatch_input(input);
 }
 
+/// Sends `keystroke` again as held after `delay`, then every repeat interval, until the key is
+/// released, another key goes down or the scene resigns.
+fn repeat_key(
+    window: &Rc<WindowState>,
+    generation: u64,
+    keystroke: gpui::Keystroke,
+    delay: std::time::Duration,
+) {
+    let weak = Rc::downgrade(window);
+    crate::platform::defer_on_main_after(Some(delay), move |_| {
+        let Some(window) = weak.upgrade() else {
+            return;
+        };
+        if !window.key_repeat.is_current(generation) {
+            return;
+        }
+        window.dispatch_input(PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: true,
+            prefer_character_input: false,
+        }));
+        window.input_frame();
+        repeat_key(&window, generation, keystroke, KeyRepeat::INTERVAL);
+    });
+}
+
 /// Delivers hardware key presses. Returns whether GPUI handled every press, in which case the
 /// caller must not pass them on to UIKit's text system.
 pub(crate) fn handle_presses(
@@ -156,20 +182,52 @@ pub(crate) fn handle_presses(
             handled = false;
             continue;
         }
+        let usage = key.keyCode().0;
         let keystroke = keyboard::keystroke(&key);
-        let input = if down {
-            PlatformInput::KeyDown(KeyDownEvent {
-                keystroke,
+        if !down {
+            window.key_repeat.release(usage);
+            if window
+                .dispatch_input(PlatformInput::KeyUp(KeyUpEvent { keystroke }))
+                .propagate
+            {
+                handled = false;
+            }
+            continue;
+        }
+        window.key_repeat.stop();
+        let propagate = window
+            .dispatch_input(PlatformInput::KeyDown(KeyDownEvent {
+                keystroke: keystroke.clone(),
                 is_held: false,
                 prefer_character_input: false,
-            })
-        } else {
-            PlatformInput::KeyUp(KeyUpEvent { keystroke })
-        };
-        if window.dispatch_input(input).propagate {
+            }))
+            .propagate;
+        if propagate {
             handled = false;
+        } else {
+            let generation = window.key_repeat.begin(usage);
+            repeat_key(window, generation, keystroke, KeyRepeat::DELAY);
         }
     }
+    window.input_frame();
+    handled
+}
+
+/// Escape for GPUI, from VoiceOver's scrub gesture. Returns whether GPUI handled it.
+pub(crate) fn escape(window: &Rc<WindowState>) -> bool {
+    let keystroke = gpui::Keystroke {
+        modifiers: Default::default(),
+        key: "escape".into(),
+        key_char: None,
+    };
+    let handled = !window
+        .dispatch_input(PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        }))
+        .propagate;
+    window.dispatch_input(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
     window.input_frame();
     handled
 }

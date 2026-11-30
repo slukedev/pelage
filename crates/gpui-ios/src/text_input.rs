@@ -169,6 +169,7 @@ pub(crate) fn configure(window: &Rc<WindowState>, configuration: TextInputConfig
 /// First-responder changes run on the next main-queue turn: UIKit asks the new responder
 /// about its text and posts keyboard notifications synchronously, and GPUI is mid-frame here.
 fn set_first_responder(window: &Rc<WindowState>, text: bool) {
+    log::debug!("first responder for text: {text}");
     let window = Rc::downgrade(window);
     crate::platform::defer_on_main(move |_| {
         let Some(window) = window.upgrade() else {
@@ -198,6 +199,7 @@ pub(crate) fn hide_keyboard(window: &Rc<WindowState>) {
 }
 
 pub(crate) fn state_changed(window: &Rc<WindowState>, change: TextInputStateChange) {
+    log::debug!("text input {change:?}");
     match change {
         TextInputStateChange::FocusGained => {
             window.text.active.set(true);

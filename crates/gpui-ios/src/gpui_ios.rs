@@ -6,6 +6,7 @@
 //! backed by a `CAMetalLayer`) in that scene. Rendering, text and task dispatch come from
 //! `gpui_apple`. See the crate README for the hooks the NativeGPUI realizer uses.
 
+mod accessibility;
 mod display;
 mod display_link;
 mod events;

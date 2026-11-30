@@ -15,6 +15,14 @@ fn general() -> Retained<UIPasteboard> {
     UIPasteboard::generalPasteboard()
 }
 
+/// Whether a paste would find text or an image, without reading the pasteboard: `hasStrings`
+/// and `hasImages` never show the paste permission prompt, so this can enable a Paste command.
+pub(crate) fn can_paste() -> bool {
+    let pasteboard = general();
+    // SAFETY: `hasStrings` and `hasImages` have no preconditions.
+    unsafe { pasteboard.hasStrings() || pasteboard.hasImages() }
+}
+
 /// Reads text, or else the first image in a format GPUI decodes. iOS shows its paste
 /// permission prompt for reads it did not see the user ask for, so GPUI only reads on paste.
 pub(crate) fn read() -> Option<ClipboardItem> {
