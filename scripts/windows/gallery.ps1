@@ -17,15 +17,20 @@ $report = Join-Path $Out "gallery-report.txt"
 Set-Content -Path $report -Value "smoke of $(Split-Path -Leaf $Exe)"
 Grow-Screen
 
-# Whether `element` is a WinUI ContentDialog or inside one, and the classes on the way up.
+# Whether `element` is a WinUI ContentDialog, inside one, or the XAML popup that roots one on our
+# island (GPUI's prompt is a task dialog window of its own), and the classes on the way up.
 function Test-ContentDialog($element) {
     $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
     $classes = [System.Collections.Generic.List[string]]::new()
     for ($at = $element; $at -and $classes.Count -lt 12; $at = $walker.GetParent($at)) {
         $classes.Add($at.Current.ClassName)
-        if ($at.Current.ClassName -like "*ContentDialog") { return $true, ($classes -join " < ") }
     }
-    $false, ($classes -join " < ")
+    $chain = $classes -join " < "
+    if ($classes | Where-Object { $_ -like "*ContentDialog" }) { return $true, $chain }
+    $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ClassNameProperty, "ContentDialog")
+    if ($element.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)) { return $true, "ContentDialog < $chain" }
+    $popup = $classes.Count -ge 2 -and $classes[0] -eq "Popup" -and ($classes | Where-Object { $_ -like "Microsoft.UI.Content.*SiteBridge" })
+    $popup, $chain
 }
 
 function Assert-ContentDialog($dialog, [string]$what, [bool]$strict) {
@@ -51,8 +56,13 @@ function Wait-Gone([int]$processId, [string]$name, [int]$milliseconds = 3000) {
 # drops its alert's task: Escape still closes it and the window takes clicks again, as Show Toast's
 # "Backup finished" shows.
 function Check-Feedback($app, [string]$name, [string]$log, [bool]$strict) {
-    $elements = Dump-Tree $app (Join-Path $Out "$name.uia.txt")
-    $ask = Find-Control $elements "" "Show Alert…"
+    # GPUI builds its accessibility tree on demand: the first walk can come back without the rows.
+    for ($try = 0; $try -lt 6; $try++) {
+        $elements = Dump-Tree $app (Join-Path $Out "$name.uia.txt")
+        $ask = Find-Control $elements "" "Show Alert…"
+        if ($ask) { break }
+        Start-Sleep -Milliseconds 500
+    }
     if (-not $ask) { $failures.Add("$name has no Show Alert row"); return }
     Click-Element $ask
     $dialog = Find-Anywhere $app.Id "Delete Draft?"
