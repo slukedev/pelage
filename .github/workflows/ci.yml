@@ -52,8 +52,8 @@ jobs:
       # The bootstrapper an unpackaged app ships next to its exe, from the pinned Foundation NuGet.
       FOUNDATION_NUPKG_URL: https://api.nuget.org/v3-flatcontainer/microsoft.windowsappsdk.foundation/2.7.0/microsoft.windowsappsdk.foundation.2.7.0.nupkg
       FOUNDATION_NUPKG_SHA256: 4131660bda7476eef751ce134c9847b5a79e4051809bffbf9dd171f4246afdf8
-      SMOKE_EXAMPLE: fluent_gallery
-      SMOKE_SECONDS: 8
+      SMOKE_EXAMPLE: gallery
+      SMOKE_SECONDS: 6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -140,14 +140,15 @@ jobs:
 
       # Hosted Windows runners run jobs in an interactive desktop session, so the window is real,
       # CopyFromScreen sees it and SendInput reaches it.
-      - name: Smoke the WinUI gallery
+      - name: Smoke the gallery
         shell: pwsh
-        run: scripts/windows/smoke.ps1 -Exe "target/release/examples/$env:SMOKE_EXAMPLE.exe" -Out shots -Seconds $env:SMOKE_SECONDS
+        run: scripts/windows/gallery.ps1 -Exe "target/release/examples/$env:SMOKE_EXAMPLE.exe" -Out shots -Seconds $env:SMOKE_SECONDS
 
-      - name: Smoke the cross-platform gallery
+      # The Windows-only gallery: Tab into the pane, a second window, the menu bar, live theme.
+      - name: Smoke the Fluent gallery
         if: ${{ !cancelled() }}
         shell: pwsh
-        run: scripts/windows/gallery.ps1 -Exe target/release/examples/gallery.exe -Out shots -Seconds 6
+        run: scripts/windows/smoke.ps1 -Exe target/release/examples/fluent_gallery.exe -Out shots -Seconds 8
 
       - name: Upload the Windows smoke
         if: always()
