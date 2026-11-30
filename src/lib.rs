@@ -62,6 +62,25 @@ pub use platform::macos::system::wording::set_wording;
 #[cfg(target_os = "macos")]
 pub use platform::macos::system::{thumbnails, tokens};
 
+#[cfg(target_os = "ios")]
+pub use platform::ios::host::{NativeHost, NativeRead, Slot, Target, wire};
+#[cfg(target_os = "ios")]
+pub use platform::ios::menus::{
+    add_menu, extend_menu, install_menus, on_menu_enabled, on_menu_state, on_menu_title,
+    prepend_menu, replace_about_row, replace_edit_rows, set_menu,
+};
+#[cfg(target_os = "ios")]
+pub use platform::ios::root::{
+    NativeCached, NativeOpacity, NativeRoot, native_cached, native_opacity, native_root,
+    window_options,
+};
+#[cfg(target_os = "ios")]
+pub use platform::ios::sidebar::{self, *};
+#[cfg(target_os = "ios")]
+pub use platform::ios::system::tokens;
+#[cfg(target_os = "ios")]
+pub use platform::ios::uikit::{fitting_size, fitting_size_keyed, focus_gpui};
+
 #[cfg(target_os = "linux")]
 pub use platform::linux::chrome::frame::window_options;
 #[cfg(target_os = "linux")]

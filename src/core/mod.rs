@@ -11,11 +11,15 @@ pub mod alert;
 pub mod dialogs;
 pub mod element;
 pub mod exec;
+pub mod haptics;
 // Hosted views only; Linux composes its controls.
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 pub mod host;
 pub mod menu;
 pub mod motion;
+// Placement math for a platform scroll view; only iOS hosts one.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub(crate) mod scroll;
 pub mod sidebar;
 pub mod theme;
 pub mod toast;

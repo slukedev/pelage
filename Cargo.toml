@@ -51,6 +51,17 @@ objc2-quick-look-thumbnailing = { version = "0.3.2", default-features = false, f
 # without font-kit you get NoopTextSystem and no text.
 gpui_macos = { path = "crates/gpui-macos", features = ["font-kit"] }
 
+[target.'cfg(target_os = "ios")'.dependencies]
+block2 = "0.6"
+futures-channel = "0.3"
+# The realizer's hooks into the GPUI window (`NativeWindow`), like gpui_macos above.
+gpui_ios = { path = "crates/gpui-ios", features = ["font-kit"] }
+objc2 = "0.6"
+objc2-core-foundation = "0.3.2"
+objc2-foundation = "0.3.2"
+objc2-quartz-core = "0.3.2"
+objc2-ui-kit = "0.3.2"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # Without x11 and wayland gpui_linux has no windowing backend: named here so apps get both.
 gpui_linux = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232", features = ["x11", "wayland"] }
@@ -91,6 +102,15 @@ parking_lot = "0.12"
 # Without x11 and wayland gpui_linux has no windowing backend and every window is headless.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232", features = ["font-kit", "x11", "wayland"] }
+
+# The iOS examples name gpui_ios so their required feature is on only there.
+[target.'cfg(target_os = "ios")'.dev-dependencies]
+gpui_ios = { path = "crates/gpui-ios", features = ["font-kit"] }
+
+[[example]]
+name = "ios_smoke"
+path = "examples/ios_smoke.rs"
+required-features = ["gpui_ios/font-kit"]
 
 # Every example and probe drives AppKit. Cargo has no per-target targets, so each requires a
 # feature that is only on where gpui_macos is a dependency: macOS.
@@ -185,6 +205,11 @@ path = "examples/tokens.rs"
 required-features = ["gpui_macos/font-kit"]
 
 [[example]]
+name = "hud"
+path = "examples/hud.rs"
+required-features = ["gpui_macos/font-kit"]
+
+[[example]]
 name = "window_chrome"
 path = "examples/window_chrome.rs"
 required-features = ["gpui_macos/font-kit"]
@@ -241,6 +266,7 @@ incremental = true
 [patch."https://github.com/zed-industries/zed"]
 gpui_macos = { path = "crates/gpui-macos" }
 gpui_windows = { path = "crates/gpui-windows" }
+gpui_platform = { path = "crates/gpui-platform" }
 
 [lints.clippy]
 type_complexity = "allow"

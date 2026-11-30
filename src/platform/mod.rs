@@ -40,6 +40,9 @@
 // GPUI's prompt, where WinUI cannot show an alert.
 #[cfg(target_os = "windows")]
 pub(crate) mod interim;
+// The iOS realizer's pure decisions compile everywhere so their tests run on any host.
+#[cfg(any(target_os = "ios", test))]
+pub(crate) mod ios;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
 #[cfg(target_os = "macos")]
@@ -50,12 +53,29 @@ pub(crate) mod shell_dialogs;
 #[cfg(any(target_os = "windows", test))]
 pub(crate) mod windows;
 
+#[cfg(target_os = "ios")]
+pub(crate) use ios::feedback;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::feedback;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::feedback;
 #[cfg(target_os = "windows")]
 pub(crate) use windows::feedback;
+
+#[cfg(target_os = "ios")]
+pub(crate) use ios::haptics;
+
+/// Haptics are an iPhone's; elsewhere playing one does nothing.
+#[cfg(not(target_os = "ios"))]
+pub(crate) mod haptics {
+    use gpui::{App, Window};
+
+    use crate::core::haptics::Haptic;
+
+    pub(crate) fn play(_: Haptic, _: &mut Window, _: &mut App) {}
+
+    pub(crate) fn prepare(_: Haptic, _: &mut Window, _: &mut App) {}
+}
 
 /// What a [`MenuView`](crate::core::menu::MenuView) row holds to build its view.
 #[cfg(target_os = "macos")]

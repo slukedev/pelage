@@ -1,0 +1,33 @@
+Return the gpui_ios platform on iOS
+
+This change applies to crates/gpui_platform/src/gpui_platform.rs of
+zed-industries/zed 90d8514059561f0e44af0a32e84e1c329cef3232.
+
+What it does:
+- `current_platform` returns `gpui_ios::IosPlatform::new(headless)` when
+  the target OS is iOS. Upstream has no iOS branch, so `application()`
+  had no platform to build there.
+- `Cargo.toml` (not in this file) adds `gpui_ios` as an iOS-only
+  dependency, by path to crates/gpui-ios, and forwards the `font-kit`
+  and `runtime_shaders` features to it.
+
+`current_headless_renderer` keeps returning `Ok(None)` on iOS through its
+existing `not(any(macos, linux))` arm.
+
+Re-apply on a roll: git apply --3way patches/0001-ios-platform.patch
+---
+diff --git a/src/gpui_platform.rs b/src/gpui_platform.rs
+--- a/src/gpui_platform.rs
++++ b/src/gpui_platform.rs
+@@ -70,6 +70,11 @@ pub fn current_platform(headless: bool) -> Rc<dyn Platform> {
+         Rc::new(gpui_macos::MacPlatform::new(headless))
+     }
+ 
++    #[cfg(target_os = "ios")]
++    {
++        Rc::new(gpui_ios::IosPlatform::new(headless))
++    }
++
+     #[cfg(target_os = "windows")]
+     {
+         Rc::new(

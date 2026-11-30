@@ -3,6 +3,8 @@
 # The gate, per host OS. Every OS: examples build, formatting, unit tests, docs and zero warnings.
 #   macOS:   both feature configs, the in-process probes and the public surface. Opens a few small
 #            unfocused windows; needs an unlocked session.
+#            With the aarch64-apple-ios-sim and aarch64-apple-ios rustup targets, also the iOS
+#            builds (simulator examples, device library) and clippy for the simulator.
 #   Linux:   clippy, and the showcase example screenshotted under Xvfb (scripts/linux/smoke.sh).
 #   Windows: clippy (run from Git Bash). The WinUI smoke runs in CI, where the runtime is installed.
 set -uo pipefail
@@ -83,6 +85,29 @@ macos() {
   step 'hosted controls reach their handler' dispatch_arms
   step 'public surface holds'         ./scripts/surface.sh
   step 'no warnings in src/, examples/ or probes/' own_warnings --features private-api
+  ios
+}
+
+ios_targets=(aarch64-apple-ios-sim aarch64-apple-ios)
+
+has_ios_targets() {
+  local installed target
+  installed=$(rustup target list --installed 2>/dev/null) || return 1
+  for target in "${ios_targets[@]}"; do
+    grep -qx "$target" <<<"$installed" || return 1
+  done
+}
+
+ios() {
+  if ! has_ios_targets; then
+    printf '\n== iOS skipped: run `rustup target add %s` to check it\n' "${ios_targets[*]}"
+    return
+  fi
+  export IPHONEOS_DEPLOYMENT_TARGET=26.0
+  step 'iOS simulator examples build' cargo build --release --target aarch64-apple-ios-sim --examples
+  step 'iOS device library builds'    cargo build --release --target aarch64-apple-ios --lib
+  step 'iOS clippy'                   cargo clippy --release --target aarch64-apple-ios-sim \
+                                        --all-targets -p native-gpui -p gpui_ios -- -D warnings
 }
 
 portable() {

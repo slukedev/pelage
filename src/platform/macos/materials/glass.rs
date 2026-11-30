@@ -9,7 +9,8 @@ use gpui::{
 };
 use objc2::rc::Retained;
 use objc2::runtime::NSObject;
-use objc2::{MainThreadOnly, define_class, msg_send};
+use objc2::runtime::NSObjectProtocol;
+use objc2::{MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSColor, NSGlassEffectContainerView, NSGlassEffectView, NSGlassEffectViewStyle, NSResponder,
     NSView,
@@ -58,6 +59,7 @@ pub fn glass(id: impl Into<ElementId>) -> Glass {
         corner_radius: None,
         tint: None,
         clear: false,
+        interactive: false,
         #[cfg(feature = "private-api")]
         private: Private::default(),
     }
@@ -69,6 +71,7 @@ pub struct Glass {
     corner_radius: Option<Pixels>,
     tint: Option<Hsla>,
     clear: bool,
+    interactive: bool,
     #[cfg(feature = "private-api")]
     private: Private,
 }
@@ -96,6 +99,12 @@ impl Glass {
 
     pub fn clear(mut self, clear: bool) -> Self {
         self.clear = clear;
+        self
+    }
+
+    /// AppKit's answer to presses, for glass that holds controls.
+    pub(crate) fn interactive(mut self, interactive: bool) -> Self {
+        self.interactive = interactive;
         self
     }
 }
@@ -139,6 +148,18 @@ impl NativeElement for Glass {
         let tint = self.tint.map(tint_color);
         if view.tintColor().as_deref() != tint.as_deref() {
             view.setTintColor(tint.as_deref());
+        }
+        if view.respondsToSelector(sel!(effectIsInteractive))
+            && view.respondsToSelector(sel!(setEffectIsInteractive:))
+        {
+            // SAFETY: a BOOL property AppKit declares on NSGlassEffectView; both accessors are
+            // checked above.
+            unsafe {
+                let interactive: bool = msg_send![&*view, effectIsInteractive];
+                if interactive != self.interactive {
+                    let _: () = msg_send![&*view, setEffectIsInteractive: self.interactive];
+                }
+            }
         }
     }
 }

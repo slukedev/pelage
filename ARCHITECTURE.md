@@ -1,6 +1,6 @@
 # Architecture
 
-NativeGPUI lets one GPUI app look and behave like it belongs on macOS, Windows and Linux. GPUI owns layout, state and rendering of app content. Each platform owns the pixels and behavior of its controls wherever that platform allows it.
+NativeGPUI lets one GPUI app look and behave like it belongs on macOS, iOS, Windows and Linux. GPUI owns layout, state and rendering of app content. Each platform owns the pixels and behavior of its controls wherever that platform allows it.
 
 ## ADR-001: Shared core, per-platform realizers
 
@@ -40,6 +40,46 @@ One public API. Three realizers behind it.
 - Windows apps ship the Windows App SDK runtime (see Deployment).
 - Two vendored GPUI platform crates (`crates/gpui-macos`, `crates/gpui-windows`) must move to a new zed rev together.
 
+## ADR-002: iOS as a fourth realizer, hosted like macOS
+
+**Status:** Accepted  **Date:** 2026-11-29  **Deciders:** Luke
+
+### Context
+
+- GPUI's core is ready for touch at the pinned revision: `TouchEvent`, a gesture arena that turns touches into clicks, pans and pinches, and `WindowInsets` for the safe area and the keyboard. `gpui_apple` (Metal renderer, CoreText, GCD dispatcher, Keychain) already compiles for `target_os = "ios"`.
+- Zed ships no iOS platform crate, and `gpui_platform::current_platform` has no iOS branch.
+- UIKit can host its own views over a `CAMetalLayer` view the same way AppKit does over GPUI's `NSView`, so the macOS model carries over: real views where the platform has them, GPUI for the rest.
+- An iPhone is not a small Mac. Its sidebar is a navigation stack, its menus are long presses and keyboard commands, its window is the whole screen, and its forms are Settings' lists.
+- App code must not change. Every builder, prop and handler has to mean something on iOS or be documented as ignored.
+
+### Decision
+
+A fourth realizer in `src/platform/ios`, hosting UIKit views over the GPUI view through `Host<UIKitSurface>`, on a new GPUI platform crate, `crates/gpui-ios`. A vendored `crates/gpui-platform` returns it on iOS. iPhone only, iOS 26 and later.
+
+| Concern | iOS |
+|---|---|
+| Controls | UIKit views over GPUI (hosted): `UIButton` configurations with glass styles, `UISwitch`, `UISlider`, `UISegmentedControl`, `UIStepper`, `UITextField`, `UIProgressView`, `UIDatePicker`, `UIColorWell`, `UILabel`, `UIImageView` with SF Symbols; pop-ups are buttons whose `UIMenu` is the primary action |
+| Sidebar | Push navigation: a `UINavigationController` whose root is a `UICollectionView` inset-grouped list; a selection pushes its page and GPUI draws the page under a clear view controller |
+| Menus | `UIMenu`s on buttons, `UIContextMenuInteraction` for context menus, `UIKeyCommand`s for the app's menu commands on a hardware keyboard |
+| Window | One full-screen scene, edge to edge; content keeps to the safe area and the keyboard through `WindowInsets`, and the status bar follows the appearance |
+| Theme | Trait changes (appearance, contrast, Dynamic Type) and the Reduce Motion and Reduce Transparency notifications, fed to `core::theme::feed` on change only |
+| Dialogs | `UIDocumentPickerViewController` to open and to export, `UIColorPickerViewController`, links through `UIApplication` |
+| Forms | A native `UICollectionView` list in the inset-grouped style, with list cells, hosted controls as accessories and real section headers and footers |
+
+### Options considered
+
+- **A. Hosted UIKit over GPUI (chosen).** The macOS model again: `core::host` does the bookkeeping, `src/platform/ios` the UIKit half. Controls get the system's touch handling, text input, accessibility, Dynamic Type and Liquid Glass, and they follow each iOS release without work here. It costs a second Apple realizer and a platform crate of our own.
+- **B. GPUI-drawn on iOS.** The Linux model. It needs no platform views, but every control would be a copy of UIKit that drifts each release and lacks system text editing, VoiceOver and haptics. Rejected.
+- **C. A SwiftUI or UIKit shell with GPUI only for content.** It gives the most native chrome, but apps would need Swift code and a second state model, and the shared builders would not reach iOS. Rejected.
+
+### Consequences
+
+- Apps call the same builders; `native_switch(..)` is a `UISwitch` on iPhone.
+- Apps patch `gpui_platform` as well as the platform crates, and ship an `.app` bundle with the Info.plist keys in [docs/ios.md](docs/ios.md).
+- Three vendored GPUI crates and `crates/gpui-ios` move to a new zed rev together.
+- Platform-only props are ignored or mapped on iOS, and their docs say which. iOS-only additions such as haptics have a portable API that is a no-op elsewhere.
+- No iPad, no multiple scenes and no sidebar column. Adding them later is new work in `src/platform/ios` and `crates/gpui-ios`, not an API change.
+
 ## Layout
 
 ```
@@ -68,12 +108,19 @@ src/
     shell_dialogs.rs  GPUI's own file panels (macOS, Windows)
     macos/            AppKitSurface, NativeHost = Host<AppKitSurface>, controls/, chrome/, materials/,
                       feedback.rs, menus, quicklook, services, surfaces, system/ (tokens, wording)
+    ios/              UIKitSurface, NativeHost = Host<UIKitSurface>, controls/, feedback/ (alert,
+                      toast, form), navigation/ (the sidebar's push stack), menus (UIKeyCommand),
+                      context_menu, scroll (native_scroll), dialogs, haptics, system/ (tokens);
+                      plan.rs and rules.rs hold its pure decisions, tested on any host; see docs/ios.md
     windows/          IslandSurface (surface.rs), controls/, feedback.rs, focus.rs (Tab ring),
                       sidebar, menus, titlebar, palette, runtime; see docs/windows.md
     linux/            composed controls/, feedback/ (alert, toast, form), chrome/ (header bar,
                       frame, sidebar), tokens/ (Adwaita, Breeze), portals; see docs/linux.md
 crates/winui          WinUI 3 bindings, the island host and the Windows App SDK bootstrap
 crates/gpui-macos     vendored zed gpui_macos + patches
+crates/gpui-ios       GPUI's iOS platform: UIScene lifecycle, CAMetalLayer view, display link, touch,
+                      keys, UITextInput, insets, VoiceOver; NativeWindow hooks for the realizer
+crates/gpui-platform  vendored zed gpui_platform with an iOS branch
 crates/gpui-windows   vendored zed gpui_windows + patches (island z-order, message filter)
 ```
 
@@ -82,7 +129,7 @@ for it. Until a platform has one, its builders compile but are not elements.
 
 ## Element model
 
-- **Hosted (macOS, Windows).** A builder implements `NativeElement { type Host; layout; paint }`
+- **Hosted (macOS, iOS, Windows).** A builder implements `NativeElement { type Host; layout; paint }`
   and `hosted_element!` turns it into an element. `layout` returns a cached fitting size, keyed by
   control type and props. `paint` gets a `Slot` (key, bounds, content mask) and claims the view
   with `Host::claim`, which reuses it if its type, layer and parent match. The platform diffs
@@ -106,9 +153,11 @@ Alerts, toasts and forms are one API in `controls/` over a `feedback` module per
 (`platform/mod.rs` lists its four items). The shared side owns what must not drift: button order
 and which button Return and Escape pick (`AlertKeys`), the toast queue and its timing
 (`ToastQueue`), and an expander's open state (`Disclosure`). The platform side draws: `NSAlert`,
-`ContentDialog` on an overlay island, or an `AdwAlertDialog` drawn in GPUI; a HUD capsule, an
-`InfoBar`, or an `AdwToast`; System Settings rows, Settings cards, or boxed lists. Form rows are
-GPUI-drawn everywhere and hold native controls, each named by its row's title (`core::a11y`).
+`UIAlertController`, `ContentDialog` on an overlay island, or an `AdwAlertDialog` drawn in GPUI;
+a glass capsule (`NSGlassEffectView`, or `UIGlassEffect` at the top on iOS), an `InfoBar`, or an
+`AdwToast`; System Settings rows, a `UICollectionView` list, Settings cards, or boxed lists. Form
+rows are GPUI-drawn except on iOS and hold native controls, each named by its row's title
+(`core::a11y`).
 
 ## Threading
 
@@ -119,6 +168,8 @@ GPUI-drawn everywhere and hold native controls, each named by its row's title (`
   - Hosted controls draw their own pressed and toggled states in the OS compositor before the app handler runs.
   - Composed controls flip their visual state in the input event and refresh the window in the same frame. The app's value reconciles on the next render.
 - Motion runs at the display's refresh rate. `core::motion::animate` samples by elapsed time, never by frame count, and asks for another frame only while moving, so nothing ticks while idle. With `Theme::reduced_motion` an `Animation` is already over.
+- On iOS a `CADisplayLink` runs at up to the screen's maximum rate and is paused whenever a tick neither drew nor asked for another frame, so an idle window costs no CPU. In the background the link stops and nothing touches Metal, which iOS would end the app for; the first foreground frame redraws everything.
+- UIKit callbacks (control actions, delegates, trait changes) read what they need and defer GPUI work to a later main-queue turn, so GPUI is never re-entered from inside UIKit.
 
 ## Theme
 
@@ -126,11 +177,13 @@ GPUI-drawn everywhere and hold native controls, each named by its row's title (`
 
 ## Security
 
-- `unsafe` is confined to `platform/*` and `crates/winui`. Every block carries a SAFETY comment. `core/` denies `unsafe_code`.
+- `unsafe` is confined to `platform/*`, `crates/winui` and `crates/gpui-ios`. Every block carries a SAFETY comment. `core/` denies `unsafe_code`.
+- iOS uses public UIKit API only: no private selectors and no `dlopen`. Values crossing from UIKit are checked for nil and class before use, and Objective-C callbacks that run Rust catch panics instead of unwinding into UIKit.
 - Runtime DLLs load with `LoadLibraryExW(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)`, never the default search path.
 - A missing Windows App SDK runtime returns an error that names what to install. It never crashes at load.
 - Portal and OS inputs are treated as untrusted: values are clamped and validated, and their absence is tolerated.
-- URLs open only through the platform opener (NSWorkspace, ShellExecuteW with the `open` verb on validated schemes, OpenURI portal).
+- URLs open only through the platform opener (NSWorkspace, `UIApplication.open`, ShellExecuteW with the `open` verb on validated schemes, OpenURI portal). iOS also checks that UIKit parsed the same scheme the allowlist passed.
+- On iOS a picked file's security scope is opened only for files the user picked, and held for the newest 32. Saved bytes are staged in the app's `tmp` and deleted after the export. The pasteboard is read only when the app pastes; enabling Paste asks `hasStrings`, which never prompts.
 - CI runs `cargo deny` (advisories and licenses) on every push.
 
 ## Deployment (Windows)
