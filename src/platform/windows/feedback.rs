@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 use ::windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
 use futures::channel::oneshot;
 use gpui::{
-    AnyElement, App, BoxShadow, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement,
-    ParentElement, Role, SharedString, StatefulInteractiveElement, Style, Styled, Task, Window,
-    div, point, prelude::FluentBuilder, px,
+    AnyElement, App, BoxShadow, ElementId, FocusHandle, FontWeight, Hsla, InteractiveElement,
+    IntoElement, ParentElement, Role, SharedString, StatefulInteractiveElement, Style, Styled,
+    Task, Window, div, point, prelude::FluentBuilder, px,
 };
 use winui::bindings::{
     AutomationNotificationKind, AutomationNotificationProcessing, Button, ButtonBase,
@@ -34,6 +34,7 @@ use crate::platform::windows::alert_slots::{DialogResult, DialogSlots};
 use crate::platform::windows::controls::{
     Live, NativeElement, Shared, WinHost, fire, measured, place,
 };
+use crate::platform::windows::focus::{Direction, Stop};
 use crate::platform::windows::glyphs::fluent_glyph;
 use crate::platform::windows::root::native_opacity;
 use crate::platform::windows::surface::{self, Slot};
@@ -439,6 +440,8 @@ struct Ink {
     stroke: Hsla,
     expanded: Hsla,
     critical: Hsla,
+    focus_outer: Hsla,
+    focus_inner: Hsla,
 }
 
 fn argb(value: u32) -> Hsla {
@@ -472,6 +475,8 @@ fn ink(cx: &App) -> Ink {
         stroke: pick(0xFFE5_E5E5, 0xFF1D_1D1D),
         expanded: pick(0xFFF7_F7F7, 0xFF2C_2C2C),
         critical: pick(0xFFC4_2B1C, 0xFFFF_99A4),
+        focus_outer: pick(0xE400_0000, 0xFFFF_FFFF),
+        focus_inner: pick(0xB3FF_FFFF, 0xB300_0000),
     }
 }
 
@@ -732,6 +737,7 @@ fn card(row: FormRow, ink: &Rc<Ink>, window: &mut Window, cx: &mut App) -> AnyEl
         (true, false) => ink.text,
     };
     surface_row(
+        &id.clone(),
         div()
             .id(id)
             .min_h(px(CARD_MIN_HEIGHT))
@@ -746,20 +752,32 @@ fn card(row: FormRow, ink: &Rc<Ink>, window: &mut Window, cx: &mut App) -> AnyEl
         parts,
         enabled,
         ink,
+        window,
+        cx,
     )
 }
 
 /// A card's surface: hover and press where it is clickable, and its name and role for UI
 /// Automation. A switch card leaves the toggling to its `ToggleSwitch`, which UIA already sees.
+/// A card that leads somewhere is a Tab stop between the islands around it: Space or Enter
+/// activates it, and keyboard focus draws Fluent's focus visual around it.
+#[allow(clippy::too_many_arguments)]
 fn surface_row(
+    id: &ElementId,
     base: gpui::Stateful<gpui::Div>,
     header: impl IntoElement,
     label: SharedString,
     parts: Parts,
     enabled: bool,
     ink: &Ink,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
     let activate = parts.activate.filter(|_| enabled);
+    let stop = activate
+        .as_ref()
+        .filter(|_| parts.chevron.is_some())
+        .map(|activate| CardStop::of(id, activate.clone(), window, cx));
     let (hover, pressed) = (ink.card_hover, ink.card_pressed);
     let role = if parts.chevron.is_some() {
         Role::Button
@@ -781,6 +799,7 @@ fn surface_row(
                 .active(move |style| style.bg(pressed))
                 .on_click(move |_, window, cx| activate(window, cx))
         })
+        .when_some(stop, |this, stop| stop.apply(this, ink, window))
         .child(header)
         .children(trailing)
         .when_some(parts.chevron, |this, chevron| {
@@ -795,6 +814,113 @@ fn surface_row(
             )
         })
         .into_any_element()
+}
+
+/// A card's place in the keyboard's Tab order.
+struct CardStop {
+    focus: FocusHandle,
+    keyboard: Rc<Cell<bool>>,
+    index: Rc<Cell<usize>>,
+    activate: Activate,
+}
+
+impl CardStop {
+    fn of(id: &ElementId, activate: Activate, window: &mut Window, cx: &mut App) -> Self {
+        let key = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "stop".into());
+        let state = window.use_keyed_state(key, cx, |_, cx| {
+            (cx.focus_handle(), Rc::new(Cell::new(false)))
+        });
+        let (focus, keyboard) = state.read(cx).clone();
+        Self {
+            focus,
+            keyboard,
+            index: Rc::new(Cell::new(0)),
+            activate,
+        }
+    }
+
+    fn apply(
+        self,
+        card: gpui::Stateful<gpui::Div>,
+        ink: &Ink,
+        window: &Window,
+    ) -> gpui::Stateful<gpui::Div> {
+        let visible = self.keyboard.get() && self.focus.is_focused(window);
+        let (outer, inner) = (ink.focus_outer, ink.focus_inner);
+        let (focus, keyboard, index) = (
+            self.focus.clone(),
+            self.keyboard.clone(),
+            self.index.clone(),
+        );
+        let pointer = self.keyboard.clone();
+        let (on_down, on_up) = (self.activate.clone(), self.activate);
+        card.relative()
+            .track_focus(&self.focus)
+            .on_mouse_down(gpui::MouseButton::Left, move |_, _, _| pointer.set(false))
+            .on_key_down(move |event, window, cx| {
+                let keys = &event.keystroke;
+                match keys.key.as_str() {
+                    "tab" if !keys.modifiers.control && !keys.modifiers.alt => {
+                        cx.stop_propagation();
+                        let direction = if keys.modifiers.shift {
+                            Direction::Backward
+                        } else {
+                            Direction::Forward
+                        };
+                        let host = WinHost::get(window, cx);
+                        let shared = host.inspect(|surface, _| surface.shared().clone());
+                        if !matches!(
+                            shared.step_focus(Stop::Card(index.get()), direction),
+                            Some(Stop::Card(_))
+                        ) {
+                            window.blur(cx);
+                        }
+                    }
+                    "enter" if !keys.modifiers.modified() => {
+                        cx.stop_propagation();
+                        on_down(window, cx);
+                    }
+                    _ => {}
+                }
+            })
+            .on_key_up(move |event, window, cx| {
+                if event.keystroke.key == "space" && !event.keystroke.modifiers.modified() {
+                    cx.stop_propagation();
+                    on_up(window, cx);
+                }
+            })
+            .child(
+                gpui::canvas(
+                    |_, _, _| {},
+                    move |_, _, window, cx| {
+                        self.index
+                            .set(surface::add_card(window, cx, focus, keyboard));
+                    },
+                )
+                .absolute()
+                .size_0(),
+            )
+            .when(visible, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .top(px(-3.))
+                        .left(px(-3.))
+                        .right(px(-3.))
+                        .bottom(px(-3.))
+                        .rounded(px(RADIUS + 3.))
+                        .border_2()
+                        .border_color(outer)
+                        .child(
+                            div()
+                                .size_full()
+                                .rounded(px(RADIUS + 1.))
+                                .border_1()
+                                .border_color(inner),
+                        ),
+                )
+            })
+    }
 }
 
 struct Header {
@@ -873,6 +999,7 @@ fn expander(
         expanded: Some(open),
     };
     let header_card = surface_row(
+        &id,
         div()
             .id(id.clone())
             .min_h(px(CARD_MIN_HEIGHT))
@@ -887,6 +1014,8 @@ fn expander(
         parts,
         enabled,
         ink,
+        window,
+        cx,
     );
     div()
         .flex()
@@ -911,7 +1040,7 @@ fn expander(
 }
 
 /// A row inside an expander: inset past the header's icon, a line above it.
-fn item(row: FormRow, ink: &Rc<Ink>, _: &mut Window, _: &mut App) -> AnyElement {
+fn item(row: FormRow, ink: &Rc<Ink>, window: &mut Window, cx: &mut App) -> AnyElement {
     let FormRow {
         id,
         title,
@@ -929,6 +1058,7 @@ fn item(row: FormRow, ink: &Rc<Ink>, _: &mut Window, _: &mut App) -> AnyElement 
     };
     let clickable = parts.chevron.is_some();
     surface_row(
+        &id.clone(),
         div()
             .id(id)
             .min_h(px(ITEM_MIN_HEIGHT))
@@ -942,5 +1072,7 @@ fn item(row: FormRow, ink: &Rc<Ink>, _: &mut Window, _: &mut App) -> AnyElement 
         parts,
         enabled,
         ink,
+        window,
+        cx,
     )
 }

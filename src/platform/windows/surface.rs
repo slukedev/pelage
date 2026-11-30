@@ -22,7 +22,7 @@ use ::windows::Win32::UI::Input::KeyboardAndMouse::{
 use ::windows::Win32::UI::WindowsAndMessaging::{
     GA_ROOT, GetAncestor, IsChild, MSG, WM_CHAR, WM_KEYDOWN, WM_KEYUP,
 };
-use gpui::{App, AsyncWindowContext, Bounds, Pixels, Point, Style, Window, px, size};
+use gpui::{App, AsyncWindowContext, Bounds, FocusHandle, Pixels, Point, Style, Window, px, size};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winui::bindings::{
     Canvas, E_FAIL, FlyoutBase, FlyoutShowMode, FlyoutShowOptions, FrameworkElement, Grid, Panel,
@@ -33,7 +33,7 @@ use winui::windows_core::{EventRevoker, Interface, Result};
 use crate::core::host::{Dispatch, Edge, Host, Read, Surface};
 use crate::core::theme::{Appearance, Theme};
 use crate::core::value::{Layer, NativeValue, ValueKind, hash_of};
-use crate::platform::windows::focus::{Direction, FocusRing, PANE, TERMINUS};
+use crate::platform::windows::focus::{Direction, FocusRing, PANE, Stop, TERMINUS, walk_stops};
 use crate::platform::windows::geometry::{PhysicalRect, sane_scale, to_physical};
 use crate::platform::windows::xaml::{contain, element_theme, report};
 use crate::platform::windows::{runtime, sidebar, theme, window};
@@ -120,6 +120,14 @@ pub struct ElementNode {
     island: Cell<u64>,
 }
 
+/// A GPUI-drawn control the keyboard stops at, between the islands painted around it.
+#[derive(Clone)]
+pub(crate) struct Card {
+    after: u64,
+    focus: FocusHandle,
+    keyboard: Rc<Cell<bool>>,
+}
+
 #[derive(Clone)]
 pub enum Node {
     Layer(Layer),
@@ -130,11 +138,24 @@ pub enum Node {
     Inert,
 }
 
+impl Node {
+    /// Its place in the Tab ring: the island it is in.
+    fn ring_id(&self) -> Option<u64> {
+        match self {
+            Node::Terminus => Some(TERMINUS),
+            Node::Island(island) => Some(island.id),
+            Node::Element(element) => Some(element.island.get()),
+            _ => None,
+        }
+    }
+}
+
 /// The surface's state, shared with the island callbacks that move focus.
 pub(crate) struct Shared {
     hwnd: isize,
     islands: RefCell<HashMap<u64, Rc<IslandNode>>>,
     ring: RefCell<FocusRing>,
+    cards: RefCell<Vec<Card>>,
     next_id: Cell<u64>,
     scale: Cell<f32>,
     appearance: Cell<Option<Appearance>>,
@@ -234,35 +255,89 @@ impl Shared {
         self.islands.borrow().get(&id).cloned()
     }
 
-    /// Moves keyboard focus from `from` to the next island in `direction` that takes it, or to
-    /// GPUI. Says whether an island took it.
+    /// Moves keyboard focus from island `from` on in `direction`; says whether a stop took it.
     pub(crate) fn move_focus(&self, from: u64, direction: Direction) -> bool {
+        self.step_focus(Stop::Island(from), direction).is_some()
+    }
+
+    /// Moves keyboard focus from `from` to the next stop in `direction` that takes it, or to GPUI.
+    /// Answers the stop that took it.
+    pub(crate) fn step_focus(&self, from: Stop, direction: Direction) -> Option<Stop> {
         let pane = || sidebar::enter(self.hwnd, direction);
         match (from, direction) {
-            (TERMINUS, Direction::Forward) if pane() => return true,
-            (PANE, Direction::Backward) => {
+            (Stop::Island(TERMINUS), Direction::Forward) if pane() => {
+                return Some(Stop::Island(PANE));
+            }
+            (Stop::Island(PANE), Direction::Backward) => {
                 self.focus_gpui();
-                return false;
+                return None;
             }
             _ => {}
         }
-        let start = if from == PANE { TERMINUS } else { from };
-        // A copy: moving focus raises XAML events that may retire an island and edit the ring.
+        let start = match from {
+            Stop::Island(PANE) => Stop::Island(TERMINUS),
+            other => other,
+        };
+        // Copies: moving focus raises XAML events that may retire an island and edit the ring.
         let ring = self.ring.borrow().clone();
-        let target = ring.walk(start, direction, |id| {
-            self.island(id)
-                .is_some_and(|island| !island.hidden.get() && island.navigate(direction))
-        });
+        let cards = self.cards.borrow().clone();
+        let accepts = |stop| match stop {
+            Stop::Island(id) => self
+                .island(id)
+                .is_some_and(|island| !island.hidden.get() && island.navigate(direction)),
+            Stop::Card(index) => cards.get(index).is_some_and(|card| self.focus_card(card)),
+        };
+        let after: Vec<u64> = cards.iter().map(|card| card.after).collect();
+        let target = match ring.stops(&after) {
+            Some(stops) => walk_stops(&stops, start, direction, accepts),
+            None => {
+                let from = match start {
+                    Stop::Island(id) => id,
+                    Stop::Card(index) => after.get(index).copied().unwrap_or(TERMINUS),
+                };
+                ring.walk(from, direction, |id| accepts(Stop::Island(id)))
+                    .map(Stop::Island)
+            }
+        };
         match target {
-            Some(TERMINUS) | None => {
-                if direction == Direction::Backward && from != PANE && pane() {
-                    return true;
+            Some(Stop::Island(TERMINUS)) | None => {
+                if direction == Direction::Backward && from != Stop::Island(PANE) && pane() {
+                    return Some(Stop::Island(PANE));
                 }
                 self.focus_gpui();
-                false
+                None
             }
-            Some(_) => true,
+            stop => stop,
         }
+    }
+
+    /// GPUI takes the keyboard and, a turn later, the card its focus.
+    fn focus_card(&self, card: &Card) -> bool {
+        card.keyboard.set(true);
+        self.gpui_focused.set(true);
+        self.focus_gpui();
+        let focus = card.focus.clone();
+        defer(&self.cx, move |window, cx| {
+            window.focus(&focus, cx);
+            window.refresh();
+        });
+        true
+    }
+
+    /// Adds a card painted now, after whichever island was painted last.
+    pub(crate) fn add_card(
+        &self,
+        after: Option<u64>,
+        focus: FocusHandle,
+        keyboard: Rc<Cell<bool>>,
+    ) -> usize {
+        let mut cards = self.cards.borrow_mut();
+        cards.push(Card {
+            after: after.unwrap_or(TERMINUS),
+            focus,
+            keyboard,
+        });
+        cards.len() - 1
     }
 
     pub(crate) fn focus_gpui(&self) {
@@ -334,6 +409,7 @@ impl Shared {
         });
         overlay.place(self.content.get(), self.scale.get());
         self.overlays.borrow_mut().push(overlay.clone());
+        defer(&self.cx, |window, _| window.refresh());
         Ok(overlay)
     }
 
@@ -346,6 +422,7 @@ impl Shared {
         if self.overlays.borrow().is_empty() {
             self.focus_gpui();
         }
+        defer(&self.cx, |window, _| window.refresh());
     }
 
     /// Once per frame from `native_root`: where the content is, which overlays cover.
@@ -355,6 +432,10 @@ impl Shared {
         for overlay in self.overlays.borrow().iter() {
             overlay.place(content, scale);
         }
+    }
+
+    pub(crate) fn has_overlay(&self) -> bool {
+        !self.overlays.borrow().is_empty()
     }
 
     pub(crate) fn appearance(&self) -> Option<Appearance> {
@@ -612,6 +693,7 @@ impl IslandSurface {
         self.shared.sync_theme(Theme::global(cx).appearance);
         self.shared.sync_scale(window.scale_factor());
         self.shared.gpui_focused.set(window.focused(cx).is_some());
+        self.shared.cards.borrow_mut().clear();
     }
 }
 
@@ -648,6 +730,7 @@ impl Surface for IslandSurface {
             hwnd,
             islands: RefCell::new(HashMap::new()),
             ring: RefCell::new(FocusRing::default()),
+            cards: RefCell::new(Vec::new()),
             next_id: Cell::new(TERMINUS + 1),
             scale: Cell::new(sane_scale(window.scale_factor())),
             appearance: Cell::new(Some(Theme::global(cx).appearance)),
@@ -835,17 +918,27 @@ impl Surface for IslandSurface {
     }
 
     fn link_focus(&self, from: &Node, to: Option<&Node>) {
-        let id = |node: &Node| match node {
-            Node::Terminus => Some(TERMINUS),
-            Node::Island(island) => Some(island.id),
-            Node::Element(element) => Some(element.island.get()),
-            _ => None,
-        };
-        let Some(from) = id(from) else {
+        let Some(from) = from.ring_id() else {
             return;
         };
-        self.shared.ring.borrow_mut().link(from, to.and_then(id));
+        self.shared
+            .ring
+            .borrow_mut()
+            .link(from, to.and_then(Node::ring_id));
     }
+}
+
+/// Makes the element being painted a Tab stop between the islands painted around it; answers
+/// its place among this frame's cards.
+pub(crate) fn add_card(
+    window: &mut Window,
+    cx: &mut App,
+    focus: FocusHandle,
+    keyboard: Rc<Cell<bool>>,
+) -> usize {
+    let host = WinHost::get(window, cx);
+    let after = host.last_placed(Node::ring_id);
+    host.inspect(|surface, _| surface.shared.add_card(after, focus, keyboard))
 }
 
 /// The per-window surface, starting WinUI on first use; `None` while the runtime is unavailable.
@@ -865,7 +958,10 @@ pub(crate) fn tab_into_islands(msg: &MSG) -> bool {
     else {
         return false;
     };
-    if shared.gpui_focused.get() || (shared.ring.borrow().is_empty() && !sidebar::has_pane(hwnd)) {
+    let nowhere = shared.ring.borrow().is_empty()
+        && shared.cards.borrow().is_empty()
+        && !sidebar::has_pane(hwnd);
+    if shared.gpui_focused.get() || nowhere {
         return false;
     }
     if key_held(VK_CONTROL) || key_held(VK_MENU) {

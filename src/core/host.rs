@@ -379,6 +379,17 @@ impl<S: Surface> Host<S> {
         self.0.borrow().order.len()
     }
 
+    /// The latest view placed this frame that `pick` answers for.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub(crate) fn last_placed<R>(&self, mut pick: impl FnMut(&S::View) -> Option<R>) -> Option<R> {
+        let state = self.0.borrow();
+        state
+            .order
+            .iter()
+            .rev()
+            .find_map(|key| state.slots.get(key).and_then(|slot| pick(&slot.view)))
+    }
+
     pub(crate) fn alpha(&self) -> f32 {
         self.0.borrow().alpha
     }

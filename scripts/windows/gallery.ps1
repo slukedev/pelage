@@ -44,6 +44,34 @@ function Check-Feedback($app, [string]$name, [string]$log, [bool]$strict) {
     if (Find-Anywhere $app.Id "Backup finished") { Note "ok    $name toast shown" } elseif ($strict) { $failures.Add("$name toast not in the UIA tree") }
 }
 
+# Tab walks islands and GPUI-drawn cards in the order they are drawn; Enter and Space activate a card.
+function Check-Keyboard($app, [string]$log) {
+    $frame = [Smoke]::Frame($app.MainWindowHandle)
+    $null = [Smoke]::SetForegroundWindow($app.MainWindowHandle)
+    [Smoke]::Click($frame.Right - 30, $frame.Bottom - 30)
+    Start-Sleep -Milliseconds 300
+    $want = @{ "Sounds" = @(0x0D, "gallery: expand Sounds ->"); "Back Up" = @(0x20, "gallery: backup started") }
+    $path = [System.Collections.Generic.List[string]]::new()
+    for ($i = 0; $i -lt 40 -and $want.Count; $i++) {
+        [Smoke]::Key(0x09)
+        Start-Sleep -Milliseconds 250
+        $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+        $name = if ($focused) { $focused.Current.Name } else { "" }
+        $path.Add($name)
+        if ($want.ContainsKey($name)) {
+            $key, $expect = $want[$name]
+            $want.Remove($name)
+            [Smoke]::Key([byte]$key)
+            if (Wait-Log $log $expect) { Note "ok    Tab reached '$name'; its key logged '$expect'" }
+            else { $failures.Add("keyboard: '$name' got focus, but its key did not log '$expect'") }
+            Start-Sleep -Milliseconds 300
+            Save-Shots $app "gallery-keyboard-$($name.Replace(' ', '-').ToLower())"
+        }
+    }
+    Note "Tab order: $($path -join ' > ')"
+    foreach ($name in $want.Keys) { $failures.Add("keyboard: Tab never reached '$name'") }
+}
+
 $pages = "Controls", "Text", "Pickers", "Menus", "Lists", "Dialogs", "Motion", "Theme"
 $runs = [System.Collections.Generic.List[string]]::new()
 foreach ($appearance in "light", "dark") {
@@ -65,6 +93,9 @@ foreach ($appearance in "light", "dark") {
                 Start-Sleep -Milliseconds 400
                 Save-Shots $app "gallery-$name-clicked"
                 Click-Control $app $elements $log "Text page" "NavigationViewItem" "Text" "gallery: page Text"
+            }
+            if ($page -eq "Controls" -and $appearance -eq "dark") {
+                Check-Keyboard $app $log
             }
             if ($page -eq "Motion") {
                 Check-Feedback $app $name $log ($appearance -eq "light")
