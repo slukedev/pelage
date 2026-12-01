@@ -38,5 +38,7 @@ while IFS= read -r name; do
 done < <(compgen -e)
 
 "${adb[@]}" install -r -t "$apk" >&2
-"${adb[@]}" shell am start -W -S -n "$package/dev.sluke.nativegpui.NativeGpuiActivity" "${extras[@]}" >&2
+# The sample opts into Android 16's enforceIntentFilter, so the launch names the launcher
+# filter's action and category, not only the component.
+"${adb[@]}" shell am start -W -S -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$package/dev.sluke.nativegpui.NativeGpuiActivity" "${extras[@]}" >&2
 "${adb[@]}" shell pidof "$package"

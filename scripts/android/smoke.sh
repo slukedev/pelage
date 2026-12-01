@@ -76,7 +76,7 @@ printf 'smoke: installing %s\n' "$apk"
 "${adb[@]}" install -r -t "$apk" >/dev/null
 "${adb[@]}" shell cmd uimode night no >/dev/null
 "${adb[@]}" logcat -c
-"${adb[@]}" shell am start -W -S -n "$activity" >/dev/null
+"${adb[@]}" shell am start -W -S -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$activity" >/dev/null
 pid=$("${adb[@]}" shell pidof "$package" | tr -d '\r' || true)
 [[ $pid =~ ^[0-9]+$ ]] || { printf 'smoke: %s is not running after launch\n' "$package" >&2; exit 1; }
 printf 'smoke: %s is pid %s\n' "$package" "$pid"
