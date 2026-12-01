@@ -47,6 +47,10 @@ pub(crate) struct Host {
     pub(crate) frame_pending: Cell<bool>,
     pub(crate) high_frame_rate: Cell<bool>,
     pub(crate) back_enabled: Cell<Option<bool>>,
+    /// Between `onStart` and `onStop`.
+    pub(crate) started: Cell<bool>,
+    /// Between `onResume` and `onPause`.
+    pub(crate) resumed: Cell<bool>,
 }
 
 impl Host {
@@ -61,6 +65,8 @@ impl Host {
             frame_pending: Cell::new(false),
             high_frame_rate: Cell::new(false),
             back_enabled: Cell::new(None),
+            started: Cell::new(false),
+            resumed: Cell::new(false),
         }
     }
 

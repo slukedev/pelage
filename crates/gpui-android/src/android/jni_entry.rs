@@ -629,6 +629,11 @@ extern "system" fn native_lifecycle<'local>(
         let (Some(host), Some(state)) = (host::lookup(handle), platform_state()) else {
             return;
         };
+        match phase {
+            STARTED | STOPPED => host.started.set(phase == STARTED),
+            RESUMED | PAUSED => host.resumed.set(phase == RESUMED),
+            _ => {}
+        }
         let is_current = state
             .host()
             .is_some_and(|current| Rc::ptr_eq(&current, &host));

@@ -38,12 +38,20 @@ fi
 until [[ $("${adb[@]}" shell getprop sys.boot_completed | tr -d '\r') == 1 ]]; do sleep 1; done
 
 night_before=$("${adb[@]}" shell cmd uimode night | tr -d '\r' | sed -n 's/^Night mode: //p')
-restore() {
+# Always: keep the log, show the app's last lines on failure, restore night mode.
+finish() {
+  local status=$?
+  "${adb[@]}" logcat -d -v threadtime >"$log" 2>/dev/null || true
+  if (( status != 0 )); then
+    printf 'smoke: failed; the last lines from the app and the runtime:\n' >&2
+    grep -E "gpui|nativegpui|AndroidRuntime|DEBUG|libc|linker|$package" "$log" | tail -n 80 >&2 || true
+  fi
   case $night_before in
     yes|no|auto) "${adb[@]}" shell cmd uimode night "$night_before" >/dev/null || true ;;
   esac
+  return "$status"
 }
-trap restore EXIT
+trap finish EXIT
 
 shot() {
   "${adb[@]}" exec-out screencap -p >"$1"
@@ -64,12 +72,13 @@ ticks() {
   "${adb[@]}" shell cat "/proc/$pid/stat" | tr -d '\r' | sed 's/^.*) //' | awk '{ print $12 + $13 }'
 }
 
+printf 'smoke: installing %s\n' "$apk"
 "${adb[@]}" install -r -t "$apk" >/dev/null
 "${adb[@]}" shell cmd uimode night no >/dev/null
 "${adb[@]}" logcat -c
 "${adb[@]}" shell am start -W -S -n "$activity" >/dev/null
-pid=$("${adb[@]}" shell pidof "$package" | tr -d '\r')
-[[ $pid =~ ^[0-9]+$ ]] || { printf 'smoke: %s did not start\n' "$package" >&2; exit 1; }
+pid=$("${adb[@]}" shell pidof "$package" | tr -d '\r' || true)
+[[ $pid =~ ^[0-9]+$ ]] || { printf 'smoke: %s is not running after launch\n' "$package" >&2; exit 1; }
 printf 'smoke: %s is pid %s\n' "$package" "$pid"
 
 fail=0

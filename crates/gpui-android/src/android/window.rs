@@ -212,6 +212,8 @@ impl WindowState {
     /// Shows this window in `host`'s activity.
     pub(crate) fn attach(&self, host: &Rc<Host>) {
         *self.host.borrow_mut() = Rc::downgrade(host);
+        self.set_visible(host.started.get());
+        self.set_active(host.resumed.get());
         self.config_changed(&host.config.get());
         self.surface_changed();
     }
