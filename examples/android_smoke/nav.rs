@@ -58,13 +58,6 @@ fn items() -> Vec<SidebarItem> {
     ]
 }
 
-fn title_of(id: &str) -> Option<&'static str> {
-    MAIL.iter()
-        .chain(LABELS)
-        .find(|row| row.0 == id)
-        .map(|row| row.1)
-}
-
 fn row_menu() -> Vec<MenuEntry> {
     vec![
         MenuEntry::item("Mark all as read").symbol("envelope.open"),
@@ -155,101 +148,81 @@ impl Render for NavSmoke {
             .try_global::<SidebarMetrics>()
             .copied()
             .unwrap_or_default();
-        let title = self
-            .selected
-            .as_deref()
-            .and_then(title_of)
-            .unwrap_or("Nothing selected");
-        let detail = match self.selected.as_deref() {
-            Some(id) => format!("Messages in {}", title_of(id).unwrap_or(id)),
-            None => "Pick a mailbox in the list.".to_owned(),
-        };
+        // The page bar is the page's title, so the page starts with its content.
+        let empty = self.selected.is_none().then(|| {
+            div()
+                .text_size(px(16.))
+                .text_color(palette.on_surface_variant)
+                .child("Pick a mailbox in the list.")
+        });
+        let card = native_context_menu(
+            "nav-region",
+            div()
+                .id("nav-card")
+                .role(Role::Button)
+                .aria_label("Message from Ada, long press for options")
+                .relative()
+                .p(px(16.))
+                .rounded(px(16.))
+                .bg(palette.container)
+                .border_1()
+                .border_color(palette.outline)
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(div().font_weight(FontWeight::MEDIUM).child("Ada Lovelace"))
+                .child(
+                    div()
+                        .text_color(palette.on_surface_variant)
+                        .child("Long press this message for its options."),
+                )
+                .child(report("longpress", true)),
+        )
+        .entries(region_menu())
+        .on_select(|index, _, _| log::info!("smoke: nav menu {index}"));
+        let messages = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .children((1..=24).map(|n| {
+                div()
+                    .h(px(56.))
+                    .px(px(16.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(12.))
+                    .bg(palette.container)
+                    .child(format!("Message {n}"))
+            }));
         native_root(
             div()
                 .id("nav-page")
                 .size_full()
                 .bg(palette.surface)
                 .text_color(palette.on_surface)
-                .pt(metrics.top)
-                .pl(metrics.left + px(16.))
-                .pr(metrics.right + px(16.))
-                .flex()
-                .flex_col()
-                .gap(px(16.))
+                .child(offset_log(&self.scroll))
                 .child(
-                    div()
-                        .id("nav-heading")
-                        .role(Role::Heading)
-                        .aria_label(title)
-                        .pt(px(8.))
-                        .text_size(px(28.))
-                        .line_height(px(36.))
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(px(16.))
-                        .text_color(palette.on_surface_variant)
-                        .child(detail),
-                )
-                .child(
-                    native_context_menu(
-                        "nav-region",
+                    // One scroll for the whole page, so the page bar collapses as it scrolls.
+                    native_scroll("nav-messages", &self.scroll).child(
+                        // Padding, not a margin: the scroll extent counts it.
                         div()
-                            .id("nav-card")
-                            .role(Role::Button)
-                            .aria_label("Message from Ada, long press for options")
-                            .relative()
-                            .p(px(16.))
-                            .rounded(px(16.))
-                            .bg(palette.container)
-                            .border_1()
-                            .border_color(palette.outline)
+                            .pt(metrics.top + px(8.))
+                            .pl(metrics.left + px(16.))
+                            .pr(metrics.right + px(16.))
+                            .pb(metrics.bottom + px(16.))
                             .flex()
                             .flex_col()
-                            .gap(px(4.))
-                            .child(div().font_weight(FontWeight::MEDIUM).child("Ada Lovelace"))
+                            .gap(px(16.))
+                            .children(empty)
+                            .child(card)
                             .child(
                                 div()
-                                    .text_color(palette.on_surface_variant)
-                                    .child("Long press this message for its options."),
+                                    .relative()
+                                    .child(self.field.clone())
+                                    .child(report("field", false)),
                             )
-                            .child(report("longpress", true)),
-                    )
-                    .entries(region_menu())
-                    .on_select(|index, _, _| log::info!("smoke: nav menu {index}")),
-                )
-                .child(
-                    div()
-                        .relative()
-                        .child(self.field.clone())
-                        .child(report("field", false)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .child(offset_log(&self.scroll))
-                        .child(
-                            native_scroll("nav-messages", &self.scroll).child(
-                                // Padding, not a margin: the scroll extent counts it.
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(8.))
-                                    .pb(metrics.bottom + px(16.))
-                                    .children((1..=24).map(|n| {
-                                        div()
-                                            .h(px(56.))
-                                            .px(px(16.))
-                                            .flex()
-                                            .items_center()
-                                            .rounded(px(12.))
-                                            .bg(palette.container)
-                                            .child(format!("Message {n}"))
-                                    })),
-                            ),
-                        ),
+                            .child(messages),
+                    ),
                 ),
         )
         .title("Smoke")

@@ -26,8 +26,10 @@ use crate::platform::android::batch::{Kind, Prop};
 use crate::platform::android::controls::symbols::material_name;
 use crate::platform::android::host::{EventPayload, NativeEvent, NativeHost, NativeRead};
 
-/// The page's top app bar under the status bar, M3's small top app bar height.
-pub(crate) const APP_BAR: f32 = 64.;
+/// The page's top app bar under the status bar: M3 Expressive's large flexible bar, expanded
+/// (`LargeFlexibleAppBarWithoutSubtitleExpandedHeight`). The bar is the page's title, so pages
+/// do not repeat it; it collapses to the small bar as the page scrolls.
+pub(crate) const APP_BAR: f32 = 120.;
 
 /// Fields per row in the `Items` prop: id, title, symbol, badge, depth, flags.
 const STRIDE: usize = 6;
@@ -472,7 +474,9 @@ pub(crate) fn installed(window: &Window, cx: &App) -> bool {
 
 /// Writes the window's sidebar into this frame's batch: only what changed since the last frame.
 /// `title` is the root list's large title.
-pub(crate) fn sync(title: Option<&SharedString>, window: &mut Window, cx: &mut App) {
+/// `scrolled` is how far the page's GPUI scrolling is from its top, in dp: the page bar
+/// collapses by as much.
+pub(crate) fn sync(title: Option<&SharedString>, scrolled: f32, window: &mut Window, cx: &mut App) {
     let Some(sidebar) = NativeSidebar::get(window, cx) else {
         return;
     };
@@ -500,7 +504,8 @@ pub(crate) fn sync(title: Option<&SharedString>, window: &mut Window, cx: &mut A
             .str(Prop::Text, &selected)
             .bool(Prop::Expanded, !state.collapsed.get())
             .bool(Prop::Activatable, state.on_menu.borrow().is_some())
-            .f32(Prop::Width, thickness);
+            .f32(Prop::Width, thickness)
+            .f64(Prop::Value, f64::from(scrolled));
         if let Some(menu) = &*menu {
             props
                 .menu(Prop::Menu, &menu.entries, &material_name)

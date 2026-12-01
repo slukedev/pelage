@@ -74,13 +74,13 @@ impl NativeRoot {
         let navigation = sidebar::installed(window, cx);
         TOP_BAR.set(self.title.is_some() || navigation);
         self.child.paint(window, cx);
-        // A sidebar's pages sit under their own small top app bar, which Kotlin draws.
+        // A sidebar's pages sit under their own top app bar, which Kotlin draws and titles.
         let bar = if navigation {
             Some(px(sidebar::APP_BAR))
         } else {
             self.title.as_ref().map(|title| top_bar(title, window, cx))
         };
-        sidebar::sync(self.title.as_ref(), window, cx);
+        sidebar::sync(self.title.as_ref(), SCROLLED.get(), window, cx);
         menus::sync(window, cx);
         a11y::sync(window, cx);
         dialogs::sync(window, cx);
