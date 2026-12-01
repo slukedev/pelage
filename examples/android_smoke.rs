@@ -149,15 +149,17 @@ impl Render for Smoke {
             )
             .child(
                 div().id("rows").flex_1().overflow_y_scroll().child(
-                    div()
-                        .mx(px(16.))
-                        .mb(bottom + px(16.))
-                        .rounded(px(16.))
-                        .overflow_hidden()
-                        .bg(palette.container)
-                        .border_1()
-                        .border_color(palette.outline)
-                        .children((0..ROWS).map(|index| self.row(index, &palette, cx))),
+                    // Padding, not a margin: the scroll extent counts it, so the last row stops
+                    // clear of the navigation bar.
+                    div().px(px(16.)).pb(bottom + px(16.)).child(
+                        div()
+                            .rounded(px(16.))
+                            .overflow_hidden()
+                            .bg(palette.container)
+                            .border_1()
+                            .border_color(palette.outline)
+                            .children((0..ROWS).map(|index| self.row(index, &palette, cx))),
+                    ),
                 ),
             )
     }

@@ -334,6 +334,7 @@ jobs:
           api-level: 36
           target: google_apis
           arch: x86_64
+          profile: pixel_7
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: scripts/android/smoke.sh "$SMOKE_EXAMPLE" emulator-5554 shots "$SMOKE_SECONDS"
