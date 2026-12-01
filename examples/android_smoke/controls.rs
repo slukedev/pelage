@@ -14,10 +14,10 @@ use gpui::{
 use native_gpui::{
     ButtonBezel, CheckState, ColorWellStyle, ControlSize, DateElements, LevelStyle, MenuEntry,
     TrackingMode, native_button, native_checkbox, native_color_well, native_combo_box,
-    native_date_picker, native_label, native_level, native_path_control, native_popup,
-    native_progress, native_radio, native_root, native_rule, native_scroll, native_search_field,
-    native_secure_field, native_segmented, native_slider, native_spinner, native_stepper,
-    native_symbol, native_text_field,
+    native_context_menu, native_date_picker, native_label, native_level, native_path_control,
+    native_popup, native_progress, native_radio, native_root, native_rule, native_scroll,
+    native_search_field, native_secure_field, native_segmented, native_slider, native_spinner,
+    native_stepper, native_symbol, native_text_field,
 };
 
 use native_gpui::core::theme::SystemColor;
@@ -410,6 +410,26 @@ impl Controls {
                 "path",
                 "/storage/emulated/0/Documents/Notes",
             ))
+            .child(
+                native_context_menu(
+                    "card",
+                    div()
+                        .h(px(72.))
+                        .rounded(px(16.))
+                        .bg(palette.container)
+                        .flex()
+                        .items_center()
+                        .px(px(16.))
+                        .child("Long press for a menu"),
+                )
+                .entries([
+                    MenuEntry::item("Copy").symbol("doc.on.doc"),
+                    MenuEntry::item("Share").symbol("square.and.arrow.up"),
+                    MenuEntry::separator(),
+                    MenuEntry::item("Delete").symbol("trash"),
+                ])
+                .on_select(|index, _, _| log::info!("smoke: context menu row {index}")),
+            )
     }
 
     fn statics(&mut self, palette: &Palette) -> impl IntoElement {
