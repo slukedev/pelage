@@ -11,11 +11,15 @@ use crate::platform::android::host::NativeHost;
 impl ComposedElement for NativeScrollBars {
     fn render(&mut self, _: &mut Window, _: &mut App) -> AnyElement {
         let vertical = self.vertical.is_some();
+        let vertical_handle = self.vertical.clone();
         let horizontal = self.horizontal.is_some();
         canvas(
             |_, _, _| {},
             move |bounds, _, window, cx| {
                 let visible = bounds.intersect(&window.content_mask().bounds);
+                if let Some(handle) = &vertical_handle {
+                    crate::platform::android::root::scrolled(f32::from(-handle.offset().y));
+                }
                 NativeHost::get(window, cx).scroll_region(ScrollRegion {
                     bounds: visible,
                     horizontal,

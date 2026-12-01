@@ -230,10 +230,19 @@ fn report_tap_target(bounds: Bounds<Pixels>, scale: f32, expect: &'static str) {
     }
 }
 
+#[path = "smoke_pages/feedback.rs"]
+mod feedback;
+#[path = "smoke_pages/form.rs"]
+mod form;
+#[path = "smoke_pages/steps.rs"]
+mod steps;
+
+/// `NG_SMOKE_PAGE` picks a page other slices' smokes add; without it, the switch list.
 fn launch(cx: &mut App) {
-    // `NG_SMOKE_PAGE` picks another screen to smoke; each lives in `android_smoke/`.
     match std::env::var("NG_SMOKE_PAGE").as_deref() {
         Ok("controls") => return controls::open(cx),
+        Ok("feedback") => return feedback::open(cx),
+        Ok("form") => return form::open(cx),
         Ok("nav") => return nav::open(cx),
         _ => {}
     }

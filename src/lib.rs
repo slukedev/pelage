@@ -53,8 +53,12 @@ macro_rules! android_main {
             vm: *mut ::core::ffi::c_void,
             _reserved: *mut ::core::ffi::c_void,
         ) -> i32 {
+            // Named apart from any app function: `$launch` must not resolve to this one.
+            fn __native_gpui_launch(cx: &mut $crate::__gpui::App) {
+                $crate::__android::launch(cx, $launch);
+            }
             // SAFETY: Android calls JNI_OnLoad once per load with the process's JavaVM.
-            unsafe { $crate::__android::on_load(vm.cast(), $launch) }
+            unsafe { $crate::__android::on_load(vm.cast(), __native_gpui_launch) }
         }
 
         #[cfg(not(target_os = "android"))]
@@ -69,6 +73,13 @@ pub use gpui as __gpui;
 #[cfg(target_os = "android")]
 pub mod __android {
     pub use gpui_android::on_load;
+
+    /// Follows the system's look before the app's launch function opens a window, so the first
+    /// frame already has the right colours.
+    pub fn launch(cx: &mut gpui::App, launch: fn(&mut gpui::App)) {
+        crate::tokens::init(cx);
+        launch(cx);
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -120,6 +131,8 @@ pub use platform::android::root::{
 };
 #[cfg(target_os = "android")]
 pub use platform::android::sidebar::{self, *};
+#[cfg(target_os = "android")]
+pub use platform::android::system::tokens;
 
 #[cfg(target_os = "ios")]
 pub use platform::ios::host::{NativeHost, NativeRead, Slot, Target, wire};

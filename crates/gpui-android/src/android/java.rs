@@ -26,6 +26,8 @@ pub(crate) struct ActivityRef {
     finish_task: JMethodID,
     measure_control: JMethodID,
     text_input: JMethodID,
+    perform_haptic: JMethodID,
+    announce: JMethodID,
 }
 
 const VOID: JavaType = JavaType::Primitive(Primitive::Void);
@@ -54,6 +56,8 @@ impl ActivityRef {
             jni_sig!("(ILjava/nio/ByteBuffer;)J"),
         )?;
         let text_input = method(jni_str!("textInput"), jni_sig!("(I)V"))?;
+        let perform_haptic = method(jni_str!("performHaptic"), jni_sig!("(I)Z"))?;
+        let announce = method(jni_str!("announce"), jni_sig!("(Ljava/lang/String;)V"))?;
         Ok(Self {
             text_input,
             _class: env.new_global_ref(&class)?,
@@ -66,6 +70,8 @@ impl ActivityRef {
             open_url,
             finish_task,
             measure_control,
+            perform_haptic,
+            announce,
         })
     }
 
@@ -84,6 +90,40 @@ impl ActivityRef {
     /// The soft keyboard and GPUI's focused text input; Kotlin acts after this call returns.
     pub(crate) fn text_input(&self, op: i32) {
         self.call_void(self.text_input, &[JValue::Int(op).as_jni()]);
+    }
+
+    /// `View.performHapticFeedback(constant)` on the decor view; whether it played.
+    pub(crate) fn perform_haptic(&self, constant: i32) -> bool {
+        with_env("performHaptic", |env| {
+            // SAFETY: the method ID matches `(I)Z`, and the one argument is an int.
+            let played = unsafe {
+                env.call_method_unchecked(
+                    &*self.activity,
+                    self.perform_haptic,
+                    BOOLEAN,
+                    &[JValue::Int(constant).as_jni()],
+                )
+            }?;
+            played.z()
+        })
+        .unwrap_or(false)
+    }
+
+    pub(crate) fn announce(&self, text: &str) {
+        with_env("announce", |env| {
+            let text = env.new_string(text)?;
+            // SAFETY: the method ID matches `(Ljava/lang/String;)V`, and the one argument is a
+            // string.
+            unsafe {
+                env.call_method_unchecked(
+                    &*self.activity,
+                    self.announce,
+                    VOID,
+                    &[JValue::Object(&text).as_jni()],
+                )
+            }?;
+            Ok(())
+        });
     }
 
     pub(crate) fn finish_task(&self) {

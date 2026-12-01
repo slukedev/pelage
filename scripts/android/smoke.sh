@@ -6,8 +6,12 @@
 #
 # NG_SMOKE_PAGE=<page> is passed to the app as a launch extra and names the outputs
 # android-<example>-<page>-*. An example that logs "smoke: step <n> <tap|type:TEXT> <x> <y>
-# expect <line>" is driven through those steps in order (type taps, then types TEXT), each of
-# which must log its <line>. SMOKE_FLINGS=<n> flings and screenshots n times (default 1).
+# expect <line>" or "smoke: step <n> text <label> expect <line>" is driven through those steps
+# in order (type taps, then types TEXT; text taps whatever shows <label>, found with UI
+# Automator), each of which must log its <line> ("-" expects nothing) and is screenshotted as
+# -step<n>.png. SMOKE_FLINGS=<n> flings and screenshots n times (default 1); SMOKE_FLING=0 skips
+# the fling. Dark mode is switched on while the app runs (-dark.png, whose status bar icons must
+# turn light), then the app is launched again in dark (-dark-launch.png).
 #
 #   scripts/android/smoke.sh <example> <serial> <out-dir> [seconds]
 #
@@ -59,6 +63,11 @@ finish() {
   if (( status != 0 )); then
     printf 'smoke: failed; the last lines from the app and the runtime:\n' >&2
     grep -E "gpui|nativegpui|AndroidRuntime|DEBUG|libc|linker|$package" "$log" | tail -n 80 >&2 || true
+    # An ANR's stacks, readable on the emulator's debuggable image once adbd runs as root.
+    if grep -qF "ANR in $package" "$log"; then
+      "${adb[@]}" root >/dev/null 2>&1 && "${adb[@]}" wait-for-device
+      "${adb[@]}" shell 'cat /data/anr/anr_* 2>/dev/null' >"$out/android-$name-anr.txt" || true
+    fi
   fi
   case $night_before in
     yes|no|auto) "${adb[@]}" shell cmd uimode night "$night_before" >/dev/null || true ;;
@@ -117,9 +126,46 @@ printf 'smoke: installing %s\n' "$apk"
 "${adb[@]}" install -r -t "$apk" >/dev/null
 "${adb[@]}" shell cmd uimode night no >/dev/null
 "${adb[@]}" logcat -c
+launch() {
+  "${adb[@]}" shell am start -W -S -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$activity" "${extras[@]}" >/dev/null
+}
+
+# Whether the status bar's icons in a dark capture are light: icons drawn dark over the dark
+# surface leave the strip with no bright pixels.
+light_icons() {
+  python3 -I -c 'import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("L")
+strip = im.crop((0, 0, im.width, max(40, im.height // 30)))
+bright = sum(1 for p in strip.getdata() if p > 180)
+sys.exit(0 if bright > 150 else 1)' "$1"
+}
+
+# The centre of the first view showing exactly <label>, from a UI Automator dump, as "x y".
+find_text() {
+  local dump="$out/android-$name-ui.xml"
+  "${adb[@]}" shell uiautomator dump /sdcard/ng-ui.xml >/dev/null 2>&1 || true
+  "${adb[@]}" exec-out cat /sdcard/ng-ui.xml >"$dump" 2>/dev/null || true
+  python3 -I -c 'import re, sys
+import xml.etree.ElementTree as ET
+label = sys.argv[2]
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except ET.ParseError:
+    sys.exit(1)
+for node in root.iter("node"):
+    if label in (node.get("text"), node.get("content-desc")):
+        m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
+        if m:
+            x1, y1, x2, y2 = map(int, m.groups())
+            print((x1 + x2) // 2, (y1 + y2) // 2)
+            sys.exit(0)
+sys.exit(1)' "$dump" "$1"
+}
+
 # The library's touch routing lines, for diagnosing a stream that went the wrong way.
 "${adb[@]}" shell setprop log.tag.nativegpui DEBUG >/dev/null 2>&1 || true
-"${adb[@]}" shell am start -W -S -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$activity" "${extras[@]}" >/dev/null
+launch
 pid=$("${adb[@]}" shell pidof "$package" | tr -d '\r' || true)
 [[ $pid =~ ^[0-9]+$ ]] || { printf 'smoke: %s is not running after launch\n' "$package" >&2; exit 1; }
 printf 'smoke: %s is pid %s\n' "$package" "$pid"
@@ -135,10 +181,11 @@ after=$(ticks)
 printf 'cpu ticks over 5 s at rest: %s\n' "$((after - before))" | tee "$idle"
 "${adb[@]}" shell dumpsys gfxinfo "$package" | sed -n '/Total frames rendered/,/Number Frame deadline missed/p' >>"$idle" || true
 
-# Waits up to five seconds for the app to log <line> (not counting the step lines themselves).
+# Waits up to fifteen seconds for the app to log <line> (not counting the step lines themselves):
+# the CI emulator renders on the CPU and can take seconds over a frame.
 logged() {
   local _
-  for _ in $(seq 1 20); do
+  for _ in $(seq 1 60); do
     # Not grep -q: it stops reading early, and pipefail counts the writer's SIGPIPE as a miss.
     if "${adb[@]}" logcat -d -v brief | grep -vE ' expect |smoke: step ' | grep -F -- "$1" >/dev/null; then
       return 0
@@ -149,31 +196,58 @@ logged() {
 }
 
 # Scripted steps, each with the latest position the app reported for it.
-mapfile -t steps < <("${adb[@]}" logcat -d -v brief | grep -oE 'smoke: step [0-9]+ [^ ]+ [0-9]+ [0-9]+ expect .+$' \
+mapfile -t steps < <("${adb[@]}" logcat -d -v brief \
+  | grep -oE 'smoke: step [0-9]+ ([^ ]+ [0-9]+ [0-9]+|text .+) expect .+$' \
   | tr -d '\r' | awk '{ last[$3] = $0 } END { for (n in last) print last[n] }' | sort -k3,3n)
+typed=0
 for step in "${steps[@]}"; do
-  read -r _ _ n action x y _ expect <<<"$step"
+  read -r _ _ n action rest <<<"$step"
+  expect=${step##* expect }
+  if [[ $action == text ]]; then
+    label=${rest% expect *}
+    point=""
+    for _ in 1 2 3 4 5 6 7 8; do
+      point=$(find_text "$label" || true)
+      [[ -n $point ]] && break
+      sleep 0.5
+    done
+    if [[ -z $point ]]; then
+      printf 'smoke: step %s found nothing showing "%s"\n' "$n" "$label" >&2
+      fail=1
+      continue
+    fi
+    read -r x y <<<"$point"
+  else
+    read -r x y _ <<<"$rest"
+  fi
   printf 'smoke: step %s: %s at %s,%s, expecting "%s"\n' "$n" "$action" "$x" "$y" "$expect"
   "${adb[@]}" shell input tap "$x" "$y"
   if [[ $action == type:* ]]; then
+    typed=1
     sleep 1
     "${adb[@]}" shell input text "${action#type:}"
   fi
-  if logged "$expect"; then
+  if [[ $expect == - ]]; then
+    sleep 1
+  elif logged "$expect"; then
     printf 'smoke: step %s logged "%s"\n' "$n" "$expect"
   else
     printf 'smoke: step %s never logged "%s"\n' "$n" "$expect" >&2
     fail=1
   fi
+  sleep 1
+  shot "$out/android-$name-step$n.png" || fail=1
 done
 if (( ${#steps[@]} > 0 )); then
   sleep 1
   shot "$out/android-$name-tapped.png" || fail=1
-  # The keyboard a typing step raised goes before the fling.
-  "${adb[@]}" shell input keyevent KEYCODE_BACK
-  sleep 1
-  # What the fling must move: the page as it stands once the keyboard has gone.
-  shot "$out/android-$name-dismissed.png" || fail=1
+  if (( typed )); then
+    # The keyboard a typing step raised goes before the fling.
+    "${adb[@]}" shell input keyevent KEYCODE_BACK
+    sleep 1
+    # What the fling must move: the page as it stands once the keyboard has gone.
+    shot "$out/android-$name-dismissed.png" || fail=1
+  fi
 fi
 
 # Tap the target the app reported, and wait for the line it promised.
@@ -184,7 +258,7 @@ if [[ -n $target ]]; then
   printf 'smoke: tapping %s,%s, expecting "%s"\n' "$tap_x" "$tap_y" "$expect"
   "${adb[@]}" shell input tap "$tap_x" "$tap_y"
   seen=0
-  for _ in $(seq 1 20); do
+  for _ in $(seq 1 60); do
     if "${adb[@]}" logcat -d -v brief | grep -vF ' expect ' | grep -qF "$expect"; then
       seen=1
       break
@@ -204,7 +278,7 @@ fi
 size=$("${adb[@]}" shell wm size | tr -d '\r' | sed -n 's/^Physical size: //p')
 width=${size%x*}
 height=${size#*x}
-if [[ $width =~ ^[0-9]+$ && $height =~ ^[0-9]+$ ]]; then
+if [[ ${SMOKE_FLING:-1} == 1 && $width =~ ^[0-9]+$ && $height =~ ^[0-9]+$ ]]; then
   # Starts on the trailing switches, so the drag must be stolen from them to scroll.
   x=$((width * 7 / 8))
   "${adb[@]}" shell dumpsys gfxinfo "$package" reset >/dev/null || true
@@ -241,13 +315,25 @@ if cmp -s "$out/android-$name-light.png" "$out/android-$name-dark.png"; then
   printf 'smoke: light and dark screenshots are identical\n' >&2
   fail=1
 fi
+if python3 -c 'import PIL' 2>/dev/null && ! light_icons "$out/android-$name-dark.png"; then
+  printf 'smoke: after switching to dark mode the status bar icons stayed dark\n' >&2
+  fail=1
+fi
+
+# The run so far is checked for panics below along with the relaunch in dark.
+first_pid=$pid
+"${adb[@]}" shell am force-stop "$package"
+launch
+pid=$("${adb[@]}" shell pidof "$package" | tr -d '\r' || true)
+sleep "$seconds"
+shot "$out/android-$name-dark-launch.png" || fail=1
 
 "${adb[@]}" logcat -d -v threadtime >"$log"
 if ! alive; then
   printf 'smoke: %s is no longer running\n' "$package" >&2
   fail=1
 fi
-app_lines=$(awk -v pid="$pid" '$3 == pid' "$log")
+app_lines=$(awk -v pid="$pid" -v first="$first_pid" '$3 == pid || $3 == first' "$log")
 # InputDispatcher reports a window that took long over an input event; past 500 ms (Android's
 # ANR is 5 s) the UI thread was blocked, which is a bug whatever the emulator's speed.
 stalls=$(grep -E "InputDispatcher: .*$package/[^ ]+ spent [0-9]+ms processing" "$log" \

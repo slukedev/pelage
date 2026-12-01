@@ -3,13 +3,19 @@
 //! forms grouped lists drawn by GPUI. M4 replaces each with its Compose counterpart
 //! (`AlertDialog`, `Snackbar`, a `LazyColumn` of `ListItem`s).
 
+pub(crate) mod alert;
 mod form;
 mod toast;
 
 use gpui::{App, SharedString, Window};
 
-pub(crate) use crate::platform::interim::present_alert;
-pub(crate) use toast::toast;
+pub(crate) use alert::present_alert;
+pub(crate) use toast::{toast, toast_timeout};
 
-// TODO(android-m4): announce through the control layer's semantics (a polite live region).
-pub(crate) fn announce(_: &SharedString, _: &mut Window, _: &mut App) {}
+/// Speaks a toast's title: the control layer is hidden from TalkBack until the accessibility
+/// mirror lands, so the snackbar's own live region would not be heard.
+pub(crate) fn announce(text: &SharedString, window: &mut Window, _: &mut App) {
+    if let Some(native) = gpui_android::NativeWindow::for_window(window.window_handle()) {
+        native.announce(text);
+    }
+}

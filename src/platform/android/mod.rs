@@ -14,6 +14,9 @@ mod controls;
 pub(crate) mod dialogs;
 #[cfg(target_os = "android")]
 pub(crate) mod feedback;
+pub(crate) mod haptics;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) mod rules;
 // Off Android only its tests use it.
 #[cfg_attr(not(target_os = "android"), allow(dead_code, unused_imports))]
 pub(crate) mod host;
@@ -27,3 +30,4 @@ pub(crate) mod root;
 mod scroll;
 #[cfg_attr(not(target_os = "android"), allow(dead_code, unused_imports))]
 pub mod sidebar;
+pub(crate) mod system;

@@ -40,6 +40,10 @@ import dev.sluke.nativegpui.controls.SwitchControl
 import dev.sluke.nativegpui.dialogs.DialogRequests
 import dev.sluke.nativegpui.menus.ContextMenuControl
 import dev.sluke.nativegpui.navigation.NavigationPageBar
+import dev.sluke.nativegpui.feedback.AlertControl
+import dev.sluke.nativegpui.feedback.FormListControl
+import dev.sluke.nativegpui.feedback.SnackbarControl
+import dev.sluke.nativegpui.feedback.TopBarControl
 import dev.sluke.nativegpui.controls.SymbolControl
 import dev.sluke.nativegpui.controls.TextFieldControl
 import dev.sluke.nativegpui.theme.NativeGpuiTheme
@@ -130,7 +134,7 @@ private fun Nodes(nodes: List<ControlNode>, host: ControlHost) {
 }
 
 @Composable
-private fun NodeContent(node: ControlNode, host: ControlHost) {
+internal fun NodeContent(node: ControlNode, host: ControlHost) {
     if (node.hidden) return
     val order = host.mirrorOrder[node.id]
     val modifier = Modifier
@@ -141,6 +145,10 @@ private fun NodeContent(node: ControlNode, host: ControlHost) {
         Kind.CLIP -> Box(modifier.clipToBounds()) { Nodes(node.children, host) }
         Kind.SWITCH -> SwitchControl(node, host, modifier)
         Kind.CONTEXT_MENU -> ContextMenuControl(node, host, modifier)
+        Kind.ALERT -> AlertControl(node, host)
+        Kind.SNACKBAR -> SnackbarControl(node, host, modifier)
+        Kind.FORM -> FormListControl(node, host, modifier)
+        Kind.TOP_APP_BAR -> TopBarControl(node, host, modifier)
         Kind.BUTTON -> ButtonControl(node, host, modifier)
         Kind.CHECKBOX -> CheckboxControl(node, host, modifier)
         Kind.RADIO -> RadioControl(node, host, modifier)

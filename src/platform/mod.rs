@@ -40,8 +40,8 @@
 // The Android realizer's pure decisions compile everywhere so their tests run on any host.
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod android;
-// GPUI's prompt, where WinUI cannot show an alert, and on Android until its Material alerts.
-#[cfg(any(target_os = "windows", target_os = "android"))]
+// GPUI's prompt, where WinUI cannot show an alert.
+#[cfg(target_os = "windows")]
 pub(crate) mod interim;
 // The iOS realizer's pure decisions compile everywhere so their tests run on any host.
 #[cfg(any(target_os = "ios", test))]
@@ -67,11 +67,25 @@ pub(crate) use macos::feedback;
 #[cfg(target_os = "windows")]
 pub(crate) use windows::feedback;
 
+#[cfg(target_os = "android")]
+pub(crate) use android::feedback::toast_timeout;
+#[cfg(target_os = "android")]
+pub(crate) use android::haptics;
+
+/// How long a toast stays: what the app asked for, except where the platform stretches it for
+/// assistive tech (Android's accessibility timeout).
+#[cfg(not(target_os = "android"))]
+pub(crate) fn toast_timeout(
+    timeout: std::time::Duration,
+    _has_action: bool,
+) -> std::time::Duration {
+    timeout
+}
 #[cfg(target_os = "ios")]
 pub(crate) use ios::haptics;
 
-/// Haptics are an iPhone's; elsewhere playing one does nothing.
-#[cfg(not(target_os = "ios"))]
+/// Haptics are a phone's; elsewhere playing one does nothing.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub(crate) mod haptics {
     use gpui::{App, Window};
 

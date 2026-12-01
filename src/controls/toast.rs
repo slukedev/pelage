@@ -12,7 +12,7 @@ use crate::core::motion::Motion;
 use crate::core::theme::Theme;
 pub use crate::core::toast::ToastPriority;
 use crate::core::toast::{Entry, ToastQueue};
-use crate::platform::feedback;
+use crate::platform::{self, feedback};
 
 pub(crate) type ToastCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -27,6 +27,8 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 ///   dismisses it.
 /// - Windows: a WinUI `InfoBar`, bottom center.
 /// - Linux: an `AdwToast`, sliding up from the bottom.
+/// - Android: Material 3's `Snackbar` above the navigation bar and keyboard; a swipe dismisses
+///   it, and a timeout lasts at least the user's accessibility "time to take action".
 #[derive(Clone)]
 pub struct Toast {
     pub(crate) title: SharedString,
@@ -88,7 +90,9 @@ pub fn show_toast(toast: Toast, window: &mut Window, cx: &mut App) {
         Entry {
             title: toast.title,
             priority: toast.priority,
-            timeout: toast.timeout,
+            timeout: toast
+                .timeout
+                .map(|timeout| platform::toast_timeout(timeout, toast.action.is_some())),
             payload: toast.action,
         },
         Instant::now(),
@@ -213,7 +217,7 @@ impl ComposedElement for ToastLayer {
     fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
         let id = window.window_handle().window_id();
         let now = Instant::now();
-        let exit = Motion::native().exit.duration();
+        let exit = crate::core::motion::scaled(Motion::native().exit.duration());
         let reduced_motion = Theme::global(cx).reduced_motion;
         let Some(state) = toasts(cx, id) else {
             return div().into_any_element();

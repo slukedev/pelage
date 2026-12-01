@@ -26,5 +26,6 @@ mod android;
 
 #[cfg(target_os = "android")]
 pub use android::{
-    AndroidPlatform, ControlLayer, MirrorNode, NativeWindow, on_load, open_url_allowing,
+    AndroidPlatform, ControlLayer, MirrorNode, NativeWindow, observe_theme, on_load,
+    open_url_allowing, theme_record,
 };

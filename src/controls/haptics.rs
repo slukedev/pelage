@@ -3,7 +3,7 @@ use gpui::{App, Window};
 pub use crate::core::haptics::Haptic;
 use crate::platform::haptics;
 
-/// Plays `haptic` now. iPhone only; a no-op where there are no haptics.
+/// Plays `haptic` now. iPhone and Android; a no-op where there are no haptics.
 pub fn haptic(haptic: Haptic, window: &mut Window, cx: &mut App) {
     haptics::play(haptic, window, cx);
 }

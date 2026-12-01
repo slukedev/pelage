@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.sluke.nativegpui.bridge.Kind
+import dev.sluke.nativegpui.feedback.FeedbackMetrics
 import dev.sluke.nativegpui.controls.ButtonKind
 import dev.sluke.nativegpui.controls.ControlSize
 import dev.sluke.nativegpui.controls.DateKind
@@ -51,11 +52,12 @@ object Metrics {
     fun measure(kind: Int, props: ByteBuffer?): Long =
         when (kind) {
             Kind.SWITCH -> pack(SWITCH_WIDTH, maxOf(SWITCH_HEIGHT, TOUCH_TARGET))
+            Kind.SNACKBAR -> FeedbackMetrics.snackbar(props)
             else -> -1L
         }
 
     fun measure(context: Context, kind: Int, props: ByteBuffer?): Long {
-        if (kind == Kind.SWITCH) return measure(kind, props)
+        if (kind == Kind.SWITCH || kind == Kind.SNACKBAR) return measure(kind, props)
         val fields = fields(props)
         val text = Text(context)
         return when (kind) {

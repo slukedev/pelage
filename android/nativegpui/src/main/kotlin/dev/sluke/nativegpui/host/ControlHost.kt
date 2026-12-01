@@ -121,6 +121,11 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
         flush()
     }
 
+    fun sendCancel(node: ControlNode, channel: Int = 0) {
+        events.cancel(node.id, node.instance, channel)
+        flush()
+    }
+
     fun sendNumber(node: ControlNode, value: Double, channel: Int = 0) {
         events.number(node.id, node.instance, channel, value)
         flush()

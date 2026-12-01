@@ -4,46 +4,45 @@
 //! iPhone.
 
 use gpui::{
-    AnyElement, AnyView, App, Bounds, EntityId, IntoElement, ParentElement, Pixels, Rgba,
-    SharedString, StyleRefinement, Styled, Window, WindowBackgroundAppearance, WindowOptions, div,
-    px,
+    AnyElement, AnyView, App, Bounds, EntityId, IntoElement, ParentElement, Pixels, SharedString,
+    StyleRefinement, Styled, Window, WindowBackgroundAppearance, WindowOptions, div, px,
 };
 
 use crate::controls::toast::toast_layer;
 use crate::core::element::wrapper_element;
 use crate::core::sidebar::SidebarMetrics;
-use crate::core::theme::{Appearance, Theme};
-use crate::platform::android::host::NativeHost;
-use crate::platform::android::{a11y, dialogs, menus, sidebar};
+use std::cell::Cell;
 
-/// Material 3's baseline `surface`; dynamic colour arrives with the theme feed.
-fn surface(cx: &App) -> Rgba {
-    match Theme::global(cx).appearance {
-        Appearance::Dark => gpui::rgb(0x141218),
-        Appearance::Light => gpui::rgb(0xfef7ff),
-    }
-}
+use crate::core::value::{Layer, hash_of};
+use crate::platform::android::batch::{Kind, Prop};
+use crate::platform::android::feedback::alert;
+use crate::platform::android::host::NativeHost;
+use crate::platform::android::system::tokens;
+use crate::platform::android::{a11y, dialogs, menus, sidebar};
 
 /// The window's content over Android's surface colour, edge to edge.
 pub fn native_root(child: impl IntoElement) -> NativeRoot {
     NativeRoot {
+        title: None,
         child: div()
             .relative()
             .size_full()
             .child(child)
             .child(toast_layer())
             .into_any_element(),
-        title: None,
     }
 }
 
 pub struct NativeRoot {
-    child: AnyElement,
     title: Option<SharedString>,
+    child: AnyElement,
 }
 
 impl NativeRoot {
-    /// The large title over the sidebar's list.
+    /// The window's title in a Material 3 Expressive large flexible top app bar under the
+    /// status bar. Content starts below it ([`SidebarMetrics::top`]); a `native_form` under it
+    /// collapses it as it scrolls, and content scrolling under it tints it. With a sidebar the
+    /// title heads the sidebar's list instead, and each page has its own small top app bar.
     pub fn title(mut self, title: impl Into<SharedString>) -> Self {
         self.title = Some(title.into());
         self
@@ -70,32 +69,81 @@ impl NativeRoot {
     }
 
     fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        window.paint_quad(gpui::fill(bounds, surface(cx)));
+        window.paint_quad(gpui::fill(bounds, tokens::window_background()));
+        SCROLLED.set(0.);
+        let navigation = sidebar::installed(window, cx);
+        TOP_BAR.set(self.title.is_some() || navigation);
         self.child.paint(window, cx);
+        // A sidebar's pages sit under their own small top app bar, which Kotlin draws.
+        let bar = if navigation {
+            Some(px(sidebar::APP_BAR))
+        } else {
+            self.title.as_ref().map(|title| top_bar(title, window, cx))
+        };
         sidebar::sync(self.title.as_ref(), window, cx);
         menus::sync(window, cx);
         a11y::sync(window, cx);
         dialogs::sync(window, cx);
+        alert::paint(window, cx);
         let host = NativeHost::get(window, cx);
         host.commit();
         host.finish_frame();
-        publish_safe_area(window, cx);
+        publish_safe_area(bar.unwrap_or_default(), window, cx);
     }
 }
 
 wrapper_element!(NativeRoot);
 
-/// The system bars, cutout and keyboard as [`SidebarMetrics`], where content on every platform
-/// starts.
-fn publish_safe_area(window: &mut Window, cx: &mut App) {
+/// The large flexible top app bar's expanded height, under the status bar
+/// (`TopAppBarDefaults.LargeFlexibleAppBarWithoutSubtitleExpandedHeight`).
+const TOP_BAR_HEIGHT: f32 = 120.;
+
+thread_local! {
+    /// How far GPUI's scroll areas are scrolled this frame, in dp: the top bar tints when
+    /// anything is.
+    static SCROLLED: Cell<f32> = const { Cell::new(0.) };
+    /// Whether the root painting now shows a top app bar.
+    static TOP_BAR: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether content is being painted under a top app bar.
+pub(crate) fn has_top_bar() -> bool {
+    TOP_BAR.get()
+}
+
+/// A GPUI scroll area under the root is scrolled `by` dp from its top.
+pub(crate) fn scrolled(by: f32) {
+    SCROLLED.set(SCROLLED.get().max(by));
+}
+
+/// Places the top app bar over the status bar and the bar's room; returns the room it takes.
+fn top_bar(title: &SharedString, window: &mut Window, cx: &mut App) -> Pixels {
+    let top = window.fully_visible_bounds().top();
+    let bounds = Bounds::new(
+        gpui::Point::default(),
+        gpui::size(window.viewport_size().width, top + px(TOP_BAR_HEIGHT)),
+    );
+    let host = NativeHost::get(window, cx);
+    let node = host.place::<NativeRoot>(
+        hash_of("ng-top-app-bar"),
+        Kind::TopAppBar,
+        Layer::Above,
+        bounds,
+        bounds,
+    );
+    host.props(node, |props| {
+        props
+            .str(Prop::Title, title)
+            .f64(Prop::Value, f64::from(SCROLLED.get()));
+    });
+    px(TOP_BAR_HEIGHT)
+}
+
+/// The system bars, cutout, keyboard and top app bar as [`SidebarMetrics`], where content on
+/// every platform starts.
+fn publish_safe_area(bar: Pixels, window: &mut Window, cx: &mut App) {
     let viewport = window.viewport_size();
     let visible = window.fully_visible_bounds();
-    // A sidebar's pages sit under their top app bar.
-    let bar = if sidebar::installed(window, cx) {
-        px(sidebar::APP_BAR)
-    } else {
-        px(0.)
-    };
     let metrics = SidebarMetrics {
         left: visible.left(),
         top: visible.top() + bar,

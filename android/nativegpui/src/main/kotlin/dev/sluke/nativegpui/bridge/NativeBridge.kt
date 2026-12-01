@@ -23,6 +23,9 @@ object NativeBridge {
     /** A [ConfigWriter] record: density, insets, night mode, refresh rates, gesture tuning. */
     @JvmStatic external fun nativeConfig(handle: Long, config: ByteBuffer)
 
+    /** A [dev.sluke.nativegpui.theme.ThemeWriter] record: the system's look and colour scheme. */
+    @JvmStatic external fun nativeTheme(record: ByteBuffer, length: Int)
+
     /** One Choreographer frame. Returns the control layer's batch, or null when nothing changed. */
     @JvmStatic external fun nativeFrame(handle: Long, frameNanos: Long): ByteBuffer?
 

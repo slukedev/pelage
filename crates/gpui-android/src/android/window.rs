@@ -73,6 +73,8 @@ macro_rules! with_callback {
 pub(crate) struct WindowState {
     pub(crate) handle: AnyWindowHandle,
     host: RefCell<Weak<Host>>,
+    /// The handle of the activity this window was last shown in.
+    shown_in: Cell<i64>,
     renderer: RefCell<WgpuRenderer>,
     /// The renderer has a configured surface to draw into.
     configured: Cell<bool>,
@@ -271,10 +273,14 @@ impl WindowState {
     /// Shows this window in `host`'s activity.
     pub(crate) fn attach(&self, host: &Rc<Host>) {
         *self.host.borrow_mut() = Rc::downgrade(host);
+        let moved = self.shown_in.replace(host.handle.get()) != host.handle.get();
         self.set_visible(host.started.get());
         self.set_active(host.resumed.get());
         self.config_changed(&host.config.get());
         self.surface_changed();
+        if moved && let Some(layer) = self.control_layer() {
+            layer.reattached();
+        }
     }
 
     /// The activity went away; nothing is drawn until another one attaches.
@@ -557,6 +563,7 @@ impl AndroidWindow {
         let state = Rc::new(WindowState {
             handle,
             host: RefCell::new(Rc::downgrade(&host)),
+            shown_in: Cell::new(host.handle.get()),
             renderer: RefCell::new(renderer),
             configured: Cell::new(true),
             callbacks: RefCell::new(Callbacks::default()),

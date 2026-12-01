@@ -94,7 +94,7 @@ macro_rules! native {
     };
 }
 
-fn natives() -> [NativeMethod<'static>; 14] {
+fn natives() -> [NativeMethod<'static>; 15] {
     [
         native!(
             "nativeInit",
@@ -134,6 +134,17 @@ fn natives() -> [NativeMethod<'static>; 14] {
                     JClass<'static>,
                     jlong,
                     JByteBuffer<'static>,
+                )
+        ),
+        native!(
+            "nativeTheme",
+            "(Ljava/nio/ByteBuffer;I)V",
+            native_theme
+                as extern "system" fn(
+                    EnvUnowned<'static>,
+                    JClass<'static>,
+                    JByteBuffer<'static>,
+                    jint,
                 )
         ),
         native!(
@@ -454,6 +465,38 @@ extern "system" fn native_config<'local>(
             Some(Err(error)) => log::error!("nativeConfig: {error}"),
             None => log::error!("nativeConfig: not a direct buffer"),
         }
+    })
+}
+
+/// The system theme record (`ThemeWriter.kt`), sent before `nativeStart` and whenever the
+/// system's look changes. It is the app's, not an activity's, so it takes no handle.
+extern "system" fn native_theme<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    buffer: JByteBuffer<'local>,
+    length: jint,
+) {
+    guard(|| {
+        if !on_ui_thread("nativeTheme") {
+            return;
+        }
+        let Ok(length) = usize::try_from(length) else {
+            return;
+        };
+        with_env(&mut env, "nativeTheme", |env| {
+            let address = env.get_direct_buffer_address(&buffer)?;
+            let capacity = env.get_direct_buffer_capacity(&buffer)?;
+            if address.is_null() || length > capacity {
+                log::error!("nativeTheme: not a direct buffer, or shorter than {length} bytes");
+                return Ok(());
+            }
+            // SAFETY: a direct buffer's address is valid for `capacity` bytes while the buffer is
+            // reachable, which it is for this call, and `length` is within it; Kotlin does not
+            // write it until the call returns, and the bytes are copied before then.
+            let bytes = unsafe { std::slice::from_raw_parts(address.cast_const(), length) };
+            super::theme::deliver(bytes);
+            Ok(())
+        });
     })
 }
 
