@@ -14,10 +14,13 @@
 mod config;
 mod handles;
 mod keys;
+mod panic_text;
 mod queue;
 mod touch;
 mod url;
 
+#[cfg(target_os = "android")]
+pub use android::install_panic_log;
 pub use url::{DEFAULT_SCHEMES, allowed_scheme};
 
 #[cfg(target_os = "android")]

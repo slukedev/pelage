@@ -58,7 +58,10 @@ macro_rules! android_main {
                 $crate::__android::launch(cx, $launch);
             }
             // SAFETY: Android calls JNI_OnLoad once per load with the process's JavaVM.
-            unsafe { $crate::__android::on_load(vm.cast(), __native_gpui_launch) }
+            let version = unsafe { $crate::__android::on_load(vm.cast(), __native_gpui_launch) };
+            // Panic messages can quote user text; release builds keep them out of logcat.
+            $crate::__android::install_panic_log();
+            version
         }
 
         #[cfg(not(target_os = "android"))]
@@ -72,7 +75,7 @@ pub use gpui as __gpui;
 #[doc(hidden)]
 #[cfg(target_os = "android")]
 pub mod __android {
-    pub use gpui_android::on_load;
+    pub use gpui_android::{install_panic_log, on_load};
 
     /// Follows the system's look before the app's launch function opens a window, so the first
     /// frame already has the right colours.

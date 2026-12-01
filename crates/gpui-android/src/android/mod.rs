@@ -25,13 +25,22 @@ pub(crate) fn guard<R>(body: impl FnOnce() -> R) -> R {
     match catch_unwind(AssertUnwindSafe(body)) {
         Ok(value) => value,
         Err(payload) => {
-            let message = payload
-                .downcast_ref::<&str>()
-                .copied()
-                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-                .unwrap_or("non-string payload");
+            let message = crate::panic_text::logged(payload.as_ref());
             log::error!("panic in an Android callback: {message}; aborting");
             std::process::abort()
         }
     }
+}
+
+/// Replaces the panic hook with one that logs where a panic happened, and its message only in
+/// debug builds: a message can quote user text, even a secure field's. Call after [`on_load`],
+/// which installs its own.
+pub fn install_panic_log() {
+    std::panic::set_hook(Box::new(|info| {
+        let message = crate::panic_text::logged(info.payload());
+        match info.location() {
+            Some(at) => log::error!("panicked at {}:{}: {message}", at.file(), at.line()),
+            None => log::error!("panicked: {message}"),
+        }
+    }));
 }
