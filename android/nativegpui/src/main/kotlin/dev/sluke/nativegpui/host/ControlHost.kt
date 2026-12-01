@@ -69,6 +69,13 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
     private var pendingMirror: MutableList<MirrorItem>? = null
     private var pendingCount = 0
 
+    /** File pickers and the colour sheet the app asked for. */
+    var dialogs by mutableStateOf<ControlNode?>(null)
+        private set
+
+    /** The activity's Storage Access Framework pickers, set once it registered them. */
+    var pickers: dev.sluke.nativegpui.dialogs.Pickers? = null
+
     /** The app's menu commands, offered as hardware keyboard shortcuts. */
     var keyCommands by mutableStateOf<ControlNode?>(null)
         private set
@@ -165,6 +172,7 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
         when (kind) {
             Kind.NAVIGATION -> navigation = node
             Kind.KEY_COMMANDS -> keyCommands = node
+            Kind.DIALOGS -> dialogs = node
             Kind.A11Y_MIRROR -> {
                 mirrorNode = node
                 if (mirrorWanted) setA11yActive(true)
@@ -183,6 +191,7 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
         if (navigation === node) navigation = null
         if (keyCommands === node) keyCommands = null
         if (mirrorNode === node) mirrorNode = null
+        if (dialogs === node) dialogs = null
         for (child in node.children) forget(child)
     }
 

@@ -245,6 +245,30 @@ shot tablet-dark
 sleep 3
 shot tablet-light
 
+step 'the document picker, the colour sheet and a Custom Tab'
+"${adb[@]}" shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_O
+sleep 3
+shot picker-light
+"${adb[@]}" shell input keyevent KEYCODE_BACK
+expect 'smoke: nav opened 0' 8
+sleep 1
+"${adb[@]}" shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_K
+sleep 1.5
+shot colour-light
+ui colour
+tap_label colour '#1A73E8' && expect 'smoke: nav colour true'
+sleep 1
+"${adb[@]}" shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_L
+sleep 5
+shot link-light
+if wait_for 'smoke: nav link true' 2; then
+  step 'the link opened'
+else
+  printf 'nav: no browser took the link (the emulator image may have none)\n' >&2
+fi
+"${adb[@]}" shell input keyevent KEYCODE_BACK
+sleep 2
+
 "${adb[@]}" logcat -d -v threadtime >"$log"
 now=$("${adb[@]}" shell pidof "$package" | tr -d '\r' || true)
 [[ $now == "$pid" ]] || miss "$package is no longer running"

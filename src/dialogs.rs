@@ -9,9 +9,11 @@
 //! - Linux: the FileChooser, OpenURI and Screenshot portals, parented to the window on X11.
 //! - iOS: the Files picker, which keeps a picked file's security scope open for the app; links
 //!   through `UIApplication`; the system colour picker.
-//! - Android: links through an `Intent` to a browsable app, never `intent:`, `file:`,
-//!   `content:` or `javascript:` links whatever the list says. The file pickers are not there
-//!   yet and answer [`DialogError::Unavailable`]; `pick_color` answers `None`.
+//! - Android: the Storage Access Framework pickers, no storage permission asked for. A picked
+//!   document comes back as `/proc/self/fd/<n>`, its descriptor opened through `ContentResolver`
+//!   and kept open for the newest 32 picks; folders answer [`DialogError::Unavailable`]. Links
+//!   open in a Custom Tab, never `intent:`, `file:`, `content:` or `javascript:` links whatever
+//!   the list says; `pick_color` shows a Material colour sheet.
 //!
 //! Links open only when their scheme is allowed: `http`, `https` and `mailto`, or the app's own
 //! list through [`open_url_allowing`].

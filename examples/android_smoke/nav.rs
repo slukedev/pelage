@@ -5,11 +5,12 @@
 use std::cell::Cell;
 
 use gpui::{
-    App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight, Hsla,
-    InteractiveElement, IntoElement, ParentElement, Pixels, Render, SharedString,
+    AnyWindowHandle, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight,
+    Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, Render, SharedString,
     StatefulInteractiveElement, Styled, Window, WindowAppearance, WindowOptions, accesskit::Role,
     actions, canvas, div, px, rgb,
 };
+use native_gpui::dialogs::{self, OpenOptions, SaveOptions};
 use native_gpui::sidebar::{
     NativeSidebar, SidebarItem, SidebarMetrics, SidebarOptions, sidebar_group, sidebar_item,
 };
@@ -20,7 +21,12 @@ use native_gpui::{
 
 use super::field::TextField;
 
-actions!(nav_smoke, [NewNote, Find, Refresh]);
+actions!(
+    nav_smoke,
+    [
+        NewNote, Find, Refresh, OpenFile, SaveFile, OpenLink, PickColour
+    ]
+);
 
 type Row = (&'static str, &'static str, &'static str, i64);
 
@@ -266,25 +272,82 @@ pub fn open(cx: &mut App) {
             MenuCommand::new("Refresh", Refresh).key("cmd-r"),
         ],
     );
+    add_menu(
+        "Dialogs",
+        [
+            MenuCommand::new("Open…", OpenFile).key("cmd-o"),
+            MenuCommand::new("Save…", SaveFile).key("cmd-s"),
+            MenuCommand::new("Open Link", OpenLink).key("cmd-l"),
+            MenuCommand::new("Colour", PickColour).key("cmd-k"),
+        ],
+    );
     cx.on_action(|_: &NewNote, _| log::info!("smoke: nav command new"));
     cx.on_action(|_: &Find, _| log::info!("smoke: nav command find"));
     cx.on_action(|_: &Refresh, _| log::info!("smoke: nav command refresh"));
-    cx.open_window(WindowOptions::default(), |window, cx| {
-        let field = cx.new(|cx| TextField::new("Search mail", cx));
-        let view = cx.new(|cx| {
-            cx.observe_window_appearance(window, |_, _, cx| cx.notify())
-                .detach();
-            NavSmoke {
-                sidebar: None,
-                selected: None,
-                field,
-            }
-        });
-        view.update(cx, |view, cx| view.install(window, cx));
-        view
-    })
-    .expect("open the navigation smoke window");
+    let window = cx
+        .open_window(WindowOptions::default(), |window, cx| {
+            let field = cx.new(|cx| TextField::new("Search mail", cx));
+            let view = cx.new(|cx| {
+                cx.observe_window_appearance(window, |_, _, cx| cx.notify())
+                    .detach();
+                NavSmoke {
+                    sidebar: None,
+                    selected: None,
+                    field,
+                }
+            });
+            view.update(cx, |view, cx| view.install(window, cx));
+            view
+        })
+        .expect("open the navigation smoke window");
+    let handle: AnyWindowHandle = window.into();
+    on_window(cx, handle, |_: &OpenFile, window, cx| {
+        let picked = dialogs::open_files(window, cx, OpenOptions::files());
+        cx.spawn(async move |_| match picked.await {
+            Ok(paths) => log::info!("smoke: nav opened {}", paths.len()),
+            Err(error) => log::info!("smoke: nav open failed: {error}"),
+        })
+        .detach();
+    });
+    on_window(cx, handle, |_: &SaveFile, window, cx| {
+        let options = SaveOptions {
+            name: Some("Notes.txt".into()),
+            ..SaveOptions::default()
+        };
+        let saved = dialogs::save_file_with(window, cx, options, || b"smoke".to_vec());
+        cx.spawn(async move |_| match saved.await {
+            Ok(path) => log::info!("smoke: nav saved {}", path.is_some()),
+            Err(error) => log::info!("smoke: nav save failed: {error}"),
+        })
+        .detach();
+    });
+    on_window(cx, handle, |_: &OpenLink, window, cx| {
+        let opened = dialogs::open_url(window, cx, "https://www.example.com/");
+        cx.spawn(async move |_| log::info!("smoke: nav link {}", opened.await.is_ok()))
+            .detach();
+    });
+    on_window(cx, handle, |_: &PickColour, window, cx| {
+        let picked = dialogs::pick_color(window, cx);
+        cx.spawn(async move |_| match picked.await {
+            Ok(colour) => log::info!("smoke: nav colour {}", colour.is_some()),
+            Err(error) => log::info!("smoke: nav colour failed: {error}"),
+        })
+        .detach();
+    });
     cx.activate(true);
+}
+
+/// Runs `run` on the smoke's window when the menu command `A` fires.
+fn on_window<A: gpui::Action>(
+    cx: &mut App,
+    handle: AnyWindowHandle,
+    run: impl Fn(&A, &mut Window, &mut App) + 'static,
+) {
+    cx.on_action(move |action: &A, cx| {
+        handle
+            .update(cx, |_, window, cx| run(action, window, cx))
+            .ok();
+    });
 }
 
 impl Focusable for NavSmoke {

@@ -14,7 +14,7 @@ use crate::core::element::wrapper_element;
 use crate::core::sidebar::SidebarMetrics;
 use crate::core::theme::{Appearance, Theme};
 use crate::platform::android::host::NativeHost;
-use crate::platform::android::{a11y, menus, sidebar};
+use crate::platform::android::{a11y, dialogs, menus, sidebar};
 
 /// Material 3's baseline `surface`; dynamic colour arrives with the theme feed.
 fn surface(cx: &App) -> Rgba {
@@ -75,6 +75,7 @@ impl NativeRoot {
         sidebar::sync(self.title.as_ref(), window, cx);
         menus::sync(window, cx);
         a11y::sync(window, cx);
+        dialogs::sync(window, cx);
         let host = NativeHost::get(window, cx);
         host.commit();
         host.finish_frame();

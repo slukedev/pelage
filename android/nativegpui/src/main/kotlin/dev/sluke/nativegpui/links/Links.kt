@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.net.toUri
 
 /**
@@ -21,7 +22,16 @@ object Links {
         val intent = when (scheme) {
             "http", "https" -> {
                 if (!uri.isHierarchical || uri.host.isNullOrEmpty()) return false
-                Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
+                // A Custom Tab, as Google's own apps open the web; a browser without Custom Tabs
+                // opens the plain intent the tab is built on.
+                CustomTabsIntent.Builder()
+                    .setShowTitle(true)
+                    .setColorScheme(CustomTabsIntent.COLOR_SCHEME_SYSTEM)
+                    .setShareState(CustomTabsIntent.SHARE_STATE_ON)
+                    .build()
+                    .intent
+                    .setData(uri)
+                    .addCategory(Intent.CATEGORY_BROWSABLE)
             }
             "mailto" -> Intent(Intent.ACTION_SENDTO, uri)
             else -> Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)

@@ -225,6 +225,8 @@ wire_enum! {
         KeyCommands = 41,
         /// Where accessibility comes and goes and the mirror's actions arrive; draws nothing.
         A11yMirror = 42,
+        /// File pickers and the colour sheet the app asked for; Kotlin opens each request once.
+        Dialogs = 43,
     }
 }
 

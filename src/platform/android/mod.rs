@@ -19,6 +19,8 @@ pub(crate) mod feedback;
 pub(crate) mod host;
 #[cfg_attr(not(target_os = "android"), allow(dead_code, unused_imports))]
 pub(crate) mod menus;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod picks;
 #[cfg(target_os = "android")]
 pub(crate) mod root;
 #[cfg(target_os = "android")]

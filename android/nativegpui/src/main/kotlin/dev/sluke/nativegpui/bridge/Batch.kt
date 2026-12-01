@@ -641,10 +641,11 @@ object Kind {
     const val NAVIGATION = 40
     const val KEY_COMMANDS = 41
     const val A11Y_MIRROR = 42
+    const val DIALOGS = 43
 
     fun isKnown(value: Int): Boolean =
         when (value) {
-            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 40, 41, 42 -> true
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 40, 41, 42, 43 -> true
             else -> false
         }
 }

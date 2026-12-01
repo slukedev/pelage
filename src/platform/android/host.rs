@@ -531,7 +531,12 @@ impl Tree {
 fn reads_as_control(kind: Kind) -> bool {
     !matches!(
         kind,
-        Kind::Clip | Kind::Navigation | Kind::KeyCommands | Kind::A11yMirror | Kind::ContextMenu
+        Kind::Clip
+            | Kind::Navigation
+            | Kind::KeyCommands
+            | Kind::A11yMirror
+            | Kind::Dialogs
+            | Kind::ContextMenu
     )
 }
 

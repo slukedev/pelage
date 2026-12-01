@@ -34,6 +34,7 @@ import dev.sluke.nativegpui.host.ControlHost
 import dev.sluke.nativegpui.host.ControlLayer
 import dev.sluke.nativegpui.host.FrameDriver
 import dev.sluke.nativegpui.host.Metrics
+import dev.sluke.nativegpui.dialogs.Pickers
 import dev.sluke.nativegpui.links.Links
 import dev.sluke.nativegpui.menus.KeyShortcuts
 import dev.sluke.nativegpui.navigation.NavigationFrame
@@ -84,6 +85,7 @@ open class NativeGpuiActivity : ComponentActivity() {
         controlHost = ControlHost { events, length ->
             if (handle != 0L) NativeBridge.nativeEvents(handle, events, length)
         }
+        controlHost.pickers = Pickers(this)
         surfaceView = GpuiSurfaceView(this) { handle }
         val controls = ControlLayer(this, controlHost, frameDriver)
         root = NativeGpuiLayout(this, surfaceView, controls, controlHost)

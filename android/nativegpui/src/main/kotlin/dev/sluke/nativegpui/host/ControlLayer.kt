@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.unit.Constraints
 import dev.sluke.nativegpui.bridge.Kind
 import dev.sluke.nativegpui.controls.SwitchControl
+import dev.sluke.nativegpui.dialogs.DialogRequests
 import dev.sluke.nativegpui.menus.ContextMenuControl
 import dev.sluke.nativegpui.navigation.NavigationPageBar
 import dev.sluke.nativegpui.theme.NativeGpuiTheme
@@ -96,6 +97,7 @@ class ControlLayer(
                 A11yMirror(host)
                 Nodes(host.roots, host)
                 NavigationPageBar(host)
+                DialogRequests(host)
             }
         }
     }
