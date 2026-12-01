@@ -58,6 +58,11 @@ finish() {
   if (( status != 0 )); then
     printf 'smoke: failed; the last lines from the app and the runtime:\n' >&2
     grep -E "gpui|nativegpui|AndroidRuntime|DEBUG|libc|linker|$package" "$log" | tail -n 80 >&2 || true
+    # An ANR's stacks, readable on the emulator's debuggable image once adbd runs as root.
+    if grep -qF "ANR in $package" "$log"; then
+      "${adb[@]}" root >/dev/null 2>&1 && "${adb[@]}" wait-for-device
+      "${adb[@]}" shell 'cat /data/anr/anr_* 2>/dev/null' >"$out/android-$name-anr.txt" || true
+    fi
   fi
   case $night_before in
     yes|no|auto) "${adb[@]}" shell cmd uimode night "$night_before" >/dev/null || true ;;
