@@ -64,7 +64,8 @@ class NativeGpuiLayout(
 
     private fun shouldSteal(event: MotionEvent): Boolean {
         val density = resources.displayMetrics.density
-        val axes = host.scrollAxesAt(downX / density, downY / density)
+        val axes = host.scrollAxesAt(downX / density, downY / density) and
+            host.ownDragAxesAt(downX / density, downY / density).inv()
         if (axes == 0) return false
         val dx = abs(event.x - downX)
         val dy = abs(event.y - downY)

@@ -16,7 +16,24 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.unit.Constraints
 import dev.sluke.nativegpui.bridge.Kind
+import dev.sluke.nativegpui.controls.ButtonControl
+import dev.sluke.nativegpui.controls.CheckboxControl
+import dev.sluke.nativegpui.controls.ColorWellControl
+import dev.sluke.nativegpui.controls.DatePickerControl
+import dev.sluke.nativegpui.controls.LabelControl
+import dev.sluke.nativegpui.controls.LevelControl
+import dev.sluke.nativegpui.controls.PathControl
+import dev.sluke.nativegpui.controls.PopupControl
+import dev.sluke.nativegpui.controls.ProgressControl
+import dev.sluke.nativegpui.controls.RadioControl
+import dev.sluke.nativegpui.controls.RuleControl
+import dev.sluke.nativegpui.controls.SegmentedControl
+import dev.sluke.nativegpui.controls.SliderControl
+import dev.sluke.nativegpui.controls.SpinnerControl
+import dev.sluke.nativegpui.controls.StepperControl
 import dev.sluke.nativegpui.controls.SwitchControl
+import dev.sluke.nativegpui.controls.SymbolControl
+import dev.sluke.nativegpui.controls.TextFieldControl
 import dev.sluke.nativegpui.theme.NativeGpuiTheme
 import kotlin.math.roundToInt
 
@@ -77,6 +94,23 @@ private fun NodeContent(node: ControlNode, host: ControlHost) {
     when (node.kind) {
         Kind.CLIP -> Box(modifier.clipToBounds()) { Nodes(node.children, host) }
         Kind.SWITCH -> SwitchControl(node, host, modifier)
+        Kind.BUTTON -> ButtonControl(node, host, modifier)
+        Kind.CHECKBOX -> CheckboxControl(node, host, modifier)
+        Kind.RADIO -> RadioControl(node, host, modifier)
+        Kind.SEGMENTED -> SegmentedControl(node, host, modifier)
+        Kind.SLIDER -> SliderControl(node, host, modifier)
+        Kind.STEPPER -> StepperControl(node, host, modifier)
+        Kind.PROGRESS -> ProgressControl(node, modifier)
+        Kind.SPINNER -> SpinnerControl(node, modifier)
+        Kind.LEVEL -> LevelControl(node, host, modifier)
+        Kind.TEXT_FIELD, Kind.SECURE_FIELD, Kind.SEARCH_FIELD, Kind.COMBO_BOX -> TextFieldControl(node, host, modifier)
+        Kind.POPUP -> PopupControl(node, host, modifier)
+        Kind.PATH_CONTROL -> PathControl(node, host, modifier)
+        Kind.DATE_PICKER -> DatePickerControl(node, host, modifier)
+        Kind.COLOR_WELL -> ColorWellControl(node, host, modifier)
+        Kind.LABEL -> LabelControl(node, modifier)
+        Kind.SYMBOL -> SymbolControl(node, modifier)
+        Kind.RULE -> RuleControl(node, modifier)
         else -> Unit
     }
 }

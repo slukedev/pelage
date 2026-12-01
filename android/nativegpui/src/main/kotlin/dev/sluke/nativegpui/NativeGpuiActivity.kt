@@ -287,7 +287,7 @@ open class NativeGpuiActivity : ComponentActivity() {
     fun openUrl(url: String, scheme: String): Boolean = Links.open(this, url, scheme)
 
     @Keep
-    fun measureControl(kind: Int, props: ByteBuffer?): Long = Metrics.measure(kind, props)
+    fun measureControl(kind: Int, props: ByteBuffer?): Long = Metrics.measure(this, kind, props)
 
     @Keep
     fun finishTask() {
