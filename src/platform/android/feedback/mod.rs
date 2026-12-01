@@ -1,7 +1,5 @@
-//! Android: alerts, toasts and forms until the Material layer lands. Alerts are GPUI's own
-//! prompt, toasts a snackbar drawn by GPUI at the bottom above the system bars and keyboard, and
-//! forms grouped lists drawn by GPUI. M4 replaces each with its Compose counterpart
-//! (`AlertDialog`, `Snackbar`, a `LazyColumn` of `ListItem`s).
+//! Android: alerts as Material's `AlertDialog`, toasts as its `Snackbar`, and forms as a hosted
+//! `LazyColumn` of segmented list items, each a node in the control layer's batch.
 
 pub(crate) mod alert;
 mod form;

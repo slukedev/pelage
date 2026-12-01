@@ -94,9 +94,8 @@ held as a global reference until its `onDestroy`; its callbacks are resolved onc
 
 ## Not yet on Android
 
-Hosted Compose controls and their frame batch (`nativeFrame` returns `null`, `nativeEvents` and
-`nativeEvent` are accepted and ignored), GPUI-drawn text editors' `InputConnection` and the soft
-keyboard, accessibility (GPUI's tree is never activated, so it costs nothing until the
-AccessKit adapter lands), credentials, thermal state, keep-screen-on, cursor icons, file pickers
-(the realizer's Storage Access Framework pickers) and `on_open_urls`. `prompt` returns `None`, so
-GPUI draws its own prompt.
+GPUI-drawn text editors' `InputConnection` and the soft keyboard, accessibility (GPUI's tree is
+never activated, so it costs nothing until the AccessKit adapter lands), credentials, thermal
+state, keep-screen-on, cursor icons, file pickers (the realizer's Storage Access Framework
+pickers) and `on_open_urls`. `prompt` returns `None`, so GPUI draws its own prompt; the
+realizer's `present_alert` is Material's `AlertDialog`.
