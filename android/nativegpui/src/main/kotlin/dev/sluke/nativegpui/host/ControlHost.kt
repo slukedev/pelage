@@ -1,13 +1,17 @@
 package dev.sluke.nativegpui.host
 
 import android.util.Log
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import dev.sluke.nativegpui.bridge.BatchDecoder
 import dev.sluke.nativegpui.bridge.BatchFormatException
 import dev.sluke.nativegpui.bridge.BatchMenuEntry
 import dev.sluke.nativegpui.bridge.BatchSink
 import dev.sluke.nativegpui.bridge.EventWriter
+import dev.sluke.nativegpui.bridge.Kind
 import dev.sluke.nativegpui.bridge.ScrollAxis
 import java.nio.ByteBuffer
 
@@ -24,6 +28,17 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
 
     /** Nodes directly under the layer root, in batch order; z orders them. */
     val roots = mutableStateListOf<ControlNode>()
+
+    /** The window's sidebar, drawn as a list-detail beside or under the page. */
+    var navigation by mutableStateOf<ControlNode?>(null)
+        private set
+
+    /** What the sidebar's list and the page's bar agree on. */
+    val navigationUi = dev.sluke.nativegpui.navigation.NavigationUi()
+
+    /** The app's menu commands, offered as hardware keyboard shortcuts. */
+    var keyCommands by mutableStateOf<ControlNode?>(null)
+        private set
 
     /** GPUI's scroll areas in dp: x, y, width, height, axes per region. Not snapshot state. */
     private var regions = FloatArray(0)
@@ -59,6 +74,32 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
         flush()
     }
 
+    fun sendText(node: ControlNode, value: CharSequence, channel: Int = 0) {
+        events.text(node.id, node.instance, channel, value)
+        flush()
+    }
+
+    fun sendNumber(node: ControlNode, value: Double, channel: Int = 0) {
+        events.number(node.id, node.instance, channel, value)
+        flush()
+    }
+
+    fun sendTap(node: ControlNode, channel: Int = 0) {
+        events.tap(node.id, node.instance, channel)
+        flush()
+    }
+
+    /** [index] is the row's depth-first position in the whole menu tree. */
+    fun sendMenuPick(node: ControlNode, index: Int, channel: Int = 0) {
+        events.menuPick(node.id, node.instance, channel, index)
+        flush()
+    }
+
+    fun sendMenuClose(node: ControlNode, channel: Int) {
+        events.menuClose(node.id, node.instance, channel)
+        flush()
+    }
+
     private fun flush() {
         val buffer = events.finish()
         try {
@@ -73,6 +114,10 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
         val node = ControlNode(id, instance, kind)
         nodes[id] = node
         attach(node, parent)
+        when (kind) {
+            Kind.NAVIGATION -> navigation = node
+            Kind.KEY_COMMANDS -> keyCommands = node
+        }
     }
 
     override fun remove(id: Long) {
@@ -83,6 +128,8 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
 
     private fun forget(node: ControlNode) {
         nodes.remove(node.id)
+        if (navigation === node) navigation = null
+        if (keyCommands === node) keyCommands = null
         for (child in node.children) forget(child)
     }
 

@@ -11,6 +11,10 @@ import android.os.Bundle
 import android.os.PersistableBundle
 import android.system.Os
 import android.util.Log
+import android.view.KeyEvent
+import android.view.KeyboardShortcutGroup
+import android.view.Menu
+import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
@@ -22,13 +26,17 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
+import dev.sluke.nativegpui.bridge.BatchMenuEntry
 import dev.sluke.nativegpui.bridge.ConfigWriter
+import dev.sluke.nativegpui.bridge.Prop
 import dev.sluke.nativegpui.bridge.NativeBridge
 import dev.sluke.nativegpui.host.ControlHost
 import dev.sluke.nativegpui.host.ControlLayer
 import dev.sluke.nativegpui.host.FrameDriver
 import dev.sluke.nativegpui.host.Metrics
 import dev.sluke.nativegpui.links.Links
+import dev.sluke.nativegpui.menus.KeyShortcuts
+import dev.sluke.nativegpui.navigation.NavigationFrame
 import dev.sluke.nativegpui.surface.GpuiSurfaceView
 import java.nio.ByteBuffer
 
@@ -41,6 +49,8 @@ import java.nio.ByteBuffer
 open class NativeGpuiActivity : ComponentActivity() {
     private var handle = 0L
     private lateinit var root: NativeGpuiLayout
+    private lateinit var frame: NavigationFrame
+    private lateinit var controlHost: ControlHost
     private lateinit var surfaceView: GpuiSurfaceView
     private lateinit var frameDriver: FrameDriver
     private val config = ConfigWriter()
@@ -71,7 +81,7 @@ open class NativeGpuiActivity : ComponentActivity() {
         frameDriver = FrameDriver { frameNanos ->
             if (handle != 0L) NativeBridge.nativeFrame(handle, frameNanos) else null
         }
-        val controlHost = ControlHost { events, length ->
+        controlHost = ControlHost { events, length ->
             if (handle != 0L) NativeBridge.nativeEvents(handle, events, length)
         }
         surfaceView = GpuiSurfaceView(this) { handle }
@@ -79,16 +89,17 @@ open class NativeGpuiActivity : ComponentActivity() {
         root = NativeGpuiLayout(this, surfaceView, controls, controlHost)
         root.addView(surfaceView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         root.addView(controls, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        setContentView(root)
+        frame = NavigationFrame(this, root, controlHost) { pushConfig() }
+        setContentView(frame)
         surfaceView.requestFocus()
 
-        ViewCompat.setOnApplyWindowInsetsListener(root) { _, windowInsets ->
+        ViewCompat.setOnApplyWindowInsetsListener(frame) { _, windowInsets ->
             insets = windowInsets
             pushConfig()
             windowInsets
         }
         ViewCompat.setWindowInsetsAnimationCallback(
-            root,
+            frame,
             object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
                 override fun onProgress(
                     windowInsets: WindowInsetsCompat,
@@ -185,6 +196,11 @@ open class NativeGpuiActivity : ComponentActivity() {
             safeArea[1] = bars.right.toFloat()
             safeArea[2] = bars.bottom.toFloat()
             safeArea[3] = bars.left.toFloat()
+            // Beside the sidebar's list the page does not reach the start edge or its insets.
+            if (::frame.isInitialized && frame.pageStart > 0) {
+                val rtl = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+                safeArea[if (rtl) 1 else 3] = 0f
+            }
             this.ime[0] = ime.top.toFloat()
             this.ime[1] = ime.right.toFloat()
             this.ime[2] = ime.bottom.toFloat()
@@ -246,6 +262,34 @@ open class NativeGpuiActivity : ComponentActivity() {
             val value = extras.getString(key) ?: continue
             Os.setenv(key, value, true)
         }
+    }
+
+    /** A chord GPUI left unhandled runs the app's menu command it names, if one is enabled. */
+    override fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean {
+        if (::controlHost.isInitialized) {
+            val node = controlHost.keyCommands
+            @Suppress("UNCHECKED_CAST")
+            val entries = node?.props?.get(Prop.MENU) as? List<BatchMenuEntry>
+            val index = entries?.let { KeyShortcuts.find(it, event) }
+            if (node != null && index != null) {
+                controlHost.sendMenuPick(node, index)
+                return true
+            }
+        }
+        return super.onKeyShortcut(keyCode, event)
+    }
+
+    /** The app's menu commands in the system's Keyboard Shortcuts helper (Meta+/). */
+    override fun onProvideKeyboardShortcuts(
+        data: MutableList<KeyboardShortcutGroup>,
+        menu: Menu?,
+        deviceId: Int,
+    ) {
+        super.onProvideKeyboardShortcuts(data, menu, deviceId)
+        if (!::controlHost.isInitialized) return
+        @Suppress("UNCHECKED_CAST")
+        val entries = controlHost.keyCommands?.props?.get(Prop.MENU) as? List<BatchMenuEntry> ?: return
+        data.addAll(KeyShortcuts.groups(entries))
     }
 
     @Keep

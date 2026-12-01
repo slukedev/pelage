@@ -14,6 +14,7 @@ use crate::core::element::wrapper_element;
 use crate::core::sidebar::SidebarMetrics;
 use crate::core::theme::{Appearance, Theme};
 use crate::platform::android::host::NativeHost;
+use crate::platform::android::{menus, sidebar};
 
 /// Material 3's baseline `surface`; dynamic colour arrives with the theme feed.
 fn surface(cx: &App) -> Rgba {
@@ -32,16 +33,19 @@ pub fn native_root(child: impl IntoElement) -> NativeRoot {
             .child(child)
             .child(toast_layer())
             .into_any_element(),
+        title: None,
     }
 }
 
 pub struct NativeRoot {
     child: AnyElement,
+    title: Option<SharedString>,
 }
 
 impl NativeRoot {
-    /// The large title of the sidebar's root list once navigation lands; ignored until then.
-    pub fn title(self, _: impl Into<SharedString>) -> Self {
+    /// The large title over the sidebar's list.
+    pub fn title(mut self, title: impl Into<SharedString>) -> Self {
+        self.title = Some(title.into());
         self
     }
 
@@ -68,6 +72,8 @@ impl NativeRoot {
     fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         window.paint_quad(gpui::fill(bounds, surface(cx)));
         self.child.paint(window, cx);
+        sidebar::sync(self.title.as_ref(), window, cx);
+        menus::sync(window, cx);
         let host = NativeHost::get(window, cx);
         host.commit();
         host.finish_frame();
@@ -82,9 +88,15 @@ wrapper_element!(NativeRoot);
 fn publish_safe_area(window: &mut Window, cx: &mut App) {
     let viewport = window.viewport_size();
     let visible = window.fully_visible_bounds();
+    // A sidebar's pages sit under their top app bar.
+    let bar = if sidebar::installed(window, cx) {
+        px(sidebar::APP_BAR)
+    } else {
+        px(0.)
+    };
     let metrics = SidebarMetrics {
         left: visible.left(),
-        top: visible.top(),
+        top: visible.top() + bar,
         right: viewport.width - visible.right(),
         bottom: viewport.height - visible.bottom(),
         thickness: px(0.),

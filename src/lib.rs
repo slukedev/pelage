@@ -109,10 +109,17 @@ pub use platform::macos::system::{thumbnails, tokens};
 #[cfg(target_os = "android")]
 pub use platform::android::host::{NativeHost, NativeRead, Slot};
 #[cfg(target_os = "android")]
+pub use platform::android::menus::{
+    add_menu, extend_menu, install_menus, on_menu_enabled, on_menu_state, on_menu_title,
+    prepend_menu, replace_about_row, replace_edit_rows, set_menu,
+};
+#[cfg(target_os = "android")]
 pub use platform::android::root::{
     NativeCached, NativeOpacity, NativeRoot, native_cached, native_opacity, native_root,
     window_options,
 };
+#[cfg(target_os = "android")]
+pub use platform::android::sidebar::{self, *};
 
 #[cfg(target_os = "ios")]
 pub use platform::ios::host::{NativeHost, NativeRead, Slot, Target, wire};

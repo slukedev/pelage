@@ -16,6 +16,11 @@ use gpui::{
 };
 use native_gpui::{native_root, native_scroll, native_switch};
 
+#[path = "android_smoke/field.rs"]
+mod field;
+#[path = "android_smoke/nav.rs"]
+mod nav;
+
 const ROWS: usize = 40;
 
 /// Material 3 baseline roles.
@@ -223,6 +228,10 @@ fn report_tap_target(bounds: Bounds<Pixels>, scale: f32, expect: &'static str) {
 }
 
 fn launch(cx: &mut App) {
+    // `NG_SMOKE_PAGE` picks another screen to smoke; each lives in `android_smoke/`.
+    if std::env::var("NG_SMOKE_PAGE").as_deref() == Ok("nav") {
+        return nav::open(cx);
+    }
     cx.open_window(WindowOptions::default(), |window, cx| {
         cx.new(|cx| {
             cx.observe_window_appearance(window, |_, _, cx| cx.notify())

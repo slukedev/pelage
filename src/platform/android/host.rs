@@ -571,6 +571,29 @@ impl Props<'_> {
         self
     }
 
+    /// Menu rows, their symbols mapped to Material names; compared by hash.
+    pub(crate) fn menu(
+        &mut self,
+        prop: Prop,
+        entries: &[crate::core::menu::MenuEntry],
+    ) -> &mut Self {
+        if self.changed(prop, Shadow::Hash(crate::core::value::hash_of(entries))) {
+            self.writer.menu(prop, entries, &|name| {
+                crate::platform::android::symbols::material(name).unwrap_or("")
+            });
+        }
+        self
+    }
+
+    pub(crate) fn f64_range(&mut self, prop: Prop, start: f64, end: f64) -> &mut Self {
+        let mut hasher = DefaultHasher::new();
+        (start.to_bits(), end.to_bits()).hash(&mut hasher);
+        if self.changed(prop, Shadow::Hash(hasher.finish())) {
+            self.writer.f64_range(prop, start, end);
+        }
+        self
+    }
+
     /// `None` resets the prop to the composable's default, once.
     pub(crate) fn opt<T>(
         &mut self,
@@ -654,6 +677,8 @@ impl Shared {
 /// A window's hosted controls as nodes in Kotlin's Compose tree.
 pub struct ComposeSurface {
     shared: Rc<Shared>,
+    /// Nodes owned by the window rather than an element, by key ([`NativeHost::window_node`]).
+    window_nodes: RefCell<HashMap<u64, NodeRef>>,
     above: NodeRef,
     below: NodeRef,
     terminus: NodeRef,
@@ -666,6 +691,7 @@ impl ComposeSurface {
     pub(crate) fn for_tests(shared: Rc<Shared>) -> Self {
         Self {
             shared,
+            window_nodes: RefCell::default(),
             above: NodeRef(ROOT_ABOVE),
             below: NodeRef(ROOT_BELOW),
             terminus: NodeRef(TERMINUS),
@@ -681,6 +707,18 @@ impl ComposeSurface {
     /// A new control node of `kind` whose events route to `key`.
     pub(crate) fn control(&self, key: u64, kind: Kind) -> NodeRef {
         NodeRef(self.tree().mint(key, kind))
+    }
+
+    fn window_node(&self, key: u64, kind: Kind) -> NodeRef {
+        if let Some(node) = self.window_nodes.borrow().get(&key) {
+            return *node;
+        }
+        let mut tree = self.tree();
+        let id = tree.mint(key, kind);
+        tree.attach(ROOT_BELOW, id, <[u64]>::len);
+        drop(tree);
+        self.window_nodes.borrow_mut().insert(key, NodeRef(id));
+        NodeRef(id)
     }
 }
 
@@ -741,6 +779,7 @@ impl Surface for ComposeSurface {
         }
         Self {
             shared,
+            window_nodes: RefCell::default(),
             above: NodeRef(ROOT_ABOVE),
             below: NodeRef(ROOT_BELOW),
             terminus: NodeRef(TERMINUS),
@@ -754,6 +793,7 @@ impl Surface for ComposeSurface {
     }
 
     fn release(&self) {
+        self.window_nodes.borrow_mut().clear();
         self.tree().clear();
         #[cfg(target_os = "android")]
         if let Some(native) = &self.native {
@@ -857,6 +897,12 @@ impl NativeHost {
         });
         self.record(key);
         placed.0
+    }
+
+    /// The window's own node of `kind` for `key`, made on first use and kept until the window
+    /// closes: no frame claims or retires it. Its events route to `key ^ channel` like a slot's.
+    pub(crate) fn window_node(&self, key: u64, kind: Kind) -> NodeRef {
+        self.inspect(|surface, _| surface.window_node(key, kind))
     }
 
     /// Writes `node`'s props that changed since Kotlin last saw them.

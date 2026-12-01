@@ -5,6 +5,8 @@
 
 pub(crate) mod batch;
 #[cfg(target_os = "android")]
+mod context_menu;
+#[cfg(target_os = "android")]
 mod controls;
 #[cfg(target_os = "android")]
 pub(crate) mod dialogs;
@@ -13,7 +15,13 @@ pub(crate) mod feedback;
 // Off Android only its tests use it.
 #[cfg_attr(not(target_os = "android"), allow(dead_code, unused_imports))]
 pub(crate) mod host;
+#[cfg_attr(not(target_os = "android"), allow(dead_code, unused_imports))]
+pub(crate) mod menus;
 #[cfg(target_os = "android")]
 pub(crate) mod root;
 #[cfg(target_os = "android")]
 mod scroll;
+#[cfg_attr(not(target_os = "android"), allow(dead_code, unused_imports))]
+pub mod sidebar;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) mod symbols;

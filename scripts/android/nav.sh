@@ -1,0 +1,256 @@
+#!/usr/bin/env bash
+# Smokes android_smoke's navigation page (NG_SMOKE_PAGE=nav) on a device or emulator: taps into a
+# page, goes back with the back key and with the edge swipe (holding the swipe to capture the
+# predictive back preview), opens the long-press menus and picks a row, runs a menu command from
+# a hardware chord and shows the Keyboard Shortcuts helper, types into a GPUI-drawn field through
+# the input method, checks that uiautomator sees the list, the page's GPUI text and its controls
+# with labels, and screenshots it all in light and dark, then again at tablet width.
+#
+#   scripts/android/nav.sh <serial> <out-dir>
+#
+# Uses $SMOKE_APK when set, else builds android_smoke. Fails if a step's log line never comes,
+# or the app died, panicked or threw. Restores night mode, gesture navigation and the display size.
+set -euo pipefail
+
+(( $# >= 2 )) || { printf 'usage: %s <serial> <out-dir>\n' "$0" >&2; exit 2; }
+serial=$1
+out=$2
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=env.sh
+source "$here/env.sh"
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+adb=(adb -s "$serial")
+package="${ANDROID_APP_ID_PREFIX:-dev.sluke.nativegpui}.android_smoke"
+activity="$package/dev.sluke.nativegpui.NativeGpuiActivity"
+log="$out/android-nav.log"
+dump=/data/local/tmp/ng-nav.xml
+
+apk=${SMOKE_APK:-}
+[[ -n $apk ]] || apk=$("$here/build.sh" android_smoke --release --abi x86_64)
+
+"${adb[@]}" wait-for-device
+until [[ $("${adb[@]}" shell getprop sys.boot_completed | tr -d '\r') == 1 ]]; do sleep 1; done
+
+night_before=$("${adb[@]}" shell cmd uimode night | tr -d '\r' | sed -n 's/^Night mode: //p')
+finish() {
+  local status=$?
+  "${adb[@]}" logcat -d -v threadtime >"$log" 2>/dev/null || true
+  if (( status != 0 )); then
+    printf 'nav: failed; the last lines from the app:\n' >&2
+    grep -E "gpui|nativegpui|smoke: nav|AndroidRuntime|DEBUG" "$log" | tail -n 80 >&2 || true
+  fi
+  "${adb[@]}" shell wm size reset >/dev/null 2>&1 || true
+  "${adb[@]}" shell wm density reset >/dev/null 2>&1 || true
+  case $night_before in
+    yes|no|auto) "${adb[@]}" shell cmd uimode night "$night_before" >/dev/null || true ;;
+  esac
+  return "$status"
+}
+trap finish EXIT
+
+fail=0
+step() { printf 'nav: %s\n' "$*"; }
+miss() { printf 'nav: %s\n' "$*" >&2; fail=1; }
+
+shot() {
+  "${adb[@]}" exec-out screencap -p >"$out/android-nav-$1.png"
+  local size
+  size=$(wc -c <"$out/android-nav-$1.png")
+  (( size > 40000 )) || miss "$1 looks blank ($size bytes)"
+}
+
+lines() { "${adb[@]}" logcat -d -v brief | tr -d '\r'; }
+
+# Waits up to $2 seconds (default 6) for a log line containing $1.
+wait_for() {
+  local tries=$(( ${2:-6} * 4 ))
+  for _ in $(seq 1 "$tries"); do
+    lines | grep -qF "$1" && return 0
+    sleep 0.25
+  done
+  return 1
+}
+
+expect() {
+  if wait_for "$1" "${2:-6}"; then step "saw \"$1\""; else miss "never saw \"$1\""; fi
+}
+
+# The last "smoke: nav <what> at X Y" the app logged, as "X Y".
+where() { lines | grep -oE "smoke: nav $1 at [0-9]+ [0-9]+" | tail -n 1 | awk '{ print $5, $6 }'; }
+
+# The accessibility tree as uiautomator sees it, saved as <name>.xml. The first dump wakes the
+# app's accessibility mirror, so it is taken twice.
+ui() {
+  "${adb[@]}" shell uiautomator dump "$dump" >/dev/null 2>&1 || true
+  sleep 1.5
+  "${adb[@]}" shell uiautomator dump "$dump" >/dev/null 2>&1 || true
+  "${adb[@]}" shell cat "$dump" | tr -d '\r' >"$out/android-nav-$1.xml"
+}
+
+# The centre of the first node whose text or description is exactly $2 in dump $1, as "X Y".
+centre() {
+  python3 -I - "$out/android-nav-$1.xml" "$2" <<'PY'
+import re, sys
+import xml.etree.ElementTree as ET
+tree = ET.parse(sys.argv[1])
+for node in tree.iter('node'):
+    if sys.argv[2] in (node.get('text'), node.get('content-desc')):
+        x1, y1, x2, y2 = map(int, re.findall(r'\d+', node.get('bounds')))
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+PY
+}
+
+# Whether dump $1 has a node labelled $2.
+labelled() { [[ -n $(centre "$1" "$2") ]]; }
+
+tap_label() {
+  local at
+  at=$(centre "$1" "$2")
+  [[ -n $at ]] || { miss "no \"$2\" in the $1 dump"; return 1; }
+  # shellcheck disable=SC2086
+  "${adb[@]}" shell input tap $at
+}
+
+"${adb[@]}" install -r -t "$apk" >/dev/null
+# Gesture navigation, so the edge swipe is the system back gesture.
+"${adb[@]}" shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural >/dev/null 2>&1 || true
+"${adb[@]}" shell cmd uimode night no >/dev/null
+"${adb[@]}" logcat -c
+"${adb[@]}" shell am start -W -S -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
+  -n "$activity" --es NG_SMOKE_PAGE nav >/dev/null
+pid=$("${adb[@]}" shell pidof "$package" | tr -d '\r' || true)
+[[ $pid =~ ^[0-9]+$ ]] || { printf 'nav: %s is not running after launch\n' "$package" >&2; exit 1; }
+sleep 6
+
+step 'the list'
+shot list-light
+ui list
+labelled list Inbox || miss 'the list has no "Inbox" row in the accessibility tree'
+labelled list Smoke || miss 'the list has no "Smoke" title in the accessibility tree'
+
+step 'tap into Inbox'
+tap_label list Inbox && expect 'smoke: nav page inbox'
+sleep 1.5
+shot pushed-light
+ui page
+for label in Inbox Back 'Ada Lovelace' 'Search mail'; do
+  labelled page "$label" || miss "the page has no \"$label\" in the accessibility tree"
+done
+
+step 'long press the message for its menu'
+at=$(where longpress)
+if [[ -n $at ]]; then
+  read -r x y <<<"$at"
+  "${adb[@]}" shell input swipe "$x" "$y" "$x" "$y" 900
+  sleep 1.2
+  shot menu-light
+  ui menu
+  tap_label menu Archive && expect 'smoke: nav menu 1'
+else
+  miss 'the app never said where the message is'
+fi
+sleep 1
+
+step 'menu commands from the keyboard'
+"${adb[@]}" shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_N
+expect 'smoke: nav command new'
+"${adb[@]}" shell input keycombination KEYCODE_META_LEFT KEYCODE_SLASH
+sleep 2
+shot shortcuts-light
+"${adb[@]}" shell input keyevent KEYCODE_ESCAPE
+sleep 1
+
+step 'back with the back key'
+"${adb[@]}" shell input keyevent KEYCODE_BACK
+expect 'smoke: nav page none'
+sleep 1.5
+shot back-light
+
+step 'the row menu in the list'
+ui list2
+at=$(centre list2 Sent)
+if [[ -n $at ]]; then
+  read -r x y <<<"$at"
+  "${adb[@]}" shell input swipe "$x" "$y" "$x" "$y" 900
+  sleep 1.2
+  shot row-menu-light
+  ui row-menu
+  tap_label row-menu 'Mark all as read' && expect 'smoke: nav row menu sent 0'
+fi
+sleep 1
+
+step 'tap into Drafts, then the edge swipe back with its preview'
+ui list3
+tap_label list3 Drafts && expect 'smoke: nav page drafts'
+sleep 1.5
+size=$("${adb[@]}" shell wm size | tr -d '\r' | sed -n 's/^Physical size: //p')
+width=${size%x*}
+height=${size#*x}
+mid=$((height / 2))
+"${adb[@]}" shell input motionevent DOWN 2 "$mid"
+for x in 40 90 150 220 300; do
+  "${adb[@]}" shell input motionevent MOVE "$x" "$mid"
+done
+sleep 0.4
+shot preview-light
+"${adb[@]}" shell input motionevent UP 300 "$mid"
+expect 'smoke: nav page none'
+sleep 1.5
+
+step 'type into the GPUI field through the input method'
+ui list4
+tap_label list4 Travel && expect 'smoke: nav page travel'
+sleep 1.5
+at=$(where field)
+if [[ -n $at ]]; then
+  read -r x y <<<"$at"
+  "${adb[@]}" shell input tap "$x" "$y"
+  sleep 1.5
+  "${adb[@]}" shell input text hello
+  expect 'smoke: nav text hello'
+  "${adb[@]}" shell input keyevent KEYCODE_DEL
+  expect 'smoke: nav text hell'
+  sleep 1
+  shot ime-light
+  if "${adb[@]}" shell dumpsys input_method | tr -d '\r' | grep -qE 'mInputShown=true|isInputViewShown=true'; then
+    step 'the soft keyboard is up'
+  else
+    miss 'the soft keyboard did not show for the GPUI field'
+  fi
+else
+  miss 'the app never said where the field is'
+fi
+
+step 'dark'
+"${adb[@]}" shell cmd uimode night yes >/dev/null
+sleep 3
+shot pushed-dark
+"${adb[@]}" shell input keyevent KEYCODE_BACK
+sleep 0.5
+"${adb[@]}" shell input keyevent KEYCODE_BACK
+sleep 1.5
+shot list-dark
+
+step 'tablet width: the list beside the page'
+"${adb[@]}" shell wm size 1800x2400
+"${adb[@]}" shell wm density 320
+sleep 4
+ui tablet
+tap_label tablet Inbox && expect 'smoke: nav page inbox'
+sleep 1.5
+shot tablet-dark
+"${adb[@]}" shell cmd uimode night no >/dev/null
+sleep 3
+shot tablet-light
+
+"${adb[@]}" logcat -d -v threadtime >"$log"
+now=$("${adb[@]}" shell pidof "$package" | tr -d '\r' || true)
+[[ $now == "$pid" ]] || miss "$package is no longer running"
+app_lines=$(awk -v pid="$pid" '$3 == pid' "$log")
+if grep -qE 'panicked|FATAL EXCEPTION' <<<"$app_lines"; then
+  miss "$package panicked or threw"
+fi
+(( fail == 0 )) || exit 1
+step 'pushed, went back by key and gesture, opened both menus, ran a chord, typed, and laid out two panes'

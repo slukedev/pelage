@@ -17,6 +17,8 @@ import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.unit.Constraints
 import dev.sluke.nativegpui.bridge.Kind
 import dev.sluke.nativegpui.controls.SwitchControl
+import dev.sluke.nativegpui.menus.ContextMenuControl
+import dev.sluke.nativegpui.navigation.NavigationPageBar
 import dev.sluke.nativegpui.theme.NativeGpuiTheme
 import kotlin.math.roundToInt
 
@@ -56,7 +58,10 @@ class ControlLayer(
             }
         }
         NativeGpuiTheme {
-            Box(Modifier.fillMaxSize()) { Nodes(host.roots, host) }
+            Box(Modifier.fillMaxSize()) {
+                Nodes(host.roots, host)
+                NavigationPageBar(host)
+            }
         }
     }
 }
@@ -77,6 +82,7 @@ private fun NodeContent(node: ControlNode, host: ControlHost) {
     when (node.kind) {
         Kind.CLIP -> Box(modifier.clipToBounds()) { Nodes(node.children, host) }
         Kind.SWITCH -> SwitchControl(node, host, modifier)
+        Kind.CONTEXT_MENU -> ContextMenuControl(node, host, modifier)
         else -> Unit
     }
 }

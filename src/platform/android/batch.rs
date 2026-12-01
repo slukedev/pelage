@@ -219,6 +219,10 @@ wire_enum! {
         FormRow = 27,
         /// Space reserved in a native list for a GPUI-drawn element, drawn by a follow frame.
         Slot = 28,
+        /// The window's sidebar as a Material list-detail; Kotlin draws it beside or under the page.
+        Navigation = 40,
+        /// The app's menu commands, as hardware keyboard shortcuts and Meta+/'s list.
+        KeyCommands = 41,
     }
 }
 
@@ -307,6 +311,10 @@ wire_enum! {
         RowStyle = 63,
         Expanded = 64,
         Activatable = 65,
+        /// Bumped each time the app asks a menu to open; Kotlin opens it once per new value.
+        OpenSerial = 90,
+        /// Where a menu opens, x (start) and y (end) in dp from the node's origin.
+        Anchor = 91,
     }
 }
 
@@ -322,7 +330,7 @@ impl Prop {
             | Ticks | LevelStyle | MenuOrigin | Style | DateElements | Align | RowStyle => {
                 PropType::I32
             }
-            TextGeneration | ImageHandle => PropType::I64,
+            TextGeneration | ImageHandle | OpenSerial => PropType::I64,
             FontSize | Width | Square | CornerRadius => PropType::F32,
             Value | Increment | WarningValue | CriticalValue => PropType::F64,
             AccessibilityLabel | Title | Symbol | TrailingSymbol | Text | Placeholder
@@ -330,7 +338,7 @@ impl Prop {
             Items | Symbols | Commands | Titles => PropType::StrList,
             Color | Tint => PropType::Argb,
             Menu => PropType::Menu,
-            Range => PropType::F64Range,
+            Range | Anchor => PropType::F64Range,
             Selection => PropType::I32Range,
             SegmentsEnabled | SegmentsSelected => PropType::BoolList,
         }
