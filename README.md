@@ -1,6 +1,6 @@
 # NativeGPUI
 
-Native controls, chrome and menus for GPUI apps on macOS, iOS, Windows and Linux, from one codebase.
+Native controls, chrome and menus for GPUI apps on macOS, iOS, Windows, Linux and Android, from one codebase.
 
 | Platform | What renders the controls |
 |---|---|
@@ -8,6 +8,7 @@ Native controls, chrome and menus for GPUI apps on macOS, iOS, Windows and Linux
 | iOS (iPhone) | Real UIKit views hosted over the GPUI view |
 | Windows | Real WinUI 3 controls in XAML Islands over the GPUI window |
 | Linux | GPUI, drawn to the libadwaita spec with Breeze adjustments on KDE |
+| Android | Material 3 Expressive Compose controls hosted over the GPUI surface |
 
 GPUI owns layout and state. Each platform owns what it can: pixels, input, accessibility and motion.
 
@@ -22,6 +23,11 @@ GPUI owns layout and state. Each platform owns what it can: pixels, input, acces
 </picture>
 
 <picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/android-dark.png">
+  <img alt="Settings form on Android" src="docs/screenshots/android-light.png">
+</picture>
+
+<picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/windows-dark.png">
   <img alt="Gallery on Windows" src="docs/screenshots/windows-light.png">
 </picture>
@@ -33,7 +39,7 @@ GPUI owns layout and state. Each platform owns what it can: pixels, input, acces
 
 ## Quick start
 
-Requires Rust 1.97 or later and one of: macOS 26 or later on Apple silicon; iOS 26 or later on iPhone, built on a Mac with Xcode 26 or later; Windows 10 or 11 with the Windows App SDK 2.7 runtime; Linux on X11 or Wayland with Vulkan.
+Requires Rust 1.97 or later and one of: macOS 26 or later on Apple silicon; iOS 26 or later on iPhone, built on a Mac with Xcode 26 or later; Windows 10 or 11 with the Windows App SDK 2.7 runtime; Linux on X11 or Wayland with Vulkan; Android 12 (API 31) or later, built with the Android SDK, NDK r30 and JDK 21.
 
 Use the GPUI revision the framework builds against, and take the patched platform crates from this repository:
 
@@ -53,7 +59,7 @@ gpui_windows = { git = "https://github.com/slukedev/NativeGPUI" }
 gpui_platform = { git = "https://github.com/slukedev/NativeGPUI" }
 ```
 
-The patched `gpui_platform` adds the iOS branch zed's lacks; it changes nothing on the other platforms.
+The patched `gpui_platform` adds the iOS and Android branches zed's lacks; it changes nothing on the other platforms.
 
 On Windows the app needs the Windows App SDK runtime installed and `Microsoft.WindowsAppRuntime.Bootstrap.dll` next to the exe. A missing runtime is an error that says what to install, not a crash. See [docs/windows.md](docs/windows.md). Linux specifics, such as portals and the header bar, are in [docs/linux.md](docs/linux.md).
 
@@ -74,6 +80,40 @@ IOS_SIMULATOR_UDID=<udid> scripts/ios/run.sh gallery -- --release
 ```
 
 Without a udid it uses the booted simulator; a shut-down one is booted headless. Signing for a device, the Info.plist keys and the platform notes are in [docs/ios.md](docs/ios.md).
+
+### Android
+
+Add the targets and cargo-ndk:
+
+```sh
+rustup target add aarch64-linux-android x86_64-linux-android
+cargo install cargo-ndk --version 4.1.2 --locked
+```
+
+Android starts the app from its activity, so the launch code is a function that `android_main!` names. The macro expands to nothing elsewhere, and `main` stays for the desktop:
+
+```rust
+fn launch(cx: &mut App) {
+    cx.open_window(window_options(), |_, cx| cx.new(|_| Account { sync: true }))
+        .unwrap();
+    cx.activate(true);
+}
+
+native_gpui::android_main!(launch);
+
+fn main() {
+    gpui_platform::application().run(launch);
+}
+```
+
+`scripts/android/build.sh <example>` builds an APK with the Gradle project in `android/`, and `scripts/android/run.sh` installs and launches it on a device or emulator:
+
+```sh
+scripts/android/run.sh android_smoke                  # the only device adb sees
+scripts/android/run.sh android_smoke emulator-5554 -- --release
+```
+
+Packaging your own app, the manifest and the platform notes are in [docs/android.md](docs/android.md).
 
 A settings page: a switch row, and a button row that asks before it acts and confirms with a toast.
 
@@ -136,19 +176,19 @@ fn main() {
 }
 ```
 
-Run the gallery with `cargo run --release --example gallery` (on iOS, `scripts/ios/run.sh gallery`). On macOS, `custom_glass` and `glass_variants` also need `--features private-api` (undocumented material values and private AppKit selectors, off by default). Without it, `set_corner_radius` does nothing and windows keep the system's corners.
+Run the gallery with `cargo run --release --example gallery` (on iOS, `scripts/ios/run.sh gallery`; on Android, `scripts/android/run.sh android_smoke` for now). On macOS, `custom_glass` and `glass_variants` also need `--features private-api` (undocumented material values and private AppKit selectors, off by default). Without it, `set_corner_radius` does nothing and windows keep the system's corners.
 
 ## Features
 
 - **Controls:** buttons, checkboxes, radios, switches, segmented controls, pop-ups and combo boxes, sliders, steppers, progress and level indicators, spinners, text, search and secure fields, date pickers, color wells, path controls, labels, images, symbols, rules and scroll bars.
-- **Forms:** settings pages of titled sections and rows (`native_form`, `form_section`, `form_row`): System Settings' grouped form on macOS, an inset-grouped `UICollectionView` list on iOS, Settings cards on Windows, `AdwPreferencesGroup` on Linux. A row's title names its control for screen readers.
-- **Alerts and toasts:** `present_alert` (NSAlert sheet, `UIAlertController`, `ContentDialog`, `AdwAlertDialog`) resolves to the chosen button; `show_toast` queues one toast at a time (a glass capsule on macOS and iOS, `InfoBar` on Windows, `AdwToast` on Linux).
+- **Forms:** settings pages of titled sections and rows (`native_form`, `form_section`, `form_row`): System Settings' grouped form on macOS, an inset-grouped `UICollectionView` list on iOS, Settings cards on Windows, `AdwPreferencesGroup` on Linux, Android 16 Settings' grouped list on Android. A row's title names its control for screen readers.
+- **Alerts and toasts:** `present_alert` (NSAlert sheet, `UIAlertController`, `ContentDialog`, `AdwAlertDialog`, Material's `AlertDialog`) resolves to the chosen button; `show_toast` queues one toast at a time (a glass capsule on macOS and iOS, `InfoBar` on Windows, `AdwToast` on Linux, a `Snackbar` on Android).
 - **Accessibility:** every control reports its platform role; `accessible_label` names icon-only controls and controls outside a form row.
 - **Window and chrome:** platform title bars and toolbars; Mica and dark captions on Windows; a header bar on GNOME.
 - **Sidebar:** a source list with groups, icons, expand and collapse, drag and drop, and minimal updates when the model changes. On iPhone it is a list that pushes each page, as Settings does.
 - **Menus:** the menu bar on macOS, hardware keyboard commands on iOS, a title-area menu bar on Windows, a primary menu on Linux, and context menus everywhere, all from one menu model.
-- **Theme and motion:** live light and dark, accent, high contrast and reduced motion from the OS; springs and curves with macOS, Fluent and Adwaita presets, timed by the display's refresh rate.
-- **Haptics:** `haptic` plays iPhone's feedback; a no-op elsewhere.
+- **Theme and motion:** live light and dark, accent, high contrast and reduced motion from the OS, and dynamic colour from the wallpaper on Android; springs and curves with macOS, Fluent, Adwaita and Material 3 Expressive presets, timed by the display's refresh rate.
+- **Haptics:** `haptic` plays iPhone's and Android's feedback; a no-op elsewhere.
 - **Platform extras (macOS only):** liquid glass and materials, Quick Look, Services, AirDrop and share sheets, window tabs.
 
 Platform-only options compile everywhere and are ignored where they do not apply, so app code needs no `cfg`.
@@ -163,10 +203,10 @@ Platform-only options compile everywhere and are ignored where they do not apply
 ## More
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): the shared core and the per-platform realizers.
-- [docs/ios.md](docs/ios.md), [docs/windows.md](docs/windows.md) and [docs/linux.md](docs/linux.md): platform notes and deployment.
+- [docs/ios.md](docs/ios.md), [docs/android.md](docs/android.md), [docs/windows.md](docs/windows.md) and [docs/linux.md](docs/linux.md): platform notes and deployment.
 - [CONTRIBUTING.md](CONTRIBUTING.md): building, the gate and commit style.
 - [SECURITY.md](SECURITY.md): reporting a vulnerability.
 
 ## License
 
-MIT; see [LICENSE](LICENSE). `crates/gpui-macos` and `crates/gpui-windows` are zed's platform crates plus small patch series, `crates/gpui-platform` is zed's with an iOS branch, and `crates/gpui-ios` is this project's iOS platform for GPUI, all under Apache-2.0. Not affiliated with or endorsed by Apple, Microsoft or GNOME.
+MIT; see [LICENSE](LICENSE). `crates/gpui-macos` and `crates/gpui-windows` are zed's platform crates plus small patch series, `crates/gpui-platform` is zed's with iOS and Android branches, and `crates/gpui-ios` and `crates/gpui-android` are this project's own iOS and Android platforms for GPUI. All of them are under Apache-2.0. Not affiliated with or endorsed by Apple, Microsoft, GNOME or Google.
