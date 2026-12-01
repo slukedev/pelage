@@ -147,6 +147,8 @@ impl Smoke {
                                 },
                             )
                             .absolute()
+                            .top_0()
+                            .left_0()
                             .size_full(),
                         )
                     }),

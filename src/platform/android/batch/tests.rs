@@ -389,7 +389,9 @@ const END_MARKER: &str = "// END GENERATED";
 fn kotlin_tables_in_batch_kt_are_current() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("android/nativegpui/src/main/kotlin/dev/sluke/nativegpui/bridge/Batch.kt");
-    let source = std::fs::read_to_string(&path).unwrap();
+    let source = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("\r\n", "\n");
     let begin = source
         .find(BEGIN_MARKER)
         .expect("Batch.kt lost its BEGIN GENERATED marker");

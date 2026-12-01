@@ -32,7 +32,12 @@ class NativeGpuiLayout(
     private var downTime = 0L
     private var stolen = false
 
-    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+    /**
+     * Arbitration runs here rather than in onInterceptTouchEvent: Compose asks its parent not to
+     * intercept as soon as a pointer input consumes movement, and that request must not stop GPUI
+     * from taking a scroll.
+     */
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = event.x
@@ -40,14 +45,21 @@ class NativeGpuiLayout(
                 downTime = event.downTime
                 stolen = false
             }
-            MotionEvent.ACTION_MOVE -> if (controls.tookDown && shouldSteal(event)) {
+            MotionEvent.ACTION_MOVE -> if (!stolen && controls.tookDown && shouldSteal(event)) {
                 stolen = true
-                surface.forward(syntheticDown(event))
-                surface.forward(event)
-                return true
+                val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+                super.dispatchTouchEvent(cancel)
+                cancel.recycle()
+                val down = syntheticDown(event)
+                surface.forward(down)
+                down.recycle()
             }
         }
-        return false
+        if (!stolen) return super.dispatchTouchEvent(event)
+        surface.forward(event)
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) stolen = false
+        return true
     }
 
     private fun shouldSteal(event: MotionEvent): Boolean {
@@ -73,14 +85,5 @@ class NativeGpuiLayout(
             downTime, downTime, MotionEvent.ACTION_DOWN, 1, arrayOf(properties), arrayOf(coords),
             event.metaState, event.buttonState, 1f, 1f, event.deviceId, 0, event.source, event.flags,
         )
-    }
-
-    @SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (!stolen) return false
-        surface.forward(event)
-        val action = event.actionMasked
-        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) stolen = false
-        return true
     }
 }

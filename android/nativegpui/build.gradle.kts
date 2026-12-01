@@ -17,6 +17,8 @@ android {
     buildFeatures { compose = true }
 
     testOptions {
+        // android.util.Log and friends do nothing in JVM tests.
+        unitTests.isReturnDefaultValues = true
         unitTests.all { test ->
             test.useJUnitPlatform()
             test.systemProperty("ng.goldenDir", file("src/test/resources/batch-golden").absolutePath)

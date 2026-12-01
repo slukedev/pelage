@@ -104,7 +104,7 @@ if [[ -n $target ]]; then
   "${adb[@]}" shell input tap "$tap_x" "$tap_y"
   seen=0
   for _ in $(seq 1 20); do
-    if "${adb[@]}" logcat -d -v brief | grep -qF "$expect"; then
+    if "${adb[@]}" logcat -d -v brief | grep -vF ' expect ' | grep -qF "$expect"; then
       seen=1
       break
     fi
@@ -130,6 +130,19 @@ if [[ $width =~ ^[0-9]+$ && $height =~ ^[0-9]+$ ]]; then
   "${adb[@]}" shell input swipe "$x" "$((height * 3 / 4))" "$x" "$((height / 4))" 120
   sleep 2
   "${adb[@]}" shell dumpsys gfxinfo "$package" | sed -n '/Total frames rendered/,/Number Frame deadline missed/p' >"$out/android-$example-fling.txt" || true
+  before_fling="$out/android-$example-tapped.png"
+  [[ -f $before_fling ]] || before_fling="$out/android-$example-light.png"
+  if cmp -s "$before_fling" "$out/android-$example-scrolled.png"; then
+    printf 'smoke: the fling did not scroll\n' >&2
+    fail=1
+  fi
+  if [[ -n $target ]]; then
+    toggles=$("${adb[@]}" logcat -d -v brief | grep -vF ' expect ' | grep -cE 'smoke: switch [0-9]+ is ' || true)
+    if (( toggles != 1 )); then
+      printf 'smoke: expected the tap alone to change a control, saw %s changes\n' "$toggles" >&2
+      fail=1
+    fi
+  fi
   shot "$out/android-$example-scrolled.png" || fail=1
 fi
 

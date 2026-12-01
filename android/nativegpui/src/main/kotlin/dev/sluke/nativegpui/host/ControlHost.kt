@@ -165,6 +165,7 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
             regionAxes = IntArray(count)
         }
         regionCount = 0
+        Log.d(TAG, "GPUI scroll areas: $count")
     }
 
     override fun scrollRegion(x: Float, y: Float, width: Float, height: Float, axes: Int) {
