@@ -11,6 +11,9 @@ targets = [
     "aarch64-pc-windows-msvc",
     "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",
+    # The Android realizer and crates/gpui-android: their JNI and NDK crates resolve only here.
+    "aarch64-linux-android",
+    "x86_64-linux-android",
 ]
 all-features = true
 
