@@ -7,38 +7,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
 class MenusTest {
-    private fun item(title: String, vararg submenu: BatchMenuEntry, key: String = "", modifiers: Int = 0) =
-        BatchMenuEntry.Item(title, "", true, false, 0, false, 0, "", key, modifiers, submenu.toList())
-
-    @Test
-    fun rowsAreNumberedDepthFirstWithSeparatorsAndSubmenusCounted() {
-        val rows = indexMenu(
-            listOf(
-                item("Reply"),
-                item("Move to", item("Work"), item("Travel")),
-                BatchMenuEntry.Separator,
-                item("Delete"),
-            ),
-        )
-        assertEquals(listOf(0, 1, 4, 5), rows.map { it.index })
-        assertEquals(listOf(2, 3), rows[1].children.map { it.index })
-    }
-
-    @Test
-    fun separatorsSplitGroupsAndViewRowsAreNotShown() {
-        val groups = menuGroups(
-            indexMenu(
-                listOf(
-                    item("A"),
-                    BatchMenuEntry.View,
-                    BatchMenuEntry.Separator,
-                    BatchMenuEntry.Separator,
-                    item("B"),
-                ),
-            ),
-        )
-        assertEquals(listOf(listOf(0), listOf(4)), groups.map { group -> group.map { it.index } })
-    }
+    private fun item(title: String, vararg submenu: BatchMenuEntry, key: String = "", modifiers: Int = 0, enabled: Boolean = true) =
+        BatchMenuEntry.Item(title, "", enabled, false, 0, false, 0, "", key, modifiers, submenu.toList())
 
     @Test
     fun keyNamesMapToAndroidKeyCodes() {
@@ -51,8 +21,16 @@ class MenusTest {
     }
 
     @Test
-    fun commandStandsForCtrlInLabelsAndMetaState() {
-        assertEquals("Ctrl+Shift+S", shortcutLabel("s", KeyModifier.PLATFORM or KeyModifier.SHIFT))
+    fun commandStandsForCtrlInTheMetaState() {
         assertEquals(KeyEvent.META_CTRL_ON, KeyShortcuts.metaState(KeyModifier.PLATFORM))
+        assertEquals(
+            KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON,
+            KeyShortcuts.metaState(KeyModifier.PLATFORM or KeyModifier.SHIFT),
+        )
+    }
+
+    @Test
+    fun aMenuWithoutRowsListsNoGroup() {
+        assertEquals(0, KeyShortcuts.groups(listOf(item("File"))).size)
     }
 }

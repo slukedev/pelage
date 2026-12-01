@@ -8,7 +8,7 @@ pub(crate) mod a11y;
 pub(crate) mod batch;
 #[cfg(target_os = "android")]
 mod context_menu;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", test))]
 mod controls;
 #[cfg(target_os = "android")]
 pub(crate) mod dialogs;
@@ -27,5 +27,3 @@ pub(crate) mod root;
 mod scroll;
 #[cfg_attr(not(target_os = "android"), allow(dead_code, unused_imports))]
 pub mod sidebar;
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(crate) mod symbols;

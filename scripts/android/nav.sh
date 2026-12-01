@@ -132,7 +132,9 @@ tap_label() {
 "${adb[@]}" shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural >/dev/null 2>&1 || true
 "${adb[@]}" shell cmd uimode night no >/dev/null
 "${adb[@]}" logcat -c
-"${adb[@]}" logcat -v brief -s gpui:I >"$applog" 2>/dev/null &
+# The library's touch routing lines, for diagnosing a stream that went the wrong way.
+"${adb[@]}" shell setprop log.tag.nativegpui DEBUG >/dev/null 2>&1 || true
+"${adb[@]}" logcat -v brief -s gpui:I nativegpui:D >"$applog" 2>/dev/null &
 logger=$!
 "${adb[@]}" shell am start -W -S -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
   -n "$activity" --es NG_SMOKE_PAGE nav >/dev/null
@@ -266,12 +268,23 @@ else
   miss 'the app never said where the field is'
 fi
 
+step 'dismiss the keyboard, then fling the messages'
+"${adb[@]}" shell input keyevent KEYCODE_BACK
+sleep 1.5
+shot dismissed-light
+"${adb[@]}" shell input swipe "$((width / 2))" "$((height * 17 / 20))" "$((width / 2))" "$((height * 11 / 20))" 120
+sleep 2
+shot flung-light
+if cmp -s "$out/android-nav-dismissed-light.png" "$out/android-nav-flung-light.png"; then
+  miss 'the first fling after the keyboard went away did not scroll'
+else
+  step 'the first fling after the keyboard went away scrolled'
+fi
+
 step 'dark'
 "${adb[@]}" shell cmd uimode night yes >/dev/null
 sleep 3
 shot pushed-dark
-"${adb[@]}" shell input keyevent KEYCODE_BACK
-sleep 0.5
 "${adb[@]}" shell input keyevent KEYCODE_BACK
 sleep 1.5
 shot list-dark

@@ -6,12 +6,14 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.focus.FocusRequester
 import dev.sluke.nativegpui.bridge.BatchDecoder
 import dev.sluke.nativegpui.bridge.BatchFormatException
 import dev.sluke.nativegpui.bridge.BatchMenuEntry
 import dev.sluke.nativegpui.bridge.BatchSink
 import dev.sluke.nativegpui.bridge.EventWriter
 import dev.sluke.nativegpui.bridge.Kind
+import dev.sluke.nativegpui.bridge.Prop
 import dev.sluke.nativegpui.bridge.ScrollAxis
 import java.nio.ByteBuffer
 
@@ -114,13 +116,18 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
         flush()
     }
 
-    fun sendText(node: ControlNode, value: CharSequence, channel: Int = 0) {
-        events.text(node.id, node.instance, channel, value)
+    fun sendInt(node: ControlNode, value: Long, channel: Int = 0) {
+        events.int(node.id, node.instance, channel, value)
         flush()
     }
 
     fun sendNumber(node: ControlNode, value: Double, channel: Int = 0) {
         events.number(node.id, node.instance, channel, value)
+        flush()
+    }
+
+    fun sendText(node: ControlNode, value: CharSequence, channel: Int = 0) {
+        events.text(node.id, node.instance, channel, value)
         flush()
     }
 
@@ -153,6 +160,78 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
         val node = mirrorNode ?: return
         events.a11yAction(node.id, node.instance, MIRROR_ACTION, target, action, argument)
         flush()
+    }
+
+    fun sendTextEdit(node: ControlNode, generation: Long, start: Int, end: Int, text: CharSequence) {
+        events.textEdit(node.id, node.instance, 0, generation, start, end, text)
+        flush()
+    }
+
+    fun sendSubmit(node: ControlNode, text: CharSequence, channel: Int) {
+        events.submit(node.id, node.instance, channel, text)
+        flush()
+    }
+
+    fun sendCommand(node: ControlNode, name: CharSequence, channel: Int) {
+        events.command(node.id, node.instance, channel, name)
+        flush()
+    }
+
+    fun sendColor(node: ControlNode, argb: Int, channel: Int = 0) {
+        events.color(node.id, node.instance, channel, argb)
+        flush()
+    }
+
+    /** Hosted fields by node, so one can hand focus to the next (`FOCUS_NEXT`). */
+    private val focusable = HashMap<Long, FocusRequester>()
+    private val nextFocus = HashMap<Long, Long>()
+
+    fun registerFocus(id: Long, requester: FocusRequester) {
+        focusable[id] = requester
+    }
+
+    fun unregisterFocus(id: Long, requester: FocusRequester) {
+        if (focusable[id] === requester) focusable.remove(id)
+    }
+
+    /** Whether focus moves on from `id` to another hosted field rather than back to GPUI. */
+    fun hasNext(id: Long): Boolean = nextFocus[id]?.let { it in focusable } == true
+
+    /**
+     * Moves focus to the field after `id`. Returns false at the end of the chain, where focus
+     * goes back to GPUI's surface: the caller clears Compose focus and the keyboard.
+     */
+    fun focusAfter(id: Long): Boolean {
+        val next = nextFocus[id]?.let(focusable::get) ?: return false
+        next.requestFocus()
+        return true
+    }
+
+    /**
+     * The axes the hosted control under a point drags along itself, in dp. A drag along one of
+     * them stays the control's even inside a GPUI scroll area, as a slider keeps its drags in a
+     * scrolling list.
+     */
+    fun ownDragAxesAt(x: Float, y: Float): Int = dragAxes(roots, x, y)
+
+    private fun dragAxes(nodes: List<ControlNode>, x: Float, y: Float): Int {
+        for (i in nodes.indices.reversed()) {
+            val node = nodes[i]
+            if (node.hidden) continue
+            val inside = x >= node.x && y >= node.y && x < node.x + node.width && y < node.y + node.height
+            if (!inside) continue
+            if (node.kind == Kind.CLIP) {
+                val axes = dragAxes(node.children, x - node.x, y - node.y)
+                if (axes != 0) return axes
+                continue
+            }
+            return when (node.kind) {
+                Kind.SLIDER ->
+                    if (node.bool(Prop.VERTICAL, false)) ScrollAxis.VERTICAL else ScrollAxis.HORIZONTAL
+                else -> 0
+            }
+        }
+        return 0
     }
 
     private fun flush() {
@@ -192,6 +271,7 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
         if (keyCommands === node) keyCommands = null
         if (mirrorNode === node) mirrorNode = null
         if (dialogs === node) dialogs = null
+        nextFocus.remove(node.id)
         for (child in node.children) forget(child)
     }
 
@@ -265,8 +345,9 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
         nodes[id]?.z = z
     }
 
-    // Focus traversal between hosted fields arrives with text fields (M4).
-    override fun focusNext(from: Long, to: Long) = Unit
+    override fun focusNext(from: Long, to: Long) {
+        if (to == 0L) nextFocus.remove(from) else nextFocus[from] = to
+    }
 
     override fun scrollRegions(count: Int) {
         if (regionAxes.size < count) {

@@ -17,6 +17,7 @@ use gpui::{Action, App, Keystroke, Modifiers, SharedString, Window};
 use crate::core::menu::{MenuCommand, MenuEntry, MenuSection};
 use crate::core::value::{CheckState, NativeDispatch, hash_of};
 use crate::platform::android::batch::{Kind, Prop};
+use crate::platform::android::controls::symbols::material_name;
 use crate::platform::android::host::{EventPayload, NativeEvent, NativeHost, NativeRead};
 
 struct Row {
@@ -262,7 +263,7 @@ pub(crate) fn sync(window: &mut Window, cx: &mut App) {
     let (menu, by_index) = entries();
     WRITTEN.set(by_index);
     host.props(node, |props| {
-        props.menu(Prop::Menu, &menu);
+        props.menu(Prop::Menu, &menu, &material_name);
     });
 }
 

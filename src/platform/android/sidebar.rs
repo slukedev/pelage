@@ -23,8 +23,8 @@ pub use crate::core::sidebar::{
 };
 use crate::core::value::{NativeDispatch, hash_of};
 use crate::platform::android::batch::{Kind, Prop};
+use crate::platform::android::controls::symbols::material_name;
 use crate::platform::android::host::{EventPayload, NativeEvent, NativeHost, NativeRead};
-use crate::platform::android::symbols;
 
 /// The page's top app bar under the status bar, M3's small top app bar height.
 pub(crate) const APP_BAR: f32 = 64.;
@@ -175,7 +175,7 @@ impl State {
             let symbol = match &node.icon {
                 Some(SidebarIcon::Symbol(name))
                 | Some(SidebarIcon::SymbolOrResource(name, _))
-                | Some(SidebarIcon::TintedSymbol(name, _)) => symbols::material(name),
+                | Some(SidebarIcon::TintedSymbol(name, _)) => Some(material_name(name)),
                 Some(SidebarIcon::Dot(_)) | Some(SidebarIcon::Dots) => Some("circle"),
                 Some(SidebarIcon::SystemResource(_)) | None => None,
             };
@@ -503,7 +503,7 @@ pub(crate) fn sync(title: Option<&SharedString>, window: &mut Window, cx: &mut A
             .f32(Prop::Width, thickness);
         if let Some(menu) = &*menu {
             props
-                .menu(Prop::Menu, &menu.entries)
+                .menu(Prop::Menu, &menu.entries, &material_name)
                 .str(Prop::Subtitle, &menu.row)
                 .i64(Prop::OpenSerial, menu.serial);
         }

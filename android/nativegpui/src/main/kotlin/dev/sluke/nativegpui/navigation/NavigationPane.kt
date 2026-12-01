@@ -65,7 +65,7 @@ import dev.sluke.nativegpui.bridge.Prop
 import dev.sluke.nativegpui.host.ControlHost
 import dev.sluke.nativegpui.host.ControlNode
 import dev.sluke.nativegpui.menus.NativeMenu
-import dev.sluke.nativegpui.symbols.MaterialSymbols
+import dev.sluke.nativegpui.controls.Symbols
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 
@@ -320,7 +320,7 @@ private fun NavItem(
             selected = selected,
             onClick = { host.sendText(node, row.id, NavChannel.SELECT) },
             shapes = ListItemDefaults.segmentedShapes(index, count),
-            leadingContent = MaterialSymbols[row.symbol]?.let { vector ->
+            leadingContent = Symbols.vector(row.symbol)?.let { vector ->
                 { Icon(vector, contentDescription = null) }
             },
             trailingContent = trailing(row, node, host),
@@ -386,7 +386,7 @@ private fun trailing(row: NavRow, node: ControlNode, host: ControlHost): (@Compo
 
 @Composable
 private fun ExpandIcon(expanded: Boolean) {
-    val vector = MaterialSymbols[if (expanded) "keyboard_arrow_up" else "keyboard_arrow_down"] ?: return
+    val vector = Symbols.vector(if (expanded) "expand_less" else "expand_more") ?: return
     Icon(vector, contentDescription = if (expanded) "Collapse" else "Expand")
 }
 

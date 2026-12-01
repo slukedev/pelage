@@ -16,6 +16,7 @@ use gpui::{
 use crate::controls::NativeContextMenu;
 use crate::core::value::{Layer, NativeDispatch, element_key};
 use crate::platform::android::batch::{Kind, Prop};
+use crate::platform::android::controls::symbols::material_name;
 use crate::platform::android::host::{EventPayload, NativeEvent, NativeHost, NativeRead};
 
 /// Xored into the element's key: the channel its menu reports closing on.
@@ -105,7 +106,7 @@ impl gpui::Element for NativeContextMenu {
         let at = opening.at.get();
         host.props(node, |props| {
             props
-                .menu(Prop::Menu, &entries)
+                .menu(Prop::Menu, &entries, &material_name)
                 .i64(Prop::OpenSerial, opening.serial.get())
                 .f64_range(
                     Prop::Anchor,

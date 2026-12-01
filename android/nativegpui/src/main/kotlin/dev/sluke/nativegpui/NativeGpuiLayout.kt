@@ -2,6 +2,7 @@ package dev.sluke.nativegpui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.util.Log
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
@@ -47,6 +48,7 @@ class NativeGpuiLayout(
             }
             MotionEvent.ACTION_MOVE -> if (!stolen && controls.tookDown && shouldSteal(event)) {
                 stolen = true
+                if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "drag stolen for GPUI")
                 val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
                 super.dispatchTouchEvent(cancel)
                 cancel.recycle()
@@ -55,7 +57,15 @@ class NativeGpuiLayout(
                 down.recycle()
             }
         }
-        if (!stolen) return super.dispatchTouchEvent(event)
+        if (!stolen) {
+            val handled = super.dispatchTouchEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_DOWN && Log.isLoggable(TAG, Log.DEBUG)) {
+                val density = resources.displayMetrics.density
+                val axes = host.scrollAxesAt(downX / density, downY / density)
+                Log.d(TAG, "touch down: control ${controls.tookDown}, handled $handled, scroll axes $axes, focus ${findFocus()?.javaClass?.simpleName}")
+            }
+            return handled
+        }
         surface.forward(event)
         val action = event.actionMasked
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) stolen = false
@@ -64,7 +74,8 @@ class NativeGpuiLayout(
 
     private fun shouldSteal(event: MotionEvent): Boolean {
         val density = resources.displayMetrics.density
-        val axes = host.scrollAxesAt(downX / density, downY / density)
+        val axes = host.scrollAxesAt(downX / density, downY / density) and
+            host.ownDragAxesAt(downX / density, downY / density).inv()
         if (axes == 0) return false
         val dx = abs(event.x - downX)
         val dy = abs(event.y - downY)
@@ -85,5 +96,9 @@ class NativeGpuiLayout(
             downTime, downTime, MotionEvent.ACTION_DOWN, 1, arrayOf(properties), arrayOf(coords),
             event.metaState, event.buttonState, 1f, 1f, event.deviceId, 0, event.source, event.flags,
         )
+    }
+
+    private companion object {
+        const val TAG = "nativegpui"
     }
 }

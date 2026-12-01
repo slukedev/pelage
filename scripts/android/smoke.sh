@@ -4,6 +4,11 @@
 # that logs "smoke: tap <x> <y> expect <line>" (pixels) is tapped there once, and the run fails
 # unless it then logs <line>.
 #
+# NG_SMOKE_PAGE=<page> is passed to the app as a launch extra and names the outputs
+# android-<example>-<page>-*. An example that logs "smoke: step <n> <tap|type:TEXT> <x> <y>
+# expect <line>" is driven through those steps in order (type taps, then types TEXT), each of
+# which must log its <line>. SMOKE_FLINGS=<n> flings and screenshots n times (default 1).
+#
 #   scripts/android/smoke.sh <example> <serial> <out-dir> [seconds]
 #
 # Writes <out-dir>/android-<example>-{light,tapped,scrolled,dark}.png, <out-dir>/android-<example>.log
@@ -21,6 +26,12 @@ seconds=${4:-6}
 [[ $example =~ ^[a-z0-9_]+$ ]] || { printf 'smoke: bad example name %s\n' "$example" >&2; exit 2; }
 [[ $seconds =~ ^[0-9]+$ ]] || { printf 'smoke: bad seconds %s\n' "$seconds" >&2; exit 2; }
 
+page=${NG_SMOKE_PAGE:-}
+[[ -z $page || $page =~ ^[a-z0-9_]+$ ]] || { printf 'smoke: bad page name %s\n' "$page" >&2; exit 2; }
+flings=${SMOKE_FLINGS:-1}
+[[ $flings =~ ^[1-9]$ ]] || { printf 'smoke: bad SMOKE_FLINGS %s\n' "$flings" >&2; exit 2; }
+name=$example${page:+-$page}
+
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=env.sh
 source "$here/env.sh"
@@ -29,8 +40,8 @@ out=$(cd "$out" && pwd)
 adb=(adb -s "$serial")
 package="${ANDROID_APP_ID_PREFIX:-dev.sluke.nativegpui}.$example"
 activity="$package/dev.sluke.nativegpui.NativeGpuiActivity"
-log="$out/android-$example.log"
-idle="$out/android-$example-idle.txt"
+log="$out/android-$name.log"
+idle="$out/android-$name-idle.txt"
 
 apk=${SMOKE_APK:-}
 if [[ -z $apk ]]; then
@@ -99,18 +110,23 @@ ticks() {
   "${adb[@]}" shell cat "/proc/$pid/stat" | tr -d '\r' | sed 's/^.*) //' | awk '{ print $12 + $13 }'
 }
 
+extras=()
+[[ -n $page ]] && extras=(--es NG_SMOKE_PAGE "$page")
+
 printf 'smoke: installing %s\n' "$apk"
 "${adb[@]}" install -r -t "$apk" >/dev/null
 "${adb[@]}" shell cmd uimode night no >/dev/null
 "${adb[@]}" logcat -c
-"${adb[@]}" shell am start -W -S -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$activity" >/dev/null
+# The library's touch routing lines, for diagnosing a stream that went the wrong way.
+"${adb[@]}" shell setprop log.tag.nativegpui DEBUG >/dev/null 2>&1 || true
+"${adb[@]}" shell am start -W -S -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$activity" "${extras[@]}" >/dev/null
 pid=$("${adb[@]}" shell pidof "$package" | tr -d '\r' || true)
 [[ $pid =~ ^[0-9]+$ ]] || { printf 'smoke: %s is not running after launch\n' "$package" >&2; exit 1; }
 printf 'smoke: %s is pid %s\n' "$package" "$pid"
 
 fail=0
 sleep "$seconds"
-shot "$out/android-$example-light.png" || fail=1
+shot "$out/android-$name-light.png" || fail=1
 
 # At rest nothing should tick: no frames, no timers.
 before=$(ticks)
@@ -118,6 +134,47 @@ sleep 5
 after=$(ticks)
 printf 'cpu ticks over 5 s at rest: %s\n' "$((after - before))" | tee "$idle"
 "${adb[@]}" shell dumpsys gfxinfo "$package" | sed -n '/Total frames rendered/,/Number Frame deadline missed/p' >>"$idle" || true
+
+# Waits up to five seconds for the app to log <line> (not counting the step lines themselves).
+logged() {
+  local _
+  for _ in $(seq 1 20); do
+    # Not grep -q: it stops reading early, and pipefail counts the writer's SIGPIPE as a miss.
+    if "${adb[@]}" logcat -d -v brief | grep -vE ' expect |smoke: step ' | grep -F -- "$1" >/dev/null; then
+      return 0
+    fi
+    sleep 0.25
+  done
+  return 1
+}
+
+# Scripted steps, each with the latest position the app reported for it.
+mapfile -t steps < <("${adb[@]}" logcat -d -v brief | grep -oE 'smoke: step [0-9]+ [^ ]+ [0-9]+ [0-9]+ expect .+$' \
+  | tr -d '\r' | awk '{ last[$3] = $0 } END { for (n in last) print last[n] }' | sort -k3,3n)
+for step in "${steps[@]}"; do
+  read -r _ _ n action x y _ expect <<<"$step"
+  printf 'smoke: step %s: %s at %s,%s, expecting "%s"\n' "$n" "$action" "$x" "$y" "$expect"
+  "${adb[@]}" shell input tap "$x" "$y"
+  if [[ $action == type:* ]]; then
+    sleep 1
+    "${adb[@]}" shell input text "${action#type:}"
+  fi
+  if logged "$expect"; then
+    printf 'smoke: step %s logged "%s"\n' "$n" "$expect"
+  else
+    printf 'smoke: step %s never logged "%s"\n' "$n" "$expect" >&2
+    fail=1
+  fi
+done
+if (( ${#steps[@]} > 0 )); then
+  sleep 1
+  shot "$out/android-$name-tapped.png" || fail=1
+  # The keyboard a typing step raised goes before the fling.
+  "${adb[@]}" shell input keyevent KEYCODE_BACK
+  sleep 1
+  # What the fling must move: the page as it stands once the keyboard has gone.
+  shot "$out/android-$name-dismissed.png" || fail=1
+fi
 
 # Tap the target the app reported, and wait for the line it promised.
 target=$("${adb[@]}" logcat -d -v brief | grep -oE 'smoke: tap [0-9]+ [0-9]+ expect .+$' | tail -n 1 || true)
@@ -135,7 +192,7 @@ if [[ -n $target ]]; then
     sleep 0.25
   done
   sleep 1
-  shot "$out/android-$example-tapped.png" || fail=1
+  shot "$out/android-$name-tapped.png" || fail=1
   if (( seen )); then
     printf 'smoke: the tap logged "%s"\n' "$expect"
   else
@@ -153,10 +210,12 @@ if [[ $width =~ ^[0-9]+$ && $height =~ ^[0-9]+$ ]]; then
   "${adb[@]}" shell dumpsys gfxinfo "$package" reset >/dev/null || true
   "${adb[@]}" shell input swipe "$x" "$((height * 3 / 4))" "$x" "$((height / 4))" 120
   sleep 2
-  "${adb[@]}" shell dumpsys gfxinfo "$package" | sed -n '/Total frames rendered/,/Number Frame deadline missed/p' >"$out/android-$example-fling.txt" || true
-  before_fling="$out/android-$example-tapped.png"
-  [[ -f $before_fling ]] || before_fling="$out/android-$example-light.png"
-  if cmp -s "$before_fling" "$out/android-$example-scrolled.png"; then
+  "${adb[@]}" shell dumpsys gfxinfo "$package" | sed -n '/Total frames rendered/,/Number Frame deadline missed/p' >"$out/android-$name-fling.txt" || true
+  shot "$out/android-$name-scrolled.png" || fail=1
+  before_fling="$out/android-$name-dismissed.png"
+  [[ -f $before_fling ]] || before_fling="$out/android-$name-tapped.png"
+  [[ -f $before_fling ]] || before_fling="$out/android-$name-light.png"
+  if cmp -s "$before_fling" "$out/android-$name-scrolled.png"; then
     printf 'smoke: the fling did not scroll\n' >&2
     fail=1
   fi
@@ -167,14 +226,18 @@ if [[ $width =~ ^[0-9]+$ && $height =~ ^[0-9]+$ ]]; then
       fail=1
     fi
   fi
-  shot "$out/android-$example-scrolled.png" || fail=1
+  for (( more = 2; more <= flings; more++ )); do
+    "${adb[@]}" shell input swipe "$x" "$((height * 3 / 4))" "$x" "$((height / 4))" 120
+    sleep 2
+    shot "$out/android-$name-scrolled-$more.png" || fail=1
+  done
 fi
 
 "${adb[@]}" shell cmd uimode night yes >/dev/null
 sleep 3
-shot "$out/android-$example-dark.png" || fail=1
+shot "$out/android-$name-dark.png" || fail=1
 
-if cmp -s "$out/android-$example-light.png" "$out/android-$example-dark.png"; then
+if cmp -s "$out/android-$name-light.png" "$out/android-$name-dark.png"; then
   printf 'smoke: light and dark screenshots are identical\n' >&2
   fail=1
 fi
@@ -197,4 +260,4 @@ if (( fail )); then
   tail -n 60 <<<"$app_lines" >&2
   exit 1
 fi
-printf 'smoke: %s ran %s seconds and drew light, scrolled and dark frames\n' "$example" "$seconds"
+printf 'smoke: %s ran %s seconds and drew light, scrolled and dark frames\n' "$name" "$seconds"

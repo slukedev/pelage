@@ -6,9 +6,9 @@ use std::cell::Cell;
 
 use gpui::{
     AnyWindowHandle, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight,
-    Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, WindowAppearance, WindowOptions, accesskit::Role,
-    actions, canvas, div, px, rgb,
+    Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, Window, WindowAppearance, WindowOptions,
+    accesskit::Role, actions, canvas, div, px, rgb,
 };
 use native_gpui::dialogs::{self, OpenOptions, SaveOptions};
 use native_gpui::sidebar::{
@@ -16,7 +16,7 @@ use native_gpui::sidebar::{
 };
 use native_gpui::{
     MenuCommand, MenuEntry, MenuSection, add_menu, extend_menu, install_menus, native_context_menu,
-    native_root,
+    native_root, native_scroll,
 };
 
 use super::field::TextField;
@@ -119,6 +119,7 @@ pub struct NavSmoke {
     sidebar: Option<NativeSidebar>,
     selected: Option<SharedString>,
     field: Entity<TextField>,
+    scroll: ScrollHandle,
 }
 
 impl NavSmoke {
@@ -222,6 +223,28 @@ impl Render for NavSmoke {
                         .relative()
                         .child(self.field.clone())
                         .child(report("field", false)),
+                )
+                .child(
+                    div().flex_1().min_h_0().child(
+                        native_scroll("nav-messages", &self.scroll).child(
+                            // Padding, not a margin: the scroll extent counts it.
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(8.))
+                                .pb(metrics.bottom + px(16.))
+                                .children((1..=24).map(|n| {
+                                    div()
+                                        .h(px(56.))
+                                        .px(px(16.))
+                                        .flex()
+                                        .items_center()
+                                        .rounded(px(12.))
+                                        .bg(palette.container)
+                                        .child(format!("Message {n}"))
+                                })),
+                        ),
+                    ),
                 ),
         )
         .title("Smoke")
@@ -294,6 +317,7 @@ pub fn open(cx: &mut App) {
                     sidebar: None,
                     selected: None,
                     field,
+                    scroll: ScrollHandle::new(),
                 }
             });
             view.update(cx, |view, cx| view.install(window, cx));

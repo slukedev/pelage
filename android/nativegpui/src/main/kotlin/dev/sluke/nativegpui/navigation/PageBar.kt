@@ -17,7 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import dev.sluke.nativegpui.bridge.Prop
 import dev.sluke.nativegpui.host.ControlHost
-import dev.sluke.nativegpui.symbols.MaterialSymbols
+import dev.sluke.nativegpui.controls.Symbols
 
 /**
  * The page's top app bar: the selected row's title and, on a phone-sized window, the back arrow.
@@ -43,7 +43,7 @@ internal fun NavigationPageBar(host: ControlHost) {
     TopAppBar(
         title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = {
-            val back = MaterialSymbols["arrow_back"]
+            val back = Symbols.vector("arrow_back")
             if (!ui.wide && back != null && dispatcher != null) {
                 IconButton(onClick = { dispatcher.onBackPressed() }) {
                     Icon(back, contentDescription = "Back")
