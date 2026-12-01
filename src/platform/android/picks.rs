@@ -104,7 +104,7 @@ pub(crate) fn parse(lines: &[&str], keep: &mut dyn FnMut(i32) -> Option<PathBuf>
 /// `cache/picked/` with no way out of it.
 fn is_cached_copy(path: &Path) -> bool {
     use std::path::Component;
-    path.is_absolute()
+    path.to_str().is_some_and(|text| text.starts_with('/'))
         && path
             .components()
             .all(|part| !matches!(part, Component::ParentDir | Component::CurDir))
