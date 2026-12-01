@@ -8,12 +8,14 @@ import java.nio.ByteOrder
  * `src/platform/android/batch.rs` documents. Main thread only. Write events, hand [finish]'s
  * buffer to the bridge, then [reset]. Each event carries the `NODE` instance it was produced under,
  * so Rust drops events for nodes removed or rebuilt since. The buffer is reused and grows only when
- * an event does not fit; strings are encoded straight into it without allocating.
+ * an event does not fit, and goes back to its first size after an oversized one (a huge paste);
+ * strings are encoded straight into it without allocating.
  */
 class EventWriter(
     initialCapacity: Int = 1024,
 ) {
-    private var buf: ByteBuffer = allocate(maxOf(initialCapacity, Wire.EVENT_HEADER_LEN))
+    private val initial = maxOf(initialCapacity, Wire.EVENT_HEADER_LEN)
+    private var buf: ByteBuffer = allocate(initial)
     private var count = 0
     private var sequence = 0
 
@@ -23,10 +25,11 @@ class EventWriter(
 
     val isEmpty: Boolean get() = count == 0
 
-    /** The buffer [finish] returns; a new object only after growing. */
+    /** The buffer [finish] returns; a new object only after growing or shrinking. */
     val buffer: ByteBuffer get() = buf
 
     fun reset() {
+        if (buf.capacity() > maxOf(initial, SHRINK_ABOVE)) buf = allocate(initial)
         buf.clear()
         buf.position(Wire.EVENT_HEADER_LEN)
         count = 0
@@ -223,6 +226,9 @@ class EventWriter(
     private companion object {
         /** Far beyond any real event; keeps every length a positive `Int`. */
         const val MAX_CAPACITY = 1 shl 30
+
+        /** Larger than this, the buffer is let go once its events are delivered. */
+        const val SHRINK_ABOVE = 1 shl 20
 
         fun allocate(capacity: Int): ByteBuffer = ByteBuffer.allocateDirect(capacity).order(ByteOrder.LITTLE_ENDIAN)
     }

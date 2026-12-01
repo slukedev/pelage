@@ -593,6 +593,18 @@ class BatchTest {
     }
 
     @Test
+    fun eventWriterLetsGoOfAHugePasteOnceDelivered() {
+        val writer = EventWriter()
+        writer.textEdit(1, 1, 0, 1, 0, 0, "x".repeat(8 shl 20))
+        writer.finish()
+        assertTrue(writer.buffer.capacity() > 8 shl 20)
+        writer.reset()
+        assertEquals(1024, writer.buffer.capacity())
+        writer.tap(1, 1)
+        assertEquals(1, writer.finish().getInt(8))
+    }
+
+    @Test
     fun eventWriterCountsSequencesAcrossFlushes() {
         val writer = EventWriter()
         writer.finish()
