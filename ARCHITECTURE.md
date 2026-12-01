@@ -1,6 +1,6 @@
 # Architecture
 
-NativeGPUI lets one GPUI app look and behave like it belongs on macOS, iOS, Windows and Linux. GPUI owns layout, state and rendering of app content. Each platform owns the pixels and behavior of its controls wherever that platform allows it.
+NativeGPUI lets one GPUI app look and behave like it belongs on macOS, iOS, Windows, Linux and Android. GPUI owns layout, state and rendering of app content. Each platform owns the pixels and behavior of its controls wherever that platform allows it.
 
 ## ADR-001: Shared core, per-platform realizers
 
@@ -80,6 +80,58 @@ A fourth realizer in `src/platform/ios`, hosting UIKit views over the GPUI view 
 - Platform-only props are ignored or mapped on iOS, and their docs say which. iOS-only additions such as haptics have a portable API that is a no-op elsewhere.
 - No iPad, no multiple scenes and no sidebar column. Adding them later is new work in `src/platform/ios` and `crates/gpui-ios`, not an API change.
 
+## ADR-003: Android as a fifth realizer, hosted Compose over GPUI
+
+**Status:** Accepted  **Date:** 2026-12-01  **Deciders:** Luke
+
+### Context
+
+- GPUI's core has the hooks a phone needs at the pinned revision: insets, a back handler, the soft keyboard, and a gesture arena that already carries Android's fling model (`ScrollPhysics::FrictionSpline`). `gpui_wgpu` renders on Vulkan or GL with its own text system, and both build for Android unpatched.
+- Zed ships no Android platform crate, and `gpui_platform::current_platform` has no Android branch.
+- Android owns the UI thread's loop, the process lifetime, the window and the back gesture. Google's own toolkit is Jetpack Compose with Material 3. Material 3 Expressive lands there first; Material Components for views is in maintenance.
+- Targeting API 36 removes choices: edge to edge is mandatory, predictive back is on, and on large screens orientation and resizability limits are ignored.
+- An Android phone is not an iPhone. Its toasts are snackbars at the bottom, its dialogs put their buttons at the end, its settings are grouped lists, its back is a predictive gesture and its colours come from the wallpaper.
+- App code must not change. Every builder, prop and handler has to mean something on Android or be documented as ignored.
+
+### Decision
+
+A fifth realizer in `src/platform/android`, hosting Material 3 Expressive Compose controls over GPUI's surface, on a new GPUI platform crate, `crates/gpui-android`, and a Kotlin library, `android/nativegpui`. The vendored `crates/gpui-platform` returns it on Android. Phones, foldables and tablets; minSdk 31, targetSdk 36, compileSdk 37.2.
+
+One `ComponentActivity` holds GPUI's `SurfaceView` and a single `ComposeView` above it. That one composition draws every hosted control at the frame GPUI laid it out. Rust sends a frame's changes as one batch through one JNI call, and Kotlin sends control events back the same way. GPUI's frame runs inside Compose's frame clock (`withFrameNanos`), so controls are placed in the same Choreographer frame in which GPUI draws the content around them.
+
+| Concern | Android |
+|---|---|
+| Controls | Material 3 Expressive composables over GPUI (hosted): shape-morphing buttons, `Switch`, `Checkbox` (`TriStateCheckbox` while mixed), `RadioButton`, connected button groups for segmented controls, the Expressive `Slider`, outlined text fields, exposed dropdown menus, wavy progress indicators and `LoadingIndicator`, date and time picker dialogs, `Text`, Material Symbols |
+| Input | `dispatchTouchEvent` in the activity's root sends a touch to the control under it, or lets it fall through to GPUI; a drag that starts on a control inside a GPUI scroll area becomes GPUI's once it passes the touch slop |
+| Feedback | `AlertDialog` with predictive back; `Snackbar` at the bottom, above the navigation bar and the keyboard |
+| Forms | A hosted `LazyColumn` of segmented list items, grouped as Android 16's Settings groups them, under a `LargeFlexibleTopAppBar` that collapses as the list scrolls |
+| Window | One activity, edge to edge; content keeps to the system bars, the cutout and the keyboard through `WindowInsets`; the bar icons follow the appearance |
+| Theme | `MaterialExpressiveTheme`: night mode, dynamic colour (`dynamicLightColorScheme`, `dynamicDarkColorScheme`), contrast, font scale, the animator duration scale and the accessibility timeouts, fed to `core::theme::feed` on change only. GPUI content and hosted controls read the same scheme |
+| Motion | `MotionScheme.expressive()` springs in Compose; `Motion::MATERIAL` gives GPUI content the same springs, both scaled by the animator duration scale |
+| Frames | Choreographer frames on request only; a vote for the display's top refresh rate while a finger is down or GPUI animates, withdrawn at rest |
+| Sidebar | Push navigation on a phone, list and detail side by side from 600 dp |
+| Dialogs | Storage Access Framework only; links through a browsable `ACTION_VIEW` intent |
+
+### Options considered
+
+- **A. One ComposeView over GPUI, every control in one composition (chosen).** A new control is one keyed node, not a new view with its own owner, semantics tree and snapshot observers. A control that only moved is placed again without recomposing. GPUI's accessibility tree can be mirrored into the same semantics tree, so TalkBack can read GPUI text and controls in one order. It costs a Kotlin library, touch arbitration in the root layout and a wire format between Rust and Kotlin.
+- **B. Framework `android.widget` views from JNI, no Kotlin.** No Gradle, but platform widgets draw `Theme.DeviceDefault`, not Material 3; every prop is a JNI call, hundreds per change for a long form; and there is no Material 3 Expressive. Rejected.
+- **C. One ComposeView per control.** Reading order by view order and cheap moves, but each is a full `AndroidComposeView`: thirty of them cost tens of milliseconds and real memory, and the first frame of a form janks. Rejected.
+- **D. GPUI-drawn Material 3, the Linux model.** Perfect glue and no JNI per control. It loses TalkBack fidelity, Autofill, Material motion and every Material update, and dynamic colour and font scaling must be derived again. Rejected for controls; GPUI still draws everything that is not one.
+- **E. A Compose app shell with GPUI only for content.** The most native chrome, but apps would need Kotlin and a second state model, and the shared builders would not reach Android. Rejected; the Kotlin here is a library the app never writes.
+- **Activity: `ComponentActivity`, not `NativeActivity` or `GameActivity`.** `NativeActivity` has no view tree, so no Compose, no back dispatcher and no activity results. `GameActivity` runs the app on its own thread, which would put GPUI and the controls on different threads. A `ComponentActivity` with a `SurfaceView` keeps everything on the UI thread and gets AndroidX's back, insets, results and lifecycle.
+
+### Consequences
+
+- Apps call the same builders; `native_switch(..)` is Material 3 Expressive's `Switch` on Android.
+- Apps patch `gpui_platform` as on iOS and add one line, `native_gpui::android_main!(launch);`, which expands to nothing elsewhere. They package with the Gradle project in `android/` or their own, using the `nativegpui` library. See [docs/android.md](docs/android.md).
+- `crates/gpui-android` joins the crates that move to a new zed rev together.
+- The Kotlin library is part of the framework: a Gradle wrapper, AGP, Kotlin and a pinned Compose BOM (material3 1.5.0). The batch and event formats carry a protocol version, and golden files shared by the Rust and Kotlin tests keep both sides in step.
+- Material 3 Expressive APIs that material3 1.5.0 marks experimental are opted into per file inside the library. App code never sees the opt-in.
+- GPUI's pixels and the controls are produced in the same frame but presented by two buffer queues, so under GPU load one can reach the screen a refresh after the other. Synchronized presentation (GPUI rendering into `AHardwareBuffer`s merged with the view hierarchy's draw through `applyTransactionOnDraw`, API 34) is deferred; it may need a patched `gpui_wgpu`.
+- One process, one task, one activity. Multiple windows and desktop windowing are new work in `crates/gpui-android`, not an API change.
+- The sidebar, menus, file pickers, the accessibility mirror and the soft keyboard for GPUI-drawn text land with the navigation work; until then [docs/android.md](docs/android.md) lists what is missing.
+
 ## Layout
 
 ```
@@ -116,12 +168,22 @@ src/
                       sidebar, menus, titlebar, palette, runtime; see docs/windows.md
     linux/            composed controls/, feedback/ (alert, toast, form), chrome/ (header bar,
                       frame, sidebar), tokens/ (Adwaita, Breeze), portals; see docs/linux.md
+    android/          ComposeSurface and the frame batch (host.rs, batch.rs), controls/ (Material
+                      nodes; rules.rs picks the button), feedback/ (alert, snackbar, form), root
+                      (top app bar, insets), system/ (theme record, tokens), haptics, dialogs;
+                      rules.rs, batch.rs and the controls' props are pure, tested on any host;
+                      see docs/android.md
 crates/winui          WinUI 3 bindings, the island host and the Windows App SDK bootstrap
 crates/gpui-macos     vendored zed gpui_macos + patches
 crates/gpui-ios       GPUI's iOS platform: UIScene lifecycle, CAMetalLayer view, display link, touch,
                       keys, UITextInput, insets, VoiceOver; NativeWindow hooks for the realizer
-crates/gpui-platform  vendored zed gpui_platform with an iOS branch
+crates/gpui-android  GPUI's Android platform: JNI entry, ALooper dispatcher, SurfaceView swapchain,
+                      Choreographer frames, touch, keys, insets, system fonts; hooks for the realizer
+crates/gpui-platform  vendored zed gpui_platform with iOS and Android branches
 crates/gpui-windows   vendored zed gpui_windows + patches (island z-order, message filter)
+android/              the Gradle project: nativegpui (the Kotlin library: NativeGpuiActivity, the
+                      ComposeView control layer, Material 3 Expressive composables, theme feed)
+                      and sample (the APK that packages an example's library)
 ```
 
 A realizer implements `Element` for each builder in `controls/`; builder fields are `pub(crate)`
@@ -129,7 +191,7 @@ for it. Until a platform has one, its builders compile but are not elements.
 
 ## Element model
 
-- **Hosted (macOS, iOS, Windows).** A builder implements `NativeElement { type Host; layout; paint }`
+- **Hosted (macOS, iOS, Windows, Android).** A builder implements `NativeElement { type Host; layout; paint }`
   and `hosted_element!` turns it into an element. `layout` returns a cached fitting size, keyed by
   control type and props. `paint` gets a `Slot` (key, bounds, content mask) and claims the view
   with `Host::claim`, which reuses it if its type, layer and parent match. The platform diffs
@@ -142,6 +204,10 @@ for it. Until a platform has one, its builders compile but are not elements.
   A `Surface` is the platform half: create a clip container, add, insert next to a sibling,
   remove, set frame, hidden and alpha, link focus, and the terminus that hands focus back to GPUI.
   `core/host/tests.rs` drives `Host` with a recording fake.
+
+  On Android the `Surface` mutates nothing: each call becomes an op in the frame's batch, and
+  props are diffed against a shadow of what Kotlin shows, so nothing is read back over JNI.
+  Kotlin validates the whole batch before it applies any of it.
 - **Composed (Linux).** A builder implements `ComposedElement::render`, returning GPUI elements,
   and `composed_element!` forwards layout and paint to them. Interaction state (hover, press,
   focus, the thumb position mid-drag) lives in keyed element state, so it updates in the same
@@ -153,10 +219,11 @@ Alerts, toasts and forms are one API in `controls/` over a `feedback` module per
 (`platform/mod.rs` lists its four items). The shared side owns what must not drift: button order
 and which button Return and Escape pick (`AlertKeys`), the toast queue and its timing
 (`ToastQueue`), and an expander's open state (`Disclosure`). The platform side draws: `NSAlert`,
-`UIAlertController`, `ContentDialog` on an overlay island, or an `AdwAlertDialog` drawn in GPUI;
-a glass capsule (`NSGlassEffectView`, or `UIGlassEffect` at the top on iOS), an `InfoBar`, or an
-`AdwToast`; System Settings rows, a `UICollectionView` list, Settings cards, or boxed lists. Form
-rows are GPUI-drawn except on iOS and hold native controls, each named by its row's title
+`UIAlertController`, `ContentDialog` on an overlay island, an `AdwAlertDialog` drawn in GPUI, or
+Material's `AlertDialog`; a glass capsule (`NSGlassEffectView`, or `UIGlassEffect` at the top on
+iOS), an `InfoBar`, an `AdwToast`, or a `Snackbar`; System Settings rows, a `UICollectionView`
+list, Settings cards, boxed lists, or a Compose `LazyColumn` of segmented list items. Form rows
+are GPUI-drawn except on iOS and Android and hold native controls, each named by its row's title
 (`core::a11y`).
 
 ## Threading
@@ -170,20 +237,25 @@ rows are GPUI-drawn except on iOS and hold native controls, each named by its ro
 - Motion runs at the display's refresh rate. `core::motion::animate` samples by elapsed time, never by frame count, and asks for another frame only while moving, so nothing ticks while idle. With `Theme::reduced_motion` an `Animation` is already over.
 - On iOS a `CADisplayLink` runs at up to the screen's maximum rate and is paused whenever a tick neither drew nor asked for another frame, so an idle window costs no CPU. In the background the link stops and nothing touches Metal, which iOS would end the app for; the first foreground frame redraws everything.
 - UIKit callbacks (control actions, delegates, trait changes) read what they need and defer GPUI work to a later main-queue turn, so GPUI is never re-entered from inside UIKit.
+- On Android the UI thread is GPUI's main thread. Main-thread tasks run from an eventfd on its `ALooper`, at most 4 ms per looper turn, so input and Choreographer messages interleave with them. The first renderer is made and the system fonts are mapped on workers, never on the UI thread.
+- Android frames come from Choreographer only on request, inside Compose's frame clock. A touch that needs a frame gets it in the same vsync, so touch to pixels is one frame. A frame that draws nothing stops the loop, and the refresh rate vote is withdrawn at rest.
+- Compose control events reach Rust in one reused direct buffer; stale ones are dropped, and their handlers run a turn later, never inside the JNI call.
 
 ## Theme
 
-`Theme` is a GPUI global holding appearance, accent, contrast, reduced motion, reduced transparency and the system font. Each platform calls `core::theme::feed` from its own source; windows refresh only when a field changed, and `Theme::observe` re-renders without a relaunch. `tokens::init` starts the feed on every platform. `SystemColor` names are shared. Values are resolved per platform: NSColor, Fluent tokens plus the UISettings accent, or Adwaita / Breeze tokens plus the portal accent.
+`Theme` is a GPUI global holding appearance, accent, contrast, reduced motion, reduced transparency and the system font. Each platform calls `core::theme::feed` from its own source; windows refresh only when a field changed, and `Theme::observe` re-renders without a relaunch. `tokens::init` starts the feed on every platform. `SystemColor` names are shared. Values are resolved per platform: NSColor, Fluent tokens plus the UISettings accent, Adwaita / Breeze tokens plus the portal accent, or the roles of the Material colour scheme Kotlin reports (dynamic colour on Android).
 
 ## Security
 
-- `unsafe` is confined to `platform/*`, `crates/winui` and `crates/gpui-ios`. Every block carries a SAFETY comment. `core/` denies `unsafe_code`.
+- `unsafe` is confined to `platform/*`, `crates/winui`, `crates/gpui-ios` and `crates/gpui-android`. Every block carries a SAFETY comment. `core/` denies `unsafe_code`.
 - iOS uses public UIKit API only: no private selectors and no `dlopen`. Values crossing from UIKit are checked for nil and class before use, and Objective-C callbacks that run Rust catch panics instead of unwinding into UIKit.
 - Runtime DLLs load with `LoadLibraryExW(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)`, never the default search path.
 - A missing Windows App SDK runtime returns an error that names what to install. It never crashes at load.
 - Portal and OS inputs are treated as untrusted: values are clamped and validated, and their absence is tolerated.
 - URLs open only through the platform opener (NSWorkspace, `UIApplication.open`, ShellExecuteW with the `open` verb on validated schemes, OpenURI portal). iOS also checks that UIKit parsed the same scheme the allowlist passed.
 - On iOS a picked file's security scope is opened only for files the user picked, and held for the newest 32. Saved bytes are staged in the app's `tmp` and deleted after the export. The pasteboard is read only when the app pastes; enabling Paste asks `hasStrings`, which never prompts.
+- On Android, Kotlin holds each activity as a handle (index and generation), never a pointer. Every native method checks it runs on the UI thread, and a panic aborts instead of unwinding into ART. A batch from a different protocol version is refused.
+- Android apps export only their launcher activity, opt into `enforceIntentFilter`, declare no storage permission and read files through the Storage Access Framework only. Links refuse `intent:`, `android-app:`, `file:`, `content:` and `javascript:` whatever the allowlist says, and Kotlin parses the link again before it opens it.
 - CI runs `cargo deny` (advisories and licenses) on every push.
 
 ## Deployment (Windows)

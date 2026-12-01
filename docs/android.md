@@ -1,0 +1,315 @@
+# Android
+
+Interactive controls are Material 3 Expressive composables, all in one Compose view hosted over
+GPUI's surface. GPUI draws everything else with Vulkan, or GL where Vulkan fails, through
+`crates/gpui-android`. Phones, foldables and tablets; Android 12 (API 31) and later.
+
+## Requirements
+
+- Rust 1.97 or later with both Android targets:
+
+  ```sh
+  rustup target add aarch64-linux-android x86_64-linux-android
+  ```
+
+- The Android SDK with `platforms;android-37.2`, `build-tools;37.0.0` and `platform-tools`, and
+  NDK r30 (`ndk;30.0.16248370`). The scripts look for the SDK in `ANDROID_HOME`, then
+  `ANDROID_SDK_ROOT`, `~/Android/Sdk`, `/opt/android-sdk` and `/usr/local/lib/android/sdk`, and
+  for the NDK in `ANDROID_NDK_HOME`, else under the SDK.
+- JDK 21. Gradle comes from the wrapper in `android/`.
+- cargo-ndk 4.1.2: `cargo install cargo-ndk --version 4.1.2 --locked`.
+- For the smoke, an emulator or device on API 31 or later, and Python 3 with Pillow for its
+  capture checks.
+
+## Patching
+
+Take `gpui_platform` from this repository, as on iOS. Zed's has no Android branch; ours returns
+`gpui_android::AndroidPlatform` there:
+
+```toml
+[patch."https://github.com/zed-industries/zed"]
+gpui_macos = { git = "https://github.com/slukedev/NativeGPUI" }
+gpui_windows = { git = "https://github.com/slukedev/NativeGPUI" }
+gpui_platform = { git = "https://github.com/slukedev/NativeGPUI" }
+```
+
+Text on Android is `gpui_wgpu`'s, over the system's own font files; `font-kit` changes nothing
+there.
+
+## An app
+
+Android owns the process and starts the app from Kotlin, so the entry point is a function, not
+`main`. Name it in `android_main!`, which writes the library's `JNI_OnLoad` on Android and
+expands to nothing elsewhere:
+
+```rust
+fn launch(cx: &mut gpui::App) {
+    cx.open_window(native_gpui::window_options(), |_, cx| cx.new(|_| Account { sync: true }))
+        .unwrap();
+    cx.activate(true);
+}
+
+native_gpui::android_main!(launch);
+
+fn main() {
+    gpui_platform::application().run(launch);
+}
+```
+
+`NativeGpuiActivity` loads the library and runs `launch` once its surface exists and the
+system's primary font is loaded, so the first frame already has text. The theme feed starts
+before `launch`, so the first frame also has the right colours. One activity shows the newest
+open window, full screen. A window is not closed when the activity is recreated; the next
+activity shows it again.
+
+## Building an APK
+
+`scripts/android/build.sh` builds an example as the app's JNI library and packages it with the
+Gradle project in `android/`:
+
+```sh
+scripts/android/build.sh android_smoke                    # both ABIs, debug library
+scripts/android/build.sh android_smoke --release --abi arm64-v8a
+```
+
+It prints the APK's path. For each ABI it builds the example with cargo-ndk, links it as a
+shared library that exports only `JNI_OnLoad`, fails if a `LOAD` segment is not 16 KB aligned or
+`JNI_OnLoad` is missing, and copies it into `android/sample/build/rust/<abi>/`. Then Gradle
+builds the `sample` app around it. `--release` optimizes the Rust library; the APK is always the
+debuggable variant signed with the debug key. The app id is `dev.sluke.nativegpui.<example>`;
+`ANDROID_APP_ID_PREFIX` replaces the prefix.
+
+The Gradle project has two modules:
+
+| Module | What it is |
+|---|---|
+| `nativegpui` | The library: `NativeGpuiActivity`, the control layer and every composable, the theme feed and the JNI bridge. Declares no components and no permissions |
+| `sample` | An app that packages one example's library, named by `-PngExample=<example>` |
+
+Both use compileSdk 37.2 and minSdk 31; the sample targets SDK 36. Versions are pinned in
+`android/gradle/libs.versions.toml`: AGP 9.5.3, Kotlin 2.4.21, the Compose BOM 2026.11.01
+(material3 1.5.0), activity-compose 1.13.0, Gradle 9.9.3, JDK 21.
+
+### Packaging your own app
+
+Use `android/sample` as the template:
+
+- **The library.** Depend on the `nativegpui` module, or on the AAR that
+  `./gradlew :nativegpui:assembleRelease` builds.
+- **The Rust library.** Build your crate for `arm64-v8a`, and `x86_64` for the emulator, as
+  `lib<name>.so`, exporting only `JNI_OnLoad`. A `cdylib` works, as does an executable linked
+  with `-shared` and a version script, which is how `build.sh` keeps an example's `main`. Put
+  each in `jniLibs` under its ABI and keep `abiFilters` to those two.
+- **The manifest.** Declare `dev.sluke.nativegpui.NativeGpuiActivity` as the sample does, with
+  its meta-data `dev.sluke.nativegpui.lib_name` set to `<name>`, every `configChanges` value it
+  lists (rotation, resizing and night mode are handled in place, never by recreation) and
+  `windowSoftInputMode="adjustResize"`.
+- **The app id** is your own `applicationId`.
+- **Signing** is the app's. The repository has no release key and never will; add a
+  `signingConfig` that reads your keystore from outside the source tree.
+- **R8.** The library's `consumer-rules.pro` reaches your app by itself. It keeps the native
+  methods `RegisterNatives` binds by name and the `@Keep` members Rust calls; do not override it.
+  The sample minifies its release build with it.
+- **16 KB pages.** Android 15 devices with 16 KB pages, and Play, need every native library
+  16 KB aligned. NDK r30 links that way; keep `packaging.jniLibs.useLegacyPackaging = false` so
+  the library stays uncompressed and aligned in the APK, and check it as `build.sh` does.
+
+## Running
+
+```sh
+scripts/android/run.sh android_smoke                    # the only device adb sees
+scripts/android/run.sh android_smoke emulator-5554 -- --release --abi x86_64
+NG_SMOKE_PAGE=form scripts/android/run.sh android_smoke
+```
+
+`run.sh` builds, installs and launches the example and prints its process id. The device is
+`ANDROID_SERIAL` unless one is named. Options after `--` go to `build.sh`. Every environment
+variable named `NG_<NAME>` is passed as a launch extra, and a debuggable build sets it in the
+app's environment before the library loads; a release build ignores them. The launch names the
+launcher's action and category, since the sample opts into `enforceIntentFilter`. GPUI logs under
+the `gpui` tag: `adb logcat -s gpui`.
+
+## Checking it runs
+
+`scripts/android/smoke.sh <example> <serial> <out-dir> [seconds]` installs an example, launches
+it and fails if it died, crashed or panicked. Along the way it:
+
+- screenshots it light, after its scripted taps, after a fling, dark while running and dark at
+  launch, and fails on a blank capture or on light and dark captures that match;
+- runs the steps the example logs (`smoke: step <n> ...`), each of which must log the line it
+  promised;
+- checks that the fling scrolled and that the status bar icons turned light in dark mode;
+- records CPU ticks over 5 seconds at rest and the fling's frame stats.
+
+`NG_SMOKE_PAGE` picks a page of `android_smoke`: the switch list by default, `controls` (every
+hosted control), `feedback` (alerts and snackbars) or `form` (a settings page). CI's `android`
+job builds both ABIs, runs clippy for both targets, the docs, `gpui_android`'s tests and the Kotlin
+library's lint, unit tests and release build, then smokes every page on an API 36 emulator and
+uploads the captures and logs as `android-smoke`.
+
+## Manifest and security
+
+| Choice | Why |
+|---|---|
+| Only the launcher activity is exported | Nothing else can be started from outside: no services, receivers or providers |
+| `intentMatchingFlags="enforceIntentFilter"` | Android 16's safer intents: an intent reaches the activity only if it matches its filter |
+| `enableOnBackInvokedCallback="true"` | Predictive back. The app's back callback is enabled only while GPUI has a back handler, so otherwise the system's back-to-home preview plays |
+| `allowBackup="false"` in the sample | The app's choice; the sample backs nothing up |
+| No storage permission | Files come through the Storage Access Framework only, one grant per pick |
+| `NG_*` launch extras in debuggable builds only | A release build takes nothing from its launch intent |
+
+- **Links.** `open_url` opens `http`, `https` and `mailto`; `open_url_allowing` takes the app's
+  own list. `intent:`, `android-app:`, `file:`, `content:` and `javascript:` are refused whatever
+  the list says. Kotlin parses the link again and opens it only if both parses agree on the
+  scheme, through an `ACTION_VIEW` intent in the browsable category (`ACTION_SENDTO` for
+  `mailto`). No component is ever set from a link.
+- **JNI.** Kotlin holds each activity as a handle, an index and a generation, never a pointer; a
+  stale or forged handle resolves to nothing. Every native method runs on the UI thread or
+  refuses, and a Rust panic aborts instead of unwinding into ART. Rust and Kotlin share a
+  protocol version and refuse to start on a mismatch; a malformed batch is rejected before any
+  of it applies.
+- **Secure fields** hide their text, offer no copy or cut, ask for a keyboard that does not learn
+  and mark their content as a password, so Autofill can fill them. They do not set
+  `FLAG_SECURE`, which would block screenshots of the whole window.
+- **The clipboard** is read only when GPUI pastes.
+- **No WebView** and no network access in the framework.
+
+## What is native
+
+| Shared API | Android |
+|---|---|
+| `native_button` | A Material 3 Expressive button whose corners morph on press: filled when it is the default button, tonal otherwise, text and icon buttons in bars (toolbar and accessory bezels), outlined for `SmallSquare`, an assist chip for `Badge`, a help icon button, and an `expand_more` icon or text button for the disclosures. `.on(..)` makes it a toggle button |
+| `native_checkbox` | `Checkbox`, `TriStateCheckbox` while mixed, with its title in one toggleable row |
+| `native_radio` | `RadioButton` with its title, the row selectable |
+| `native_switch` | `Switch`, the check in its thumb when on |
+| `native_segmented` | A connected button group of toggle buttons; `SelectAny` keeps its set in Kotlin, `Momentary` checks nothing |
+| `native_slider` | The Expressive `Slider`: the thin handle, stop indicators when it snaps, a detent haptic per step; `vertical(true)` is `VerticalSlider` |
+| `native_stepper` | Android has none: a connected pair of tonal remove and add icon buttons that repeat while held |
+| `native_progress` | `LinearWavyProgressIndicator`, the Expressive indeterminate wave while indeterminate; Small and Mini are the flat track |
+| `native_spinner` | `LoadingIndicator`, its shapes morphing; with a fraction, `CircularWavyProgressIndicator` |
+| `native_level` | A rating is a row of Material Symbols stars; other levels a linear meter coloured by its thresholds |
+| `native_text_field` and kin | `OutlinedTextField` on `TextFieldState`, `OutlinedSecureTextField`, a search field with the Search IME action, and an exposed dropdown menu on an editable field for a combo box. The IME action submits and moves to the next hosted field |
+| `native_popup` | An exposed dropdown menu: a read-only field showing the selected row. `pull_down(true)` is a button that opens the menu. Submenus open in place with a back row, as Android's popup menus do |
+| `native_color_well` | A swatch that opens a sheet of Material's palette |
+| `native_date_picker` | Field-like buttons opening Material's date and time picker dialogs; `Graphical` shows the calendar inline |
+| `native_path_control` | A text button showing the leaf, its menu the ancestors |
+| `native_label`, `native_symbol`, `native_image`, `native_rule` | `Text` in the body style, Material Symbols Rounded (SF Symbol names map to them), the app's drawable of that name, a `HorizontalDivider` or `VerticalDivider` |
+| `native_raster` | GPUI draws the bitmap; no Compose node |
+| `native_scroll`, `native_scroll_bars` | GPUI's own scrolling with Android's friction; the bars draw nothing but mark the scroll area, so a drag that starts on a control inside it still scrolls |
+| `native_root(..).title(..)` | `LargeFlexibleTopAppBar` under the status bar; a form under it collapses it, and content scrolling under it tints it |
+| `window_options()` | The activity, edge to edge; content keeps to the system bars, the cutout and the keyboard |
+| `native_opacity`, `native_cached` | As elsewhere; hosted controls fade with their content |
+| `present_alert` | `AlertDialog`: buttons at the end, dismissive left of confirming, stacked when they do not fit; destructive in the error colour. Back, with the dialog's predictive shrink, and a tap outside answer Cancel when there is one |
+| `show_toast` | `Snackbar` at the bottom, above the navigation bar and the keyboard, 600 dp wide at most; a sideways swipe dismisses it. Its time stretches to the user's accessibility timeout |
+| `native_form` | A hosted `LazyColumn` laid out as Android 16's Settings: a section title in the primary colour over segmented list items, then its footer. A switch row toggles as a whole, a pop-up row shows its value under the title, a text row edits in a dialog, a row that leads somewhere has a chevron, and destructive rows use the error colour |
+| `haptic` | `View.performHapticFeedback`, played only when touch feedback is on; selection and light ticks use the segment ticks on API 34 and later |
+| `Theme`, `tokens` | See Theme and motion |
+| `dialogs::open_url` | See Manifest and security |
+| `native_context_menu`, `NativeSidebar`, menus, file pickers | Not yet; see Navigation, menus, accessibility, text input and dialogs |
+
+Props that do not apply are ignored: `control_size` on checkboxes, radios, segments and sliders
+(Material has one size), `style` and `selected_bezel_color` on segmented controls, `bordered` on
+pop-ups, `border_on_hover` on buttons, and `subtitle`, `header_start`, `header_end` and
+`header_bar` on the root. macOS-only modules do not exist on Android.
+
+## Material 3 Expressive
+
+Every hosted control is drawn inside `MaterialExpressiveTheme`. These are real material3 1.5.0
+APIs, most of them experimental there; the library opts in file by file, so app code never sees
+`ExperimentalMaterial3ExpressiveApi`:
+
+- the expressive `MotionScheme`, colour scheme, shapes and typography;
+- `ButtonDefaults.shapes()` for shape-morphing buttons, `ToggleButton` and its tonal and outlined
+  kinds, and `ButtonGroupDefaults`' connected shapes;
+- `LoadingIndicator`, `LinearWavyProgressIndicator` and `CircularWavyProgressIndicator`;
+- `Slider` and `VerticalSlider`;
+- `SegmentedListItem` with `ListItemDefaults.segmentedShapes` for forms;
+- `LargeFlexibleTopAppBar`.
+
+Built from stable parts, because Android has no such widget: the stepper (a connected pair of
+icon buttons), the colour well's palette sheet, the rating stars and level meter, the path
+control, and the date picker's field-like buttons. Material Symbols are drawn from vector paths
+in the library, with no icon font or icon library.
+
+## Theme and motion
+
+- **Colour.** Kotlin sends the system's look in one record whenever any of it changes: light or
+  dark, the full Material colour scheme (the wallpaper's dynamic colours, or the expressive
+  baseline when dynamic colour is off), contrast (API 34), the font scale, the animator duration
+  scale and the accessibility timeouts. `Theme` changes only when a value did. GPUI content reads
+  the same scheme through `tokens`: semantic colours resolve to its roles, and hues outside it
+  are fixed Material tones.
+- **System bars** are transparent, and their icons follow the appearance, including a night mode
+  switch while the app runs.
+- **Motion.** Compose animates hosted controls with `MotionScheme.expressive()`: spatial springs,
+  which may bounce, for movement, and effects springs for colour and opacity. `Motion::native()`
+  is `Motion::MATERIAL` on Android, the same springs for GPUI content. Both follow the animator
+  duration scale; at 0 ("Remove animations") nothing moves and `Theme::reduced_motion` is set.
+- **Refresh rate.** Motion is timed by the frame's timestamp, so it is the same at 60, 90 and
+  120 Hz. While a finger is down or GPUI presents frames back to back, the surface votes for the
+  display's top rate; at rest the vote is withdrawn.
+
+## Threading
+
+- The UI thread is GPUI's main thread. GPUI's main-thread tasks run from an eventfd on the UI
+  thread's `ALooper`, at most 4 ms per looper turn, so input and Choreographer messages
+  interleave with them.
+- Background tasks run on `max(2, cores - 1)` worker threads. The first renderer is made on a
+  worker, and the system fonts are memory-mapped off the UI thread.
+- Frames come from Choreographer on request only, inside Compose's frame clock: GPUI lays out and
+  draws, writes the frame's batch, and Kotlin applies it before Compose places the controls, all
+  in the same vsync. A touch that asks for a frame gets it in that vsync. A frame that draws
+  nothing stops the loop, so an idle window costs no CPU.
+- Only the controls whose props changed recompose. A control that only moved is placed again
+  without recomposing or measuring.
+- A control flips its own state on touch, with its haptic, before Rust hears of it; the app's
+  answer arrives as a prop and wins. A field keeps every keystroke the app has not answered yet.
+- Control events are handled a turn later, never inside the JNI call, so GPUI is never
+  re-entered from Kotlin.
+
+## Navigation, menus, accessibility, text input and dialogs
+
+> **Placeholder.** The navigation slice fills this section when it merges.
+
+It will describe:
+
+- `NativeSidebar` as Material list and detail: push navigation with predictive back on a phone,
+  the list beside the page from 600 dp;
+- menus: `install_menus` and the rest of the menu API, menu commands as hardware keyboard
+  shortcuts listed by Meta+/, and `native_context_menu` as a Material menu at the touch point on
+  long press;
+- accessibility: GPUI's tree mirrored into Compose semantics, so TalkBack reads GPUI content and
+  hosted controls in one order;
+- text input for GPUI-drawn editors through an `InputConnection` and the soft keyboard;
+- dialogs: the Storage Access Framework pickers for `open_files` and `save_file`, links in a
+  Custom Tab, and `pick_color` as a Material colour sheet;
+- the gallery example on Android.
+
+## Known limits
+
+- Until the navigation slice merges: no sidebar, menus, context menus or keyboard shortcuts on
+  Android, so app code that calls them needs `cfg` for now; `open_files` and `save_file` answer
+  `DialogError::Unavailable` and `pick_color` answers `None`; GPUI-drawn text editors get no soft
+  keyboard; TalkBack does not see the control layer, and a snackbar's title is announced instead.
+- One process, one task, one activity, one visible window. No multiple windows or desktop
+  windowing.
+- GPUI's pixels and the controls reach the screen through two buffer queues. Under heavy GPU
+  load a moved control can land one refresh before or after the content around it.
+- Content GPUI draws inside a form row, rather than a hosted control, does not show there.
+- Material's date and time pickers have no seconds.
+- Fixed hues (`SystemColor::SystemBlue` and the rest) are not yet harmonized toward the dynamic
+  primary colour.
+- Not there yet: credentials, thermal state, keep-screen-on, mouse pointer icons, opening the app
+  from a link (`on_open_urls`) and a share sheet.
+- Only `arm64-v8a` and `x86_64` are built. The CI emulator renders on the CPU; real devices run
+  only when someone installs a build.
+
+### Deferred
+
+- **Synchronized presentation.** On API 34 and later GPUI could render into its own
+  `SurfaceControl` from a ring of `AHardwareBuffer`s, and every frame that moves a control would
+  merge GPUI's buffer into the view hierarchy's draw with `applyTransactionOnDraw`, so both reach
+  the screen in the same refresh. It needs Vulkan to render into an imported external texture,
+  which may mean a patched `gpui_wgpu`. The plain `SurfaceView` swapchain stays the path for
+  every device until then.
+- Baseline profiles for the Compose library, to cut the first composition's cost at cold start.
