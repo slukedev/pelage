@@ -56,12 +56,36 @@ finish() {
 }
 trap finish EXIT
 
+# Whether the top of a capture (status bar over GPUI's surface) is all black: the emulator's
+# SurfaceFlinger sometimes captures without the surface view and the status bar while it is
+# starved. Such a capture is kept as <name>-black-<n>.png and retaken.
+black_top() {
+  python3 -I -c 'import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB").crop((0, 0, 400, 120))
+sys.exit(0 if im.getextrema() == ((0, 0), (0, 0), (0, 0)) else 1)' "$1"
+}
+
 shot() {
-  "${adb[@]}" exec-out screencap -p >"$1"
+  local attempt
+  for attempt in 1 2 3; do
+    "${adb[@]}" exec-out screencap -p >"$1"
+    if python3 -c 'import PIL' 2>/dev/null && black_top "$1"; then
+      cp "$1" "${1%.png}-black-$attempt.png"
+      printf 'smoke: %s captured black at the top (attempt %s); retaking\n' "$1" "$attempt" >&2
+      sleep 1
+      continue
+    fi
+    break
+  done
   # A uniform frame compresses to a few kilobytes; drawn content does not.
   local size
   size=$(wc -c <"$1")
   (( size > 40000 )) || { printf 'smoke: %s looks blank (%s bytes)\n' "$1" "$size" >&2; return 1; }
+  if python3 -c 'import PIL' 2>/dev/null && black_top "$1"; then
+    printf 'smoke: %s stays black where GPUI draws\n' "$1" >&2
+    return 1
+  fi
 }
 
 alive() {

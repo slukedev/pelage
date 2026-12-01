@@ -369,6 +369,7 @@ extern "system" fn native_surface<'local>(
             .as_ref()
             .map(|current| current.0.ptr().as_ptr() as usize);
         if surface.is_null() {
+            log::info!("surface destroyed");
             if let Some(window) = &window {
                 window.surface_destroyed();
             }
@@ -398,6 +399,7 @@ extern "system" fn native_surface<'local>(
             .as_ref()
             .is_some_and(|current| current.0.ptr() == native.ptr());
         if !same {
+            log::info!("surface created, {width} x {height} px");
             if let Some(window) = &window {
                 window.surface_destroyed();
             }

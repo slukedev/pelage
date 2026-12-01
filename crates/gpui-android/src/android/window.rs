@@ -29,6 +29,9 @@ const ANIMATING_STREAK: u32 = 2;
 /// A frame this long drops several refreshes at any rate; it is logged with where it went.
 const SLOW_FRAME: Duration = Duration::from_millis(100);
 
+/// Redraws in a row after the swapchain refused a frame, before waiting for the next change.
+const MAX_REDRAWS: u32 = 4;
+
 #[derive(Default)]
 struct Callbacks {
     request_frame: Option<Box<dyn FnMut(RequestFrameOptions)>>,
@@ -80,6 +83,8 @@ pub(crate) struct WindowState {
     frame_requested: Cell<bool>,
     presented: Cell<bool>,
     presented_streak: Cell<u32>,
+    /// Frames in a row whose drawing the swapchain refused (out of date, suboptimal, timed out).
+    unpresented: Cell<u32>,
     draw_time: Cell<Duration>,
     force_render: Cell<bool>,
     /// How many GPUI callbacks this window is inside of. JNI entries that arrive while GPUI is
@@ -216,6 +221,14 @@ impl WindowState {
             }
         }
         if self.renderer.borrow_mut().needs_redraw() {
+            self.force_render.set(true);
+            self.frame_requested.set(true);
+        }
+        // A frame GPUI drew but the swapchain did not take (reconfigured as out of date or
+        // suboptimal, or timed out) left the old buffer, or none, on screen: draw it again on
+        // the next vsync, a few times at most.
+        let unpresented = self.unpresented.get();
+        if unpresented > 0 && unpresented <= MAX_REDRAWS {
             self.force_render.set(true);
             self.frame_requested.set(true);
         }
@@ -496,6 +509,7 @@ impl AndroidWindow {
             frame_requested: Cell::new(false),
             presented: Cell::new(false),
             presented_streak: Cell::new(0),
+            unpresented: Cell::new(0),
             draw_time: Cell::new(Duration::ZERO),
             force_render: Cell::new(true),
             gpui_depth: Cell::new(0),
@@ -710,11 +724,21 @@ impl PlatformWindow for AndroidWindow {
 
     fn draw(&self, scene: &Scene) {
         if !self.0.can_draw() {
+            log::info!(
+                "frame not drawn: visible {}, surface configured {}",
+                self.0.visible.get(),
+                self.0.configured.get()
+            );
             return;
         }
         let started = Instant::now();
         if self.0.renderer.borrow_mut().draw(scene) {
             self.0.presented.set(true);
+            self.0.unpresented.set(0);
+        } else {
+            let unpresented = self.0.unpresented.get().saturating_add(1);
+            self.0.unpresented.set(unpresented);
+            log::info!("the swapchain did not take a frame ({unpresented} in a row); redrawing");
         }
         self.0.draw_time.set(started.elapsed());
     }
