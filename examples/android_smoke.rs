@@ -4,7 +4,8 @@
 //! touch, the list flings with Android's own friction, and the switches move with their rows.
 //!
 //! Build and run on a device or emulator with `scripts/android/run.sh android_smoke`. It runs on
-//! the desktop too (`cargo run --example android_smoke`).
+//! the desktop too (`cargo run --example android_smoke`). `NG_SMOKE_PAGE=controls` shows every
+//! hosted control instead.
 
 use std::cell::Cell;
 
@@ -15,6 +16,9 @@ use gpui::{
     px, rgb,
 };
 use native_gpui::{native_root, native_scroll, native_switch};
+
+#[path = "android_smoke/controls.rs"]
+mod controls;
 
 const ROWS: usize = 40;
 
@@ -223,6 +227,10 @@ fn report_tap_target(bounds: Bounds<Pixels>, scale: f32, expect: &'static str) {
 }
 
 fn launch(cx: &mut App) {
+    if std::env::var("NG_SMOKE_PAGE").as_deref() == Ok("controls") {
+        controls::open(cx);
+        return;
+    }
     cx.open_window(WindowOptions::default(), |window, cx| {
         cx.new(|cx| {
             cx.observe_window_appearance(window, |_, _, cx| cx.notify())
