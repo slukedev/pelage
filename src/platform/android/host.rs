@@ -39,6 +39,13 @@ macro_rules! error {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct NodeRef(u64);
 
+impl NodeRef {
+    #[cfg(test)]
+    pub(crate) fn id(self) -> u64 {
+        self.0
+    }
+}
+
 /// The layer roots and the focus terminus are not nodes Kotlin knows: both layers are its root,
 /// `Below` stacked under `Above`, and the terminus is GPUI's surface view.
 const ROOT_ABOVE: u64 = u64::MAX;
@@ -177,6 +184,14 @@ fn reader(kind: ValueKind) -> NativeRead {
 fn reported_prop(kind: Kind, channel: u16) -> Option<Prop> {
     match (kind, channel) {
         (Kind::Switch, 0) => Some(Prop::On),
+        (Kind::Button | Kind::Radio, 0) => Some(Prop::On),
+        (Kind::Checkbox, 0) => Some(Prop::Checked),
+        (Kind::Segmented | Kind::Popup, 0) => Some(Prop::SelectedIndex),
+        (Kind::Slider | Kind::Stepper | Kind::Level | Kind::DatePicker, 0) => Some(Prop::Value),
+        (Kind::TextField | Kind::SecureField | Kind::SearchField | Kind::ComboBox, 0) => {
+            Some(Prop::Text)
+        }
+        (Kind::ColorWell, 0) => Some(Prop::Color),
         _ => None,
     }
 }
@@ -196,6 +211,34 @@ enum Shadow {
 
 #[derive(Default)]
 struct PropShadow(HashMap<Prop, Shadow>);
+
+impl PropShadow {
+    /// Kotlin now shows `payload` for `prop`. A payload that does not carry the prop's value
+    /// forgets it, so the next frame sends the app's value whatever it is.
+    fn report(&mut self, prop: Prop, payload: &Payload<'_>) {
+        let shown = match *payload {
+            Payload::Bool(on) => Shadow::Bool(on),
+            Payload::Int(value) => Shadow::Int(value),
+            Payload::MenuPick(index) => Shadow::Int(i64::from(index)),
+            Payload::Color(argb) => Shadow::Int(i64::from(argb)),
+            Payload::Number(value) => Shadow::Bits(value.to_bits()),
+            Payload::TextEdit {
+                generation, text, ..
+            } => {
+                self.0.insert(
+                    Prop::TextGeneration,
+                    Shadow::Int(i64::try_from(generation).unwrap_or(i64::MAX)),
+                );
+                Shadow::Text(text.into())
+            }
+            _ => {
+                self.0.remove(&prop);
+                return;
+            }
+        };
+        self.0.insert(prop, shown);
+    }
+}
 
 struct Node {
     /// The slot key events route to, 0 for clips.
@@ -564,10 +607,71 @@ impl Props<'_> {
     }
 
     pub(crate) fn color(&mut self, prop: Prop, value: gpui::Hsla) -> &mut Self {
-        let argb = crate::platform::android::batch::argb(value);
+        self.argb(prop, crate::platform::android::batch::argb(value))
+    }
+
+    pub(crate) fn argb(&mut self, prop: Prop, argb: u32) -> &mut Self {
         if self.changed(prop, Shadow::Int(i64::from(argb))) {
             self.writer.argb(prop, argb);
         }
+        self
+    }
+
+    fn hashed(&mut self, prop: Prop, value: impl Hash) -> bool {
+        self.changed(prop, Shadow::Hash(crate::core::value::hash_of(value)))
+    }
+
+    /// Menu entries, their symbols mapped by `symbol` as Kotlin draws them.
+    pub(crate) fn menu(
+        &mut self,
+        prop: Prop,
+        entries: &[crate::core::menu::MenuEntry],
+        symbol: &dyn Fn(&str) -> &str,
+    ) -> &mut Self {
+        if self.hashed(prop, entries) {
+            self.writer.menu(prop, entries, symbol);
+        }
+        self
+    }
+
+    pub(crate) fn f64_range(&mut self, prop: Prop, start: f64, end: f64) -> &mut Self {
+        if self.hashed(prop, (start.to_bits(), end.to_bits())) {
+            self.writer.f64_range(prop, start, end);
+        }
+        self
+    }
+
+    pub(crate) fn i32_range(&mut self, prop: Prop, start: i32, end: i32) -> &mut Self {
+        if self.hashed(prop, (start, end)) {
+            self.writer.i32_range(prop, start, end);
+        }
+        self
+    }
+
+    pub(crate) fn bools(&mut self, prop: Prop, values: &[bool]) -> &mut Self {
+        if self.hashed(prop, values) {
+            self.writer.bools(prop, values.iter().copied());
+        }
+        self
+    }
+
+    /// A field's text: sent only when it differs from what Kotlin shows, and always with the
+    /// generation of the last edit Kotlin reported, so Kotlin drops it while newer typing is in
+    /// flight and the app's answer to that typing comes next (design 5.3).
+    pub(crate) fn text(&mut self, value: &str) -> &mut Self {
+        if self.shadow.0.get(&Prop::Text) == Some(&Shadow::Text(value.into())) {
+            return self;
+        }
+        let generation = match self.shadow.0.get(&Prop::TextGeneration) {
+            Some(Shadow::Int(generation)) => *generation,
+            _ => 0,
+        };
+        self.shadow
+            .0
+            .insert(Prop::TextGeneration, Shadow::Int(generation));
+        self.shadow.0.insert(Prop::Text, Shadow::Text(value.into()));
+        self.writer.i64(Prop::TextGeneration, generation);
+        self.writer.str(Prop::Text, value);
         self
     }
 
@@ -626,10 +730,8 @@ impl Shared {
             .into_iter()
             .filter_map(|event| {
                 let node = tree.nodes.get_mut(&event.node)?;
-                if let (Some(prop), Payload::Bool(on)) =
-                    (reported_prop(node.kind, event.channel), event.payload)
-                {
-                    node.shadow.0.insert(prop, Shadow::Bool(on));
+                if let Some(prop) = reported_prop(node.kind, event.channel) {
+                    node.shadow.report(prop, &event.payload);
                 }
                 let tag = node.key ^ u64::from(event.channel);
                 Some((

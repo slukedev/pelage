@@ -4,7 +4,7 @@
 //! applies in the same Choreographer frame GPUI draws in.
 
 pub(crate) mod batch;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", test))]
 mod controls;
 #[cfg(target_os = "android")]
 pub(crate) mod dialogs;
