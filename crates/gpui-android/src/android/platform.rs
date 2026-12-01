@@ -1,0 +1,517 @@
+use super::{
+    dispatcher::AndroidDispatcher,
+    display::AndroidDisplay,
+    host::Host,
+    text_system,
+    window::{AndroidWindow, WindowState},
+};
+use crate::url::{DEFAULT_SCHEMES, allowed_scheme};
+use anyhow::{Result, anyhow};
+use collections::HashMap;
+use futures::channel::oneshot;
+use gpui::{
+    Action, ActivityGuard, AnyWindowHandle, AppLifecyclePhase, BackgroundExecutor, ClipboardItem,
+    CursorStyle, ForegroundExecutor, GestureTuning, KeybindingKeystroke, Keymap, Keystroke, Menu,
+    MenuItem, PathPromptOptions, Platform, PlatformDisplay, PlatformGestures,
+    PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow,
+    ScrollPhysics, Task, ThermalState, WindowAppearance, WindowParams, px,
+};
+use std::{
+    cell::{Cell, RefCell},
+    path::{Path, PathBuf},
+    rc::{Rc, Weak},
+    sync::Arc,
+    time::Duration,
+};
+
+thread_local! {
+    static PLATFORM: RefCell<Weak<PlatformState>> = const { RefCell::new(Weak::new()) };
+}
+
+/// The platform state, for JNI entries that GPUI does not call.
+pub(crate) fn platform_state() -> Option<Rc<PlatformState>> {
+    PLATFORM.with(|platform| platform.borrow().upgrade())
+}
+
+type Callback<T> = RefCell<Option<Box<T>>>;
+
+pub(crate) struct PlatformState {
+    background_executor: BackgroundExecutor,
+    foreground_executor: ForegroundExecutor,
+    text_system: Arc<gpui_wgpu::CosmicTextSystem>,
+    pub(crate) gpu: gpui_wgpu::GpuContext,
+    /// The activity GPUI's windows are shown in: the newest one that registered.
+    host: RefCell<Option<Rc<Host>>>,
+    windows: RefCell<Vec<Weak<WindowState>>>,
+    finish_launching: Callback<dyn FnOnce()>,
+    launched: Cell<bool>,
+    reopen: Callback<dyn FnMut()>,
+    lifecycle: Callback<dyn FnMut(AppLifecyclePhase)>,
+    memory_warning: Callback<dyn FnMut()>,
+    keyboard_mapper: Rc<AndroidKeyboardMapper>,
+}
+
+impl PlatformState {
+    pub(crate) fn host(&self) -> Option<Rc<Host>> {
+        self.host.borrow().clone()
+    }
+
+    pub(crate) fn display(&self) -> Rc<AndroidDisplay> {
+        let config = self
+            .host()
+            .map(|host| host.config.get())
+            .unwrap_or_default();
+        Rc::new(AndroidDisplay::new(&config))
+    }
+
+    pub(crate) fn live_windows(&self) -> Vec<Rc<WindowState>> {
+        let mut windows = self.windows.borrow_mut();
+        windows.retain(|window| window.strong_count() > 0);
+        windows.iter().filter_map(Weak::upgrade).collect()
+    }
+
+    /// The window on screen: the newest open one.
+    pub(crate) fn front_window(&self) -> Option<Rc<WindowState>> {
+        self.live_windows()
+            .into_iter()
+            .rev()
+            .find(|window| !window.is_closed())
+    }
+
+    /// Runs `f` with a callback taken out of its slot, so the callback may register another.
+    fn with_callback<T: ?Sized>(slot: &Callback<T>, f: impl FnOnce(&mut T)) {
+        let Some(mut callback) = slot.borrow_mut().take() else {
+            return;
+        };
+        f(&mut callback);
+        let mut slot = slot.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(callback);
+        }
+    }
+
+    /// A new activity registered: it becomes the one GPUI's windows show in.
+    pub(crate) fn attach_host(&self, host: Rc<Host>) {
+        *self.host.borrow_mut() = Some(host.clone());
+        if let Some(window) = self.front_window() {
+            window.attach(&host);
+        }
+    }
+
+    /// The activity was destroyed: windows let go of its surface; the process lives on and a
+    /// later activity takes over.
+    pub(crate) fn detach_host(&self, host: &Rc<Host>) {
+        let current = self.host.borrow().clone();
+        if current
+            .as_ref()
+            .is_some_and(|current| Rc::ptr_eq(current, host))
+        {
+            self.host.borrow_mut().take();
+            for window in self.live_windows() {
+                window.detach();
+            }
+        }
+    }
+
+    /// The activity's surface exists. GPUI launches on the first one, so the app's first
+    /// window can create its renderer at once; a later activity reattaches the front window,
+    /// or asks the app to reopen one.
+    pub(crate) fn surface_ready(&self, host: &Rc<Host>) {
+        if let Some(launch) = self.finish_launching.borrow_mut().take() {
+            self.launched.set(true);
+            launch();
+        } else if self.launched.get() && self.front_window().is_none() {
+            Self::with_callback(&self.reopen, |callback| callback());
+        }
+        if let Some(window) = self.front_window() {
+            window.attach(host);
+            window.surface_changed();
+        }
+    }
+
+    pub(crate) fn lifecycle_changed(&self, phase: AppLifecyclePhase) {
+        for window in self.live_windows() {
+            match phase {
+                AppLifecyclePhase::Active => window.set_active(true),
+                AppLifecyclePhase::Inactive => window.set_active(false),
+                AppLifecyclePhase::Foreground => window.set_visible(true),
+                AppLifecyclePhase::Background => window.set_visible(false),
+            }
+        }
+        Self::with_callback(&self.lifecycle, |callback| callback(phase));
+    }
+
+    pub(crate) fn memory_warning(&self) {
+        Self::with_callback(&self.memory_warning, |callback| callback());
+    }
+
+    fn refresh_windows(&self) {
+        for window in self.live_windows() {
+            window.force_full_frame();
+        }
+    }
+}
+
+/// GPUI's platform on Android phones, foldables and tablets.
+///
+/// [`Platform::run`] returns at once: Android owns the main loop. The launch callback runs when
+/// the first activity's surface exists, so the app's first window can draw immediately.
+pub struct AndroidPlatform(pub(crate) Rc<PlatformState>);
+
+impl AndroidPlatform {
+    /// Must be called on the UI thread, which becomes GPUI's main thread.
+    pub fn new(_headless: bool) -> Self {
+        let dispatcher = Arc::new(
+            AndroidDispatcher::new().expect("GPUI's dispatcher needs the UI thread's looper"),
+        );
+        let background_executor = BackgroundExecutor::new(dispatcher.clone());
+        let foreground_executor = ForegroundExecutor::new(dispatcher);
+        let text_system = text_system::new();
+        let state = Rc::new(PlatformState {
+            background_executor: background_executor.clone(),
+            foreground_executor: foreground_executor.clone(),
+            text_system: text_system.clone(),
+            gpu: Default::default(),
+            host: RefCell::new(None),
+            windows: RefCell::new(Vec::new()),
+            finish_launching: RefCell::new(None),
+            launched: Cell::new(false),
+            reopen: RefCell::new(None),
+            lifecycle: RefCell::new(None),
+            memory_warning: RefCell::new(None),
+            keyboard_mapper: Rc::new(AndroidKeyboardMapper),
+        });
+        PLATFORM.with(|platform| *platform.borrow_mut() = Rc::downgrade(&state));
+        let weak = Rc::downgrade(&state);
+        text_system::load_system_fonts(
+            text_system,
+            &background_executor,
+            &foreground_executor,
+            move || {
+                if let Some(state) = weak.upgrade() {
+                    state.refresh_windows();
+                }
+            },
+        );
+        Self(state)
+    }
+
+    fn not_supported<T>(what: &str) -> oneshot::Receiver<Result<T>> {
+        let (sender, receiver) = oneshot::channel();
+        sender
+            .send(Err(anyhow!("{what} is not available on Android yet")))
+            .ok();
+        receiver
+    }
+}
+
+/// Opens `url` in the app that handles it, if its scheme is one of `schemes` and none Android
+/// refuses (`intent:`, `file:`, `content:` and the like). Kotlin parses the link again and
+/// opens it only if both parsers agree. Returns whether an app took it. Main thread only.
+pub fn open_url_allowing(url: &str, schemes: &[&str]) -> bool {
+    let Some(scheme) = allowed_scheme(url, schemes) else {
+        log::warn!("open_url: refused a link by its scheme");
+        return false;
+    };
+    let Some(host) = platform_state().and_then(|state| state.host()) else {
+        return false;
+    };
+    host.activity.open_url(url, &scheme)
+}
+
+impl Platform for AndroidPlatform {
+    fn background_executor(&self) -> BackgroundExecutor {
+        self.0.background_executor.clone()
+    }
+
+    fn foreground_executor(&self) -> ForegroundExecutor {
+        self.0.foreground_executor.clone()
+    }
+
+    fn text_system(&self) -> Arc<dyn PlatformTextSystem> {
+        self.0.text_system.clone()
+    }
+
+    /// Returns at once. The launch callback runs when the first activity has a surface.
+    fn run(&self, on_finish_launching: Box<dyn FnOnce()>) {
+        let has_surface = self.0.host().is_some_and(|host| host.has_surface());
+        if has_surface {
+            self.0.launched.set(true);
+            on_finish_launching();
+        } else {
+            *self.0.finish_launching.borrow_mut() = Some(on_finish_launching);
+        }
+    }
+
+    /// Finishes the activity and removes its task; the process is Android's to end.
+    fn quit(&self) {
+        if let Some(host) = self.0.host() {
+            host.activity.finish_task();
+        }
+    }
+
+    /// Does nothing: an Android app does not relaunch itself.
+    fn restart(&self, _binary_path: Option<PathBuf>, _arguments: Vec<std::ffi::OsString>) {}
+
+    /// Does nothing: only the user brings an app to the foreground.
+    fn activate(&self, _ignoring_other_apps: bool) {}
+
+    /// Does nothing: apps do not hide themselves on Android.
+    fn hide(&self) {}
+
+    fn hide_other_apps(&self) {}
+
+    fn unhide_other_apps(&self) {}
+
+    fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
+        vec![self.0.display()]
+    }
+
+    fn primary_display(&self) -> Option<Rc<dyn PlatformDisplay>> {
+        Some(self.0.display())
+    }
+
+    /// The activity reports display changes as configuration changes, which resize the window.
+    fn on_displays_changed(&self, _callback: Box<dyn FnMut()>) {}
+
+    fn active_window(&self) -> Option<AnyWindowHandle> {
+        self.0
+            .front_window()
+            .filter(|window| window.is_active())
+            .map(|window| window.handle)
+    }
+
+    fn window_stack(&self) -> Option<Vec<AnyWindowHandle>> {
+        Some(
+            self.0
+                .live_windows()
+                .iter()
+                .rev()
+                .map(|window| window.handle)
+                .collect(),
+        )
+    }
+
+    /// The new window fills the activity; an earlier one stays open behind it, as on iOS.
+    fn open_window(
+        &self,
+        handle: AnyWindowHandle,
+        options: WindowParams,
+    ) -> Result<Box<dyn PlatformWindow>> {
+        let window = AndroidWindow::new(&self.0, handle, options)?;
+        self.0.windows.borrow_mut().push(Rc::downgrade(&window.0));
+        if let Some(host) = self.0.host() {
+            window.0.attach(&host);
+        }
+        Ok(Box::new(window))
+    }
+
+    fn window_appearance(&self) -> WindowAppearance {
+        match self.0.host() {
+            Some(host) if host.config.get().night => WindowAppearance::Dark,
+            _ => WindowAppearance::Light,
+        }
+    }
+
+    /// Opens `http`, `https` and `mailto` links in the app that handles them. See
+    /// [`open_url_allowing`] for other schemes.
+    fn open_url(&self, url: &str) {
+        open_url_allowing(url, &DEFAULT_SCHEMES);
+    }
+
+    // TODO(android-m5): VIEW intents for links the app's manifest declares a filter for.
+    fn on_open_urls(&self, _callback: Box<dyn FnMut(Vec<String>)>) {}
+
+    /// URL schemes are declared with intent filters in the app's manifest, not at runtime.
+    fn register_url_scheme(&self, _url: &str) -> Task<Result<()>> {
+        Task::ready(Err(anyhow!(
+            "declare URL schemes with an intent filter in AndroidManifest.xml"
+        )))
+    }
+
+    /// The realizer opens the Storage Access Framework's pickers instead.
+    fn prompt_for_paths(
+        &self,
+        _options: PathPromptOptions,
+    ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
+        Self::not_supported("choosing files")
+    }
+
+    /// The realizer opens the Storage Access Framework's pickers instead.
+    fn prompt_for_new_path(
+        &self,
+        _directory: &Path,
+        _suggested_name: Option<&str>,
+    ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
+        Self::not_supported("choosing a save location")
+    }
+
+    fn can_select_mixed_files_and_dirs(&self) -> bool {
+        false
+    }
+
+    /// Does nothing: there is no file manager to reveal an app's private path in.
+    fn reveal_path(&self, _path: &Path) {}
+
+    /// Does nothing: other apps cannot open this app's private files by path.
+    fn open_with_system(&self, _path: &Path) {}
+
+    /// Never called: Android ends apps without asking.
+    fn on_quit(&self, _callback: Box<dyn FnMut() -> bool>) {}
+
+    /// Called when a new activity's surface appears and no GPUI window is open, as after the
+    /// user closed the task while the process lived on.
+    fn on_reopen(&self, callback: Box<dyn FnMut()>) {
+        *self.0.reopen.borrow_mut() = Some(callback);
+    }
+
+    fn on_system_sleep(&self, _callback: Box<dyn FnMut()>) {}
+
+    fn on_system_wake(&self, _callback: Box<dyn FnMut()>) {}
+
+    fn on_app_lifecycle(&self, callback: Box<dyn FnMut(AppLifecyclePhase)>) {
+        *self.0.lifecycle.borrow_mut() = Some(callback);
+    }
+
+    fn on_memory_warning(&self, callback: Box<dyn FnMut()>) {
+        *self.0.memory_warning.borrow_mut() = Some(callback);
+    }
+
+    fn gestures(&self) -> Option<Rc<dyn PlatformGestures>> {
+        Some(Rc::new(AndroidGestures))
+    }
+
+    /// Menus become hardware keyboard shortcuts in the NativeGPUI realizer.
+    fn set_menus(&self, _menus: Vec<Menu>, _keymap: &Keymap) {}
+
+    fn set_dock_menu(&self, _menu: Vec<MenuItem>, _keymap: &Keymap) {}
+
+    fn on_app_menu_action(&self, _callback: Box<dyn FnMut(&dyn Action)>) {}
+
+    fn on_will_open_app_menu(&self, _callback: Box<dyn FnMut()>) {}
+
+    fn on_validate_app_menu_command(&self, _callback: Box<dyn FnMut(&dyn Action) -> bool>) {}
+
+    // TODO(android-m4): PowerManager thermal status and its listener.
+    fn thermal_state(&self) -> ThermalState {
+        ThermalState::Nominal
+    }
+
+    fn on_thermal_state_change(&self, _callback: Box<dyn FnMut()>) {}
+
+    // TODO(android-m4): FLAG_KEEP_SCREEN_ON while a guard is held.
+    fn prevent_idle_sleep(&self, _reason: &str) -> Task<Result<ActivityGuard>> {
+        Task::ready(Ok(ActivityGuard::noop()))
+    }
+
+    fn app_path(&self) -> Result<PathBuf> {
+        std::env::current_exe().map_err(Into::into)
+    }
+
+    fn path_for_auxiliary_executable(&self, name: &str) -> Result<PathBuf> {
+        Err(anyhow!(
+            "Android apps cannot run auxiliary executables ({name})"
+        ))
+    }
+
+    // TODO(android-m5): PointerIcon for mice and trackpads.
+    fn set_cursor_style(&self, _style: CursorStyle) {}
+
+    fn hide_cursor_until_mouse_moves(&self) {}
+
+    fn is_cursor_visible(&self) -> bool {
+        false
+    }
+
+    fn should_auto_hide_scrollbars(&self) -> bool {
+        true
+    }
+
+    /// Reads `ClipboardManager` only when GPUI pastes; Android shows its own access notice.
+    fn read_from_clipboard(&self) -> Option<ClipboardItem> {
+        let text = self.0.host()?.activity.read_clipboard()?;
+        Some(ClipboardItem::new_string(text))
+    }
+
+    fn write_to_clipboard(&self, item: ClipboardItem) {
+        let (Some(host), Some(text)) = (self.0.host(), item.text()) else {
+            return;
+        };
+        host.activity.write_clipboard(&text, false);
+    }
+
+    // TODO(android-m4): Keystore-wrapped files under noBackupFilesDir (design section 3.1).
+    fn write_credentials(&self, _url: &str, _username: &str, _password: &[u8]) -> Task<Result<()>> {
+        Task::ready(Err(anyhow!("credentials are not available on Android yet")))
+    }
+
+    fn read_credentials(&self, _url: &str) -> Task<Result<Option<(String, Vec<u8>)>>> {
+        Task::ready(Err(anyhow!("credentials are not available on Android yet")))
+    }
+
+    fn delete_credentials(&self, _url: &str) -> Task<Result<()>> {
+        Task::ready(Err(anyhow!("credentials are not available on Android yet")))
+    }
+
+    fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {
+        Box::new(AndroidKeyboardLayout)
+    }
+
+    fn keyboard_mapper(&self) -> Rc<dyn PlatformKeyboardMapper> {
+        self.0.keyboard_mapper.clone()
+    }
+
+    fn on_keyboard_layout_change(&self, _callback: Box<dyn FnMut()>) {}
+}
+
+/// Gesture feel from the device's `ViewConfiguration`, converted to dp.
+struct AndroidGestures;
+
+impl PlatformGestures for AndroidGestures {
+    fn tuning(&self) -> GestureTuning {
+        let config = platform_state()
+            .and_then(|state| state.host())
+            .map(|host| host.config.get())
+            .unwrap_or_default();
+        GestureTuning {
+            touch_slop: px(config.to_dp(config.touch_slop_px)),
+            multi_tap_interval: Duration::from_millis(u64::from(config.double_tap_ms)),
+            long_press_duration: Duration::from_millis(u64::from(config.long_press_ms)),
+            scroll_physics: ScrollPhysics::FrictionSpline {
+                friction: config.scroll_friction,
+                pixels_per_inch: config.xdpi / config.density,
+            },
+            min_fling_velocity: config.to_dp(config.min_fling_px_per_s),
+            ..GestureTuning::default()
+        }
+    }
+}
+
+/// Android reports no layout name to apps; `KeyEvent` characters already follow the layout.
+struct AndroidKeyboardLayout;
+
+impl PlatformKeyboardLayout for AndroidKeyboardLayout {
+    fn id(&self) -> &str {
+        "android"
+    }
+
+    fn name(&self) -> &str {
+        "Android"
+    }
+}
+
+struct AndroidKeyboardMapper;
+
+impl PlatformKeyboardMapper for AndroidKeyboardMapper {
+    fn map_key_equivalent(
+        &self,
+        keystroke: Keystroke,
+        _use_key_equivalents: bool,
+    ) -> KeybindingKeystroke {
+        KeybindingKeystroke::from_keystroke(keystroke)
+    }
+
+    fn get_key_equivalents(&self) -> Option<&HashMap<char, char>> {
+        None
+    }
+}

@@ -1,0 +1,175 @@
+//! Calls from Rust into Kotlin. Every callee is a `@Keep` method on `NativeGpuiActivity`,
+//! resolved once to a `JMethodID` when the activity registers and called only on the UI thread.
+//! A Java exception is described, cleared and logged; it never stays pending into the next call.
+
+use jni::{
+    Env, JavaVM,
+    errors::Result as JniResult,
+    jni_sig, jni_str,
+    objects::{JClass, JMethodID, JObject, JString, JValue},
+    refs::Global,
+    signature::{JavaType, Primitive},
+    sys::jvalue,
+};
+
+/// The activity, held as a global reference until `nativeRelease` (its `onDestroy`).
+pub(crate) struct ActivityRef {
+    activity: Global<JObject<'static>>,
+    // Keeps the class, and so the method IDs below, alive.
+    _class: Global<JClass<'static>>,
+    request_frame: JMethodID,
+    set_high_frame_rate: JMethodID,
+    set_back_enabled: JMethodID,
+    read_clipboard: JMethodID,
+    write_clipboard: JMethodID,
+    open_url: JMethodID,
+    finish_task: JMethodID,
+}
+
+const VOID: JavaType = JavaType::Primitive(Primitive::Void);
+const BOOLEAN: JavaType = JavaType::Primitive(Primitive::Boolean);
+
+impl ActivityRef {
+    pub(crate) fn new(env: &mut Env<'_>, activity: &JObject<'_>) -> JniResult<Self> {
+        let class = env.get_object_class(activity)?;
+        let mut method = |name, sig| env.get_method_id(&class, name, sig);
+        let request_frame = method(jni_str!("requestFrame"), jni_sig!("()V"))?;
+        let set_high_frame_rate = method(jni_str!("setHighFrameRate"), jni_sig!("(Z)V"))?;
+        let set_back_enabled = method(jni_str!("setBackEnabled"), jni_sig!("(Z)V"))?;
+        let read_clipboard = method(jni_str!("readClipboard"), jni_sig!("()Ljava/lang/String;"))?;
+        let write_clipboard = method(
+            jni_str!("writeClipboard"),
+            jni_sig!("(Ljava/lang/String;Z)V"),
+        )?;
+        let open_url = method(
+            jni_str!("openUrl"),
+            jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Z"),
+        )?;
+        let finish_task = method(jni_str!("finishTask"), jni_sig!("()V"))?;
+        Ok(Self {
+            _class: env.new_global_ref(&class)?,
+            activity: env.new_global_ref(activity)?,
+            request_frame,
+            set_high_frame_rate,
+            set_back_enabled,
+            read_clipboard,
+            write_clipboard,
+            open_url,
+            finish_task,
+        })
+    }
+
+    pub(crate) fn request_frame(&self) {
+        self.call_void(self.request_frame, &[]);
+    }
+
+    pub(crate) fn set_high_frame_rate(&self, high: bool) {
+        self.call_void(self.set_high_frame_rate, &[JValue::Bool(high).as_jni()]);
+    }
+
+    pub(crate) fn set_back_enabled(&self, enabled: bool) {
+        self.call_void(self.set_back_enabled, &[JValue::Bool(enabled).as_jni()]);
+    }
+
+    pub(crate) fn finish_task(&self) {
+        self.call_void(self.finish_task, &[]);
+    }
+
+    pub(crate) fn read_clipboard(&self) -> Option<String> {
+        with_env("readClipboard", |env| {
+            // SAFETY: the method ID was resolved from this activity's class with the signature
+            // `()Ljava/lang/String;`, and no arguments are passed.
+            let value = unsafe {
+                env.call_method_unchecked(
+                    &*self.activity,
+                    self.read_clipboard,
+                    JavaType::Object,
+                    &[],
+                )
+            }?;
+            let object = value.l()?;
+            if object.is_null() {
+                return Ok(None);
+            }
+            let string = env.cast_local::<JString>(object)?;
+            Ok(Some(string.try_to_string(env)?))
+        })
+        .flatten()
+    }
+
+    pub(crate) fn write_clipboard(&self, text: &str, sensitive: bool) {
+        with_env("writeClipboard", |env| {
+            let text = env.new_string(text)?;
+            let args = [
+                JValue::Object(&text).as_jni(),
+                JValue::Bool(sensitive).as_jni(),
+            ];
+            // SAFETY: the method ID matches `(Ljava/lang/String;Z)V`, and `args` are a string and
+            // a boolean.
+            unsafe {
+                env.call_method_unchecked(&*self.activity, self.write_clipboard, VOID, &args)
+            }?;
+            Ok(())
+        });
+    }
+
+    /// Asks Kotlin to open `url`, whose scheme Rust has already allowed as `scheme`; Kotlin
+    /// parses it again and refuses it if its parse disagrees. Returns whether an app took it.
+    pub(crate) fn open_url(&self, url: &str, scheme: &str) -> bool {
+        with_env("openUrl", |env| {
+            let url = env.new_string(url)?;
+            let scheme = env.new_string(scheme)?;
+            let args = [
+                JValue::Object(&url).as_jni(),
+                JValue::Object(&scheme).as_jni(),
+            ];
+            // SAFETY: the method ID matches `(Ljava/lang/String;Ljava/lang/String;)Z`.
+            let opened = unsafe {
+                env.call_method_unchecked(&*self.activity, self.open_url, BOOLEAN, &args)
+            }?;
+            opened.z()
+        })
+        .unwrap_or(false)
+    }
+
+    fn call_void(&self, method: JMethodID, args: &[jvalue]) {
+        with_env("activity callback", |env| {
+            // SAFETY: every caller passes a method ID resolved from this activity's class whose
+            // signature returns void and takes exactly `args`.
+            unsafe { env.call_method_unchecked(&*self.activity, method, VOID, args) }?;
+            Ok(())
+        });
+    }
+}
+
+/// Runs `f` with the UI thread's JNI environment in a fresh local frame. A failure (a Java
+/// exception included) is logged and cleared, and yields `None`.
+pub(crate) fn with_env<T>(what: &str, f: impl FnOnce(&mut Env<'_>) -> JniResult<T>) -> Option<T> {
+    let vm = match JavaVM::singleton() {
+        Ok(vm) => vm,
+        Err(error) => {
+            log::error!("{what}: no Java VM: {error}");
+            return None;
+        }
+    };
+    let result = vm.attach_current_thread(|env| -> JniResult<Option<T>> {
+        match f(env) {
+            Ok(value) => Ok(Some(value)),
+            Err(error) => {
+                if env.exception_check() {
+                    env.exception_describe();
+                    env.exception_clear();
+                }
+                log::error!("{what} failed: {error}");
+                Ok(None)
+            }
+        }
+    });
+    match result {
+        Ok(value) => value,
+        Err(error) => {
+            log::error!("{what}: {error}");
+            None
+        }
+    }
+}

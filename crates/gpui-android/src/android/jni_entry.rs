@@ -1,0 +1,651 @@
+//! The JNI boundary: `JNI_OnLoad`'s work, the native methods of
+//! `dev.sluke.nativegpui.bridge.NativeBridge` (bound with `RegisterNatives`, never by symbol
+//! name), and nothing else. Every entry runs inside [`guard`], checks it is on the UI thread,
+//! resolves its handle through the generation-checked table, and turns JNI errors into log
+//! lines with any Java exception cleared.
+
+use super::{
+    AndroidPlatform, events,
+    host::{self, Host, Surface},
+    java::ActivityRef,
+    platform::{PlatformState, platform_state},
+    window::WindowState,
+};
+use crate::{android::guard, config::HostConfig};
+use gpui::{App, AppLifecyclePhase, Application, ApplicationHandle};
+use jni::{
+    Env, EnvUnowned, JavaVM, NativeMethod,
+    errors::Result as JniResult,
+    jni_str,
+    objects::{JByteBuffer, JClass, JFloatArray, JLongArray, JObject, JString},
+    sys::{jboolean, jint, jlong, jobject},
+};
+use std::{cell::RefCell, ffi::c_void, rc::Rc, sync::OnceLock};
+
+/// Must equal `NativeBridge.PROTOCOL_VERSION` in Kotlin; `nativeInit` refuses any other.
+pub(crate) const PROTOCOL_VERSION: jint = 1;
+
+static LAUNCH: OnceLock<fn(&mut App)> = OnceLock::new();
+
+thread_local! {
+    /// The app, alive for the life of the process once the first activity starts it.
+    static APP: RefCell<Option<ApplicationHandle>> = const { RefCell::new(None) };
+}
+
+/// `JNI_OnLoad` for an app built on this platform; `native_gpui::android_main!` calls it with
+/// the app's launch function. Registers the native methods and returns the JNI version, or
+/// `JNI_ERR` when the Kotlin library does not match.
+///
+/// # Safety
+///
+/// `vm` must be the `JavaVM` pointer Android passed to `JNI_OnLoad`.
+pub unsafe fn on_load(vm: *mut jni::sys::JavaVM, launch: fn(&mut App)) -> jint {
+    guard(|| {
+        android_logger::init_once(
+            android_logger::Config::default()
+                .with_max_level(log::LevelFilter::Info)
+                .with_tag("gpui"),
+        );
+        std::panic::set_hook(Box::new(|info| {
+            let message = info
+                .payload()
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("non-string payload");
+            match info.location() {
+                Some(at) => log::error!("panicked at {}:{}: {message}", at.file(), at.line()),
+                None => log::error!("panicked: {message}"),
+            }
+        }));
+        if vm.is_null() {
+            return jni::sys::JNI_ERR;
+        }
+        // SAFETY: Android passes JNI_OnLoad a valid VM that lives as long as the process.
+        let vm = unsafe { JavaVM::from_raw(vm) };
+        if LAUNCH.set(launch).is_err() {
+            log::warn!("JNI_OnLoad ran twice; keeping the first launch function");
+        }
+        let registered = vm.attach_current_thread(|env| -> JniResult<()> {
+            let class = env.find_class(jni_str!("dev/sluke/nativegpui/bridge/NativeBridge"))?;
+            // SAFETY: each function pointer below has exactly the parameters and return type of
+            // the JNI signature it is registered with, and all are static methods taking the
+            // class as their second parameter.
+            unsafe { env.register_native_methods(&class, &natives()) }
+        });
+        match registered {
+            Ok(()) => jni::sys::JNI_VERSION_1_6,
+            Err(error) => {
+                log::error!("could not register NativeBridge's native methods: {error}");
+                jni::sys::JNI_ERR
+            }
+        }
+    })
+}
+
+macro_rules! native {
+    ($name:literal, $sig:literal, $function:expr) => {
+        // SAFETY: see `on_load`; the signature literal and the function's parameters match.
+        unsafe {
+            NativeMethod::from_raw_parts(jni_str!($name), jni_str!($sig), $function as *mut c_void)
+        }
+    };
+}
+
+fn natives() -> [NativeMethod<'static>; 13] {
+    [
+        native!(
+            "nativeInit",
+            "(Ldev/sluke/nativegpui/NativeGpuiActivity;I)J",
+            native_init
+                as extern "system" fn(
+                    EnvUnowned<'static>,
+                    JClass<'static>,
+                    JObject<'static>,
+                    jint,
+                ) -> jlong
+        ),
+        native!(
+            "nativeStart",
+            "(J)V",
+            native_start as extern "system" fn(EnvUnowned<'static>, JClass<'static>, jlong)
+        ),
+        native!(
+            "nativeSurface",
+            "(JLandroid/view/Surface;II)V",
+            native_surface
+                as extern "system" fn(
+                    EnvUnowned<'static>,
+                    JClass<'static>,
+                    jlong,
+                    JObject<'static>,
+                    jint,
+                    jint,
+                )
+        ),
+        native!(
+            "nativeConfig",
+            "(JLjava/nio/ByteBuffer;)V",
+            native_config
+                as extern "system" fn(
+                    EnvUnowned<'static>,
+                    JClass<'static>,
+                    jlong,
+                    JByteBuffer<'static>,
+                )
+        ),
+        native!(
+            "nativeFrame",
+            "(JJ)Ljava/nio/ByteBuffer;",
+            native_frame
+                as extern "system" fn(
+                    EnvUnowned<'static>,
+                    JClass<'static>,
+                    jlong,
+                    jlong,
+                ) -> jobject
+        ),
+        native!(
+            "nativeFollow",
+            "(JJ)Ljava/nio/ByteBuffer;",
+            native_follow
+                as extern "system" fn(
+                    EnvUnowned<'static>,
+                    JClass<'static>,
+                    jlong,
+                    jlong,
+                ) -> jobject
+        ),
+        native!(
+            "nativeTouch",
+            "(J[FI[J)V",
+            native_touch
+                as extern "system" fn(
+                    EnvUnowned<'static>,
+                    JClass<'static>,
+                    jlong,
+                    JFloatArray<'static>,
+                    jint,
+                    JLongArray<'static>,
+                )
+        ),
+        native!(
+            "nativeKey",
+            "(JIIIII)Z",
+            native_key
+                as extern "system" fn(
+                    EnvUnowned<'static>,
+                    JClass<'static>,
+                    jlong,
+                    jint,
+                    jint,
+                    jint,
+                    jint,
+                    jint,
+                ) -> jboolean
+        ),
+        native!(
+            "nativeEvent",
+            "(JJIIIJDLjava/lang/String;)V",
+            native_event
+                as extern "system" fn(
+                    EnvUnowned<'static>,
+                    JClass<'static>,
+                    jlong,
+                    jlong,
+                    jint,
+                    jint,
+                    jint,
+                    jlong,
+                    f64,
+                    JString<'static>,
+                )
+        ),
+        native!(
+            "nativeIme",
+            "(JIIILjava/lang/String;)Ljava/lang/String;",
+            native_ime
+                as extern "system" fn(
+                    EnvUnowned<'static>,
+                    JClass<'static>,
+                    jlong,
+                    jint,
+                    jint,
+                    jint,
+                    JString<'static>,
+                ) -> jobject
+        ),
+        native!(
+            "nativeBack",
+            "(J)V",
+            native_back as extern "system" fn(EnvUnowned<'static>, JClass<'static>, jlong)
+        ),
+        native!(
+            "nativeLifecycle",
+            "(JI)V",
+            native_lifecycle
+                as extern "system" fn(EnvUnowned<'static>, JClass<'static>, jlong, jint)
+        ),
+        native!(
+            "nativeRelease",
+            "(J)V",
+            native_release as extern "system" fn(EnvUnowned<'static>, JClass<'static>, jlong)
+        ),
+    ]
+}
+
+/// Android's UI thread is the process's first thread, whose id is the process id.
+fn on_ui_thread(entry: &str) -> bool {
+    // SAFETY: gettid and getpid have no preconditions.
+    let main = unsafe { libc::gettid() == libc::getpid() };
+    if !main {
+        log::error!("{entry} called off the UI thread; ignored");
+    }
+    main
+}
+
+/// Runs `f` with an `Env` for the native call. An error is logged, any Java exception it left
+/// is described and cleared, and `T::default()` is returned to Kotlin.
+fn with_env<'local, T: Default>(
+    env: &mut EnvUnowned<'local>,
+    entry: &str,
+    f: impl FnOnce(&mut Env<'local>) -> JniResult<T>,
+) -> T {
+    let outcome = env.with_env_no_catch(|env| -> JniResult<T> {
+        match f(env) {
+            Ok(value) => Ok(value),
+            Err(error) => {
+                if env.exception_check() {
+                    env.exception_describe();
+                    env.exception_clear();
+                }
+                log::error!("{entry}: {error}");
+                Ok(T::default())
+            }
+        }
+    });
+    match outcome.into_outcome() {
+        jni::Outcome::Ok(value) => value,
+        jni::Outcome::Err(error) => {
+            log::error!("{entry}: {error}");
+            T::default()
+        }
+        jni::Outcome::Panic(payload) => std::panic::resume_unwind(payload),
+    }
+}
+
+/// The front window shown in `host`'s activity, if `host` is the current activity.
+fn front_window(state: &PlatformState, host: &Rc<Host>) -> Option<Rc<WindowState>> {
+    let current = state.host()?;
+    if !Rc::ptr_eq(&current, host) {
+        return None;
+    }
+    state.front_window()
+}
+
+extern "system" fn native_init<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    activity: JObject<'local>,
+    protocol: jint,
+) -> jlong {
+    guard(|| {
+        if !on_ui_thread("nativeInit") {
+            return 0;
+        }
+        if protocol != PROTOCOL_VERSION {
+            log::error!(
+                "the nativegpui Kotlin library speaks protocol {protocol}, this native library {PROTOCOL_VERSION}; rebuild both from the same commit"
+            );
+            return 0;
+        }
+        with_env(&mut env, "nativeInit", |env| {
+            let activity = ActivityRef::new(env, &activity)?;
+            Ok(host::register(Rc::new(Host::new(activity))))
+        })
+    })
+}
+
+extern "system" fn native_start<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+) {
+    guard(|| {
+        if !on_ui_thread("nativeStart") {
+            return;
+        }
+        let Some(host) = host::lookup(handle) else {
+            return;
+        };
+        if let Some(state) = platform_state() {
+            state.attach_host(host);
+            return;
+        }
+        let Some(launch) = LAUNCH.get().copied() else {
+            log::error!("no launch function: the library has no android_main!");
+            return;
+        };
+        let platform = AndroidPlatform::new(false);
+        platform.0.attach_host(host);
+        let app = Application::with_platform(Rc::new(platform)).run_embedded(launch);
+        APP.with(|slot| *slot.borrow_mut() = Some(app));
+    })
+}
+
+extern "system" fn native_surface<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    surface: JObject<'local>,
+    width: jint,
+    height: jint,
+) {
+    guard(|| {
+        if !on_ui_thread("nativeSurface") {
+            return;
+        }
+        let (Some(host), Some(state)) = (host::lookup(handle), platform_state()) else {
+            return;
+        };
+        let window = front_window(&state, &host);
+        if surface.is_null() {
+            if let Some(window) = &window {
+                window.surface_destroyed();
+            }
+            host.surface.borrow_mut().take();
+            return;
+        }
+        let native = with_env(&mut env, "nativeSurface", |env| {
+            // SAFETY: `env` is this native call's environment and `surface` a live
+            // android.view.Surface; the returned window holds its own reference.
+            Ok(unsafe {
+                ndk::native_window::NativeWindow::from_surface(
+                    env.get_raw().cast(),
+                    surface.as_raw().cast(),
+                )
+            })
+        });
+        let Some(native) = native else {
+            log::error!("the surface has no native window");
+            return;
+        };
+        let same = host
+            .surface
+            .borrow()
+            .as_ref()
+            .is_some_and(|current| current.0.ptr() == native.ptr());
+        if !same {
+            if let Some(window) = &window {
+                window.surface_destroyed();
+            }
+            *host.surface.borrow_mut() = Some(Surface(native));
+        }
+        host.surface_size.set((width.max(0), height.max(0)));
+        let is_current = state
+            .host()
+            .is_some_and(|current| Rc::ptr_eq(&current, &host));
+        if is_current {
+            state.surface_ready(&host);
+        }
+    })
+}
+
+extern "system" fn native_config<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    buffer: JByteBuffer<'local>,
+) {
+    guard(|| {
+        if !on_ui_thread("nativeConfig") {
+            return;
+        }
+        let Some(host) = host::lookup(handle) else {
+            return;
+        };
+        let config = with_env(&mut env, "nativeConfig", |env| {
+            let address = env.get_direct_buffer_address(&buffer)?;
+            let capacity = env.get_direct_buffer_capacity(&buffer)?;
+            if address.is_null() {
+                return Ok(None);
+            }
+            // SAFETY: a direct buffer's address is valid for `capacity` bytes while the buffer
+            // is reachable, which it is for this call; it is only read here.
+            let bytes = unsafe { std::slice::from_raw_parts(address, capacity) };
+            Ok(Some(HostConfig::decode(bytes)))
+        });
+        match config {
+            Some(Ok(config)) => {
+                host.config.set(config);
+                host.configured.set(true);
+                if let Some(window) = platform_state().and_then(|state| front_window(&state, &host))
+                {
+                    window.config_changed(&config);
+                }
+            }
+            Some(Err(error)) => log::error!("nativeConfig: {error}"),
+            None => log::error!("nativeConfig: not a direct buffer"),
+        }
+    })
+}
+
+/// One Choreographer frame: GPUI lays out, paints and presents. Returns the control layer's
+/// batch, which arrives with M2; until then Kotlin always gets `null`.
+extern "system" fn native_frame<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    _frame_nanos: jlong,
+) -> jobject {
+    guard(|| {
+        if !on_ui_thread("nativeFrame") {
+            return std::ptr::null_mut();
+        }
+        let Some(host) = host::lookup(handle) else {
+            return std::ptr::null_mut();
+        };
+        host.frame_pending.set(false);
+        let Some(window) = platform_state().and_then(|state| front_window(&state, &host)) else {
+            host.set_high_frame_rate(false);
+            return std::ptr::null_mut();
+        };
+        if window.frame() {
+            host.request_frame();
+        } else {
+            host.set_high_frame_rate(window.input.is_touching());
+        }
+        std::ptr::null_mut()
+    })
+}
+
+/// A follow frame inside a native list's traversal (design 1.5); native lists arrive with M4.
+extern "system" fn native_follow<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    _handle: jlong,
+    _frame_nanos: jlong,
+) -> jobject {
+    std::ptr::null_mut()
+}
+
+/// The largest pointer batch read: a MotionEvent with many pointers and a long history.
+const MAX_POINTER_ENTRIES: usize = 512;
+
+thread_local! {
+    static POINTER_SCRATCH: RefCell<(Vec<f32>, Vec<i64>)> = const { RefCell::new((Vec::new(), Vec::new())) };
+}
+
+extern "system" fn native_touch<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    samples: JFloatArray<'local>,
+    count: jint,
+    meta: JLongArray<'local>,
+) {
+    guard(|| {
+        if !on_ui_thread("nativeTouch") {
+            return;
+        }
+        let Ok(count) = usize::try_from(count) else {
+            return;
+        };
+        if count == 0 || count > MAX_POINTER_ENTRIES {
+            return;
+        }
+        let Some(window) = host::lookup(handle)
+            .and_then(|host| platform_state().and_then(|state| front_window(&state, &host)))
+        else {
+            return;
+        };
+        POINTER_SCRATCH.with(|scratch| {
+            let mut scratch = scratch.borrow_mut();
+            let (floats, longs) = &mut *scratch;
+            floats.resize(count * 4, 0.0);
+            longs.resize(2 + count * 3, 0);
+            let read = with_env(&mut env, "nativeTouch", |env| {
+                samples.get_region(env, 0, floats)?;
+                meta.get_region(env, 0, longs)?;
+                Ok(true)
+            });
+            if read {
+                events::handle_pointer(&window, floats, longs, count);
+            }
+        });
+    })
+}
+
+extern "system" fn native_key<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    action: jint,
+    key_code: jint,
+    meta: jint,
+    unicode: jint,
+    repeat: jint,
+) -> jboolean {
+    guard(|| {
+        if !on_ui_thread("nativeKey") {
+            return false;
+        }
+        let Some(window) = host::lookup(handle)
+            .and_then(|host| platform_state().and_then(|state| front_window(&state, &host)))
+        else {
+            return false;
+        };
+        events::handle_key(&window, action == 0, key_code, meta, unicode as u32, repeat)
+    })
+}
+
+/// A hosted control's event (design 5.4); hosted controls arrive with M2.
+#[allow(clippy::too_many_arguments)]
+extern "system" fn native_event<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    _handle: jlong,
+    _key: jlong,
+    _instance: jint,
+    _channel: jint,
+    _kind: jint,
+    _long: jlong,
+    _double: f64,
+    _string: JString<'local>,
+) {
+}
+
+/// GPUI-drawn editors' input connection; it arrives with M4.
+extern "system" fn native_ime<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    _handle: jlong,
+    _op: jint,
+    _a: jint,
+    _b: jint,
+    _text: JString<'local>,
+) -> jobject {
+    std::ptr::null_mut()
+}
+
+extern "system" fn native_back<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+) {
+    guard(|| {
+        if !on_ui_thread("nativeBack") {
+            return;
+        }
+        if let Some(window) = host::lookup(handle)
+            .and_then(|host| platform_state().and_then(|state| front_window(&state, &host)))
+        {
+            window.back();
+        }
+    })
+}
+
+/// Lifecycle phases as `NativeGpuiActivity` numbers them.
+const STARTED: jint = 0;
+const RESUMED: jint = 1;
+const PAUSED: jint = 2;
+const STOPPED: jint = 3;
+const TRIM_MEMORY: jint = 4;
+const FINISHING: jint = 5;
+
+extern "system" fn native_lifecycle<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    phase: jint,
+) {
+    guard(|| {
+        if !on_ui_thread("nativeLifecycle") {
+            return;
+        }
+        let (Some(host), Some(state)) = (host::lookup(handle), platform_state()) else {
+            return;
+        };
+        let is_current = state
+            .host()
+            .is_some_and(|current| Rc::ptr_eq(&current, &host));
+        if !is_current {
+            return;
+        }
+        match phase {
+            STARTED => state.lifecycle_changed(AppLifecyclePhase::Foreground),
+            RESUMED => state.lifecycle_changed(AppLifecyclePhase::Active),
+            PAUSED => state.lifecycle_changed(AppLifecyclePhase::Inactive),
+            STOPPED => {
+                host.set_high_frame_rate(false);
+                state.lifecycle_changed(AppLifecyclePhase::Background);
+            }
+            TRIM_MEMORY => state.memory_warning(),
+            FINISHING => {
+                for window in state.live_windows() {
+                    window.activity_finished();
+                }
+            }
+            other => log::warn!("unknown lifecycle phase {other}"),
+        }
+    })
+}
+
+extern "system" fn native_release<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+) {
+    guard(|| {
+        if !on_ui_thread("nativeRelease") {
+            return;
+        }
+        let Some(host) = host::release(handle) else {
+            return;
+        };
+        if let Some(state) = platform_state() {
+            state.detach_host(&host);
+        }
+        host.surface.borrow_mut().take();
+    })
+}

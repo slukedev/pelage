@@ -62,6 +62,10 @@ objc2-foundation = "0.3.2"
 objc2-quartz-core = "0.3.2"
 objc2-ui-kit = "0.3.2"
 
+[target.'cfg(target_os = "android")'.dependencies]
+# The realizer's hooks into the GPUI window and the JNI entry `android_main!` writes.
+gpui_android = { path = "crates/gpui-android" }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # Without x11 and wayland gpui_linux has no windowing backend: named here so apps get both.
 gpui_linux = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232", features = ["x11", "wayland"] }

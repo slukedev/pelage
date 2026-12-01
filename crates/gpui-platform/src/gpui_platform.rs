@@ -75,6 +75,11 @@ pub fn current_platform(headless: bool) -> Rc<dyn Platform> {
         Rc::new(gpui_ios::IosPlatform::new(headless))
     }
 
+    #[cfg(target_os = "android")]
+    {
+        Rc::new(gpui_android::AndroidPlatform::new(headless))
+    }
+
     #[cfg(target_os = "windows")]
     {
         Rc::new(

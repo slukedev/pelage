@@ -1,0 +1,33 @@
+Return the gpui_android platform on Android
+
+This change applies to crates/gpui_platform/src/gpui_platform.rs of
+zed-industries/zed 90d8514059561f0e44af0a32e84e1c329cef3232, after
+0001-ios-platform.patch.
+
+What it does:
+- `current_platform` returns `gpui_android::AndroidPlatform::new(headless)`
+  when the target OS is Android. Upstream has no Android branch, so
+  `application()` had no platform to build there.
+- `Cargo.toml` (not in this file) adds `gpui_android` as an Android-only
+  dependency, by path to crates/gpui-android.
+
+`current_headless_renderer` keeps returning `Ok(None)` on Android through its
+existing `not(any(macos, linux))` arm.
+
+Re-apply on a roll: git apply --3way patches/0002-android-platform.patch
+---
+diff --git a/src/gpui_platform.rs b/src/gpui_platform.rs
+--- a/src/gpui_platform.rs
++++ b/src/gpui_platform.rs
+@@ -75,6 +75,11 @@ pub fn current_platform(headless: bool) -> Rc<dyn Platform> {
+         Rc::new(gpui_ios::IosPlatform::new(headless))
+     }
+ 
++    #[cfg(target_os = "android")]
++    {
++        Rc::new(gpui_android::AndroidPlatform::new(headless))
++    }
++
+     #[cfg(target_os = "windows")]
+     {
+         Rc::new(

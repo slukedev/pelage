@@ -1,0 +1,31 @@
+[package]
+name = "gpui_android"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "Android platform for GPUI: a SurfaceView swapchain, the main ALooper, Choreographer frames, touch, keys and insets"
+
+[lints.clippy]
+type_complexity = "allow"
+
+[lib]
+path = "src/gpui_android.rs"
+
+[dependencies]
+gpui = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.15.1"
+anyhow = "1.0.86"
+collections = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232" }
+futures = "0.3.34"
+gpui_wgpu = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232" }
+jni = "0.22.4"
+libc = "0.2"
+log = { version = "0.4", default-features = false, features = ["std"] }
+memmap2 = "0.9"
+ndk = { version = "0.9.0", default-features = false, features = ["rwh_06"] }
+parking_lot = "0.12.1"
+raw-window-handle = "0.6.2"
+uuid = "1.1"

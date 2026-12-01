@@ -33,6 +33,9 @@ gpui_macos = { git = "https://github.com/zed-industries/zed", rev = "90d85140595
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui_ios = { path = "../gpui-ios" }
 
+[target.'cfg(target_os = "android")'.dependencies]
+gpui_android = { path = "../gpui-android" }
+
 [target.'cfg(target_os = "windows")'.dependencies]
 gpui_windows = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232" }
 gpui = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232", features = ["windows-manifest"] }
