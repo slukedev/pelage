@@ -59,6 +59,7 @@ impl Controls {
         )
     }
 
+    /// Each target sits in a row of its own, so its reporter is as wide as the control.
     fn basics(&mut self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let checkbox_expect = if self.sync { "off" } else { "on" };
         let next_segment = (self.segment + 1) % SEGMENTS.len();
@@ -78,41 +79,45 @@ impl Controls {
                         })),
                 )),
             )
-            .child(target(
-                2,
-                "tap",
-                format!("smoke: checkbox Sync photos is {checkbox_expect}"),
-                |b| b.center(),
-                native_checkbox("sync", self.sync)
-                    .title("Sync photos")
-                    .on_change(cx.listener(|this, state: &CheckState, _, cx| {
-                        this.sync = *state == CheckState::On;
-                        log::info!(
-                            "smoke: checkbox Sync photos is {}",
-                            if this.sync { "on" } else { "off" }
-                        );
-                        cx.notify();
-                    })),
-            ))
-            .child(target(
-                3,
-                "tap",
-                format!("smoke: segment {next_segment} picked"),
-                move |b| {
-                    let width = f32::from(b.size.width) / SEGMENTS.len() as f32;
-                    gpui::point(
-                        b.left() + px(width * (next_segment as f32 + 0.5)),
-                        b.center().y,
-                    )
-                },
-                native_segmented("range", self.segment)
-                    .segments(SEGMENTS)
-                    .on_change(cx.listener(|this, index: &usize, _, cx| {
-                        this.segment = *index;
-                        log::info!("smoke: segment {index} picked");
-                        cx.notify();
-                    })),
-            ))
+            .child(
+                div().flex().child(target(
+                    2,
+                    "tap",
+                    format!("smoke: checkbox Sync photos is {checkbox_expect}"),
+                    |b| b.center(),
+                    native_checkbox("sync", self.sync)
+                        .title("Sync photos")
+                        .on_change(cx.listener(|this, state: &CheckState, _, cx| {
+                            this.sync = *state == CheckState::On;
+                            log::info!(
+                                "smoke: checkbox Sync photos is {}",
+                                if this.sync { "on" } else { "off" }
+                            );
+                            cx.notify();
+                        })),
+                )),
+            )
+            .child(
+                div().flex().child(target(
+                    3,
+                    "tap",
+                    format!("smoke: segment {next_segment} picked"),
+                    move |b| {
+                        let width = f32::from(b.size.width) / SEGMENTS.len() as f32;
+                        gpui::point(
+                            b.left() + px(width * (next_segment as f32 + 0.5)),
+                            b.center().y,
+                        )
+                    },
+                    native_segmented("range", self.segment)
+                        .segments(SEGMENTS)
+                        .on_change(cx.listener(|this, index: &usize, _, cx| {
+                            this.segment = *index;
+                            log::info!("smoke: segment {index} picked");
+                            cx.notify();
+                        })),
+                )),
+            )
             .child(target(
                 4,
                 "type:hello",
