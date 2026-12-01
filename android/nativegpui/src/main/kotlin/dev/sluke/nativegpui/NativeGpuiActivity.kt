@@ -1,0 +1,295 @@
+package dev.sluke.nativegpui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ComponentCallbacks2
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.os.Build
+import android.os.Bundle
+import android.os.PersistableBundle
+import android.system.Os
+import android.util.Log
+import android.view.ViewConfiguration
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.enableEdgeToEdge
+import androidx.annotation.Keep
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsAnimationCompat
+import androidx.core.view.WindowInsetsCompat
+import dev.sluke.nativegpui.bridge.ConfigWriter
+import dev.sluke.nativegpui.bridge.NativeBridge
+import dev.sluke.nativegpui.host.ControlLayer
+import dev.sluke.nativegpui.host.FrameDriver
+import dev.sluke.nativegpui.links.Links
+import dev.sluke.nativegpui.surface.GpuiSurfaceView
+
+/**
+ * The one activity a NativeGPUI app runs in. It loads the app's library (named by the
+ * `dev.sluke.nativegpui.lib_name` meta-data), draws GPUI edge to edge on a SurfaceView, and
+ * reports insets, configuration and lifecycle to it. Declare every `configChanges` value in the
+ * manifest: rotation, resizing and night mode are handled in place, never by recreation.
+ */
+open class NativeGpuiActivity : ComponentActivity() {
+    private var handle = 0L
+    private lateinit var root: NativeGpuiLayout
+    private lateinit var surfaceView: GpuiSurfaceView
+    private lateinit var frameDriver: FrameDriver
+    private val config = ConfigWriter()
+    private var insets = WindowInsetsCompat.CONSUMED
+
+    private val backCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            if (handle != 0L) NativeBridge.nativeBack(handle)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        window.isNavigationBarContrastEnforced = false
+        applyDebugEnvironment()
+        if (!loadLibrary()) {
+            finish()
+            return
+        }
+        handle = NativeBridge.nativeInit(this, NativeBridge.PROTOCOL_VERSION)
+        if (handle == 0L) {
+            Log.e(TAG, "the native library refused this activity; see the gpui log")
+            finish()
+            return
+        }
+
+        frameDriver = FrameDriver { frameNanos ->
+            if (handle != 0L) NativeBridge.nativeFrame(handle, frameNanos)
+        }
+        root = NativeGpuiLayout(this)
+        surfaceView = GpuiSurfaceView(this) { handle }
+        root.addView(surfaceView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        root.addView(ControlLayer(this), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        setContentView(root)
+        surfaceView.requestFocus()
+
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, windowInsets ->
+            insets = windowInsets
+            pushConfig()
+            windowInsets
+        }
+        ViewCompat.setWindowInsetsAnimationCallback(
+            root,
+            object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                override fun onProgress(
+                    windowInsets: WindowInsetsCompat,
+                    running: List<WindowInsetsAnimationCompat>,
+                ): WindowInsetsCompat {
+                    insets = windowInsets
+                    pushConfig()
+                    return windowInsets
+                }
+            },
+        )
+        onBackPressedDispatcher.addCallback(this, backCallback)
+        followAppearance()
+        pushConfig()
+        NativeBridge.nativeStart(handle)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (handle == 0L) return
+        followAppearance()
+        pushConfig()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        lifecycle(NativeBridge.STARTED)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        lifecycle(NativeBridge.RESUMED)
+    }
+
+    override fun onPause() {
+        lifecycle(NativeBridge.PAUSED)
+        super.onPause()
+    }
+
+    override fun onStop() {
+        lifecycle(NativeBridge.STOPPED)
+        super.onStop()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        @Suppress("DEPRECATION")
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) lifecycle(NativeBridge.TRIM_MEMORY)
+    }
+
+    override fun onDestroy() {
+        if (handle != 0L) {
+            if (isFinishing) lifecycle(NativeBridge.FINISHING)
+            frameDriver.release()
+            NativeBridge.nativeRelease(handle)
+            handle = 0L
+        }
+        super.onDestroy()
+    }
+
+    private fun lifecycle(phase: Int) {
+        if (handle != 0L) NativeBridge.nativeLifecycle(handle, phase)
+    }
+
+    /** Status and navigation bar icons follow the appearance GPUI draws in. */
+    private fun followAppearance() {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        val light = !isNight()
+        controller.isAppearanceLightStatusBars = light
+        controller.isAppearanceLightNavigationBars = light
+    }
+
+    private fun isNight(): Boolean =
+        resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+            Configuration.UI_MODE_NIGHT_YES
+
+    private fun pushConfig() {
+        if (handle == 0L) return
+        val metrics = resources.displayMetrics
+        val viewConfig = ViewConfiguration.get(this)
+        val bounds = windowManager.currentWindowMetrics.bounds
+        val bars = insets.getInsets(
+            WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+        )
+        val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+        val display = display
+        val mode = display?.mode
+        config.apply {
+            density = metrics.density
+            fontScale = resources.configuration.fontScale
+            widthPx = bounds.width()
+            heightPx = bounds.height()
+            safeArea[0] = bars.top.toFloat()
+            safeArea[1] = bars.right.toFloat()
+            safeArea[2] = bars.bottom.toFloat()
+            safeArea[3] = bars.left.toFloat()
+            this.ime[0] = ime.top.toFloat()
+            this.ime[1] = ime.right.toFloat()
+            this.ime[2] = ime.bottom.toFloat()
+            this.ime[3] = ime.left.toFloat()
+            night = isNight()
+            refreshHz = display?.refreshRate ?: 60f
+            maxRefreshHz = display?.supportedModes
+                ?.filter { mode == null || (it.physicalWidth == mode.physicalWidth && it.physicalHeight == mode.physicalHeight) }
+                ?.maxOfOrNull { it.refreshRate } ?: refreshHz
+            touchSlopPx = viewConfig.scaledTouchSlop.toFloat()
+            doubleTapMs = ViewConfiguration.getDoubleTapTimeout()
+            longPressMs = ViewConfiguration.getLongPressTimeout()
+            minFlingPxPerS = viewConfig.scaledMinimumFlingVelocity.toFloat()
+            scrollFriction = ViewConfiguration.getScrollFriction()
+            xdpi = metrics.xdpi
+            sdkInt = Build.VERSION.SDK_INT
+        }
+        NativeBridge.nativeConfig(handle, config.write())
+    }
+
+    private fun loadLibrary(): Boolean {
+        val name = libraryName()
+        if (name == null || !LIBRARY_NAME.matches(name)) {
+            Log.e(TAG, "set the activity's $LIB_NAME_META meta-data to the app's library name")
+            return false
+        }
+        return try {
+            System.loadLibrary(name)
+            true
+        } catch (error: UnsatisfiedLinkError) {
+            Log.e(TAG, "could not load lib$name.so", error)
+            false
+        }
+    }
+
+    private fun libraryName(): String? {
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.getActivityInfo(
+                componentName,
+                PackageManager.ComponentInfoFlags.of(PackageManager.GET_META_DATA.toLong()),
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getActivityInfo(componentName, PackageManager.GET_META_DATA)
+        }
+        return info.metaData?.getString(LIB_NAME_META)
+    }
+
+    /**
+     * Debuggable builds only: string extras named `NG_*` on the launch intent become environment
+     * variables before the library loads (`adb shell am start ... --es NG_GALLERY_PAGE Dialogs`).
+     * Release builds ignore them, so no other app can steer this one through its launcher.
+     */
+    private fun applyDebugEnvironment() {
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return
+        val extras = intent?.extras ?: return
+        for (key in extras.keySet()) {
+            if (!ENV_NAME.matches(key)) continue
+            val value = extras.getString(key) ?: continue
+            Os.setenv(key, value, true)
+        }
+    }
+
+    @Keep
+    fun requestFrame() {
+        if (handle != 0L) frameDriver.request()
+    }
+
+    @Keep
+    fun setHighFrameRate(high: Boolean) {
+        if (handle != 0L) surfaceView.setHighFrameRate(high, config.maxRefreshHz)
+    }
+
+    @Keep
+    fun setBackEnabled(enabled: Boolean) {
+        backCallback.isEnabled = enabled
+    }
+
+    @Keep
+    fun readClipboard(): String? {
+        val clipboard = getSystemService(ClipboardManager::class.java) ?: return null
+        val clip = clipboard.primaryClip ?: return null
+        if (clip.itemCount == 0) return null
+        return clip.getItemAt(0).coerceToText(this)?.toString()
+    }
+
+    @Keep
+    fun writeClipboard(text: String, sensitive: Boolean) {
+        val clipboard = getSystemService(ClipboardManager::class.java) ?: return
+        val clip = ClipData.newPlainText("", text)
+        if (sensitive) {
+            clip.description.extras = PersistableBundle().apply {
+                putBoolean(EXTRA_IS_SENSITIVE, true)
+            }
+        }
+        clipboard.setPrimaryClip(clip)
+    }
+
+    @Keep
+    fun openUrl(url: String, scheme: String): Boolean = Links.open(this, url, scheme)
+
+    @Keep
+    fun finishTask() {
+        finishAndRemoveTask()
+    }
+
+    private companion object {
+        const val TAG = "nativegpui"
+        const val LIB_NAME_META = "dev.sluke.nativegpui.lib_name"
+        // ClipDescription.EXTRA_IS_SENSITIVE (API 33); earlier releases ignore the key.
+        const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
+        val LIBRARY_NAME = Regex("[A-Za-z0-9_]{1,64}")
+        val ENV_NAME = Regex("NG_[A-Z0-9_]{1,64}")
+    }
+}
