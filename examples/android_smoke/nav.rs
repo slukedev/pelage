@@ -150,6 +150,7 @@ impl Render for NavSmoke {
             self.install(window, cx);
         }
         let palette = Palette::new(window.appearance());
+
         let metrics = cx
             .try_global::<SidebarMetrics>()
             .copied()
@@ -225,30 +226,54 @@ impl Render for NavSmoke {
                         .child(report("field", false)),
                 )
                 .child(
-                    div().flex_1().min_h_0().child(
-                        native_scroll("nav-messages", &self.scroll).child(
-                            // Padding, not a margin: the scroll extent counts it.
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(8.))
-                                .pb(metrics.bottom + px(16.))
-                                .children((1..=24).map(|n| {
-                                    div()
-                                        .h(px(56.))
-                                        .px(px(16.))
-                                        .flex()
-                                        .items_center()
-                                        .rounded(px(12.))
-                                        .bg(palette.container)
-                                        .child(format!("Message {n}"))
-                                })),
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(offset_log(&self.scroll))
+                        .child(
+                            native_scroll("nav-messages", &self.scroll).child(
+                                // Padding, not a margin: the scroll extent counts it.
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(8.))
+                                    .pb(metrics.bottom + px(16.))
+                                    .children((1..=24).map(|n| {
+                                        div()
+                                            .h(px(56.))
+                                            .px(px(16.))
+                                            .flex()
+                                            .items_center()
+                                            .rounded(px(12.))
+                                            .bg(palette.container)
+                                            .child(format!("Message {n}"))
+                                    })),
+                            ),
                         ),
-                    ),
                 ),
         )
         .title("Smoke")
     }
+}
+
+/// Logs the messages' scroll offset, in 8 px steps, whenever it changes, so the smoke can tell a
+/// fling moved them.
+fn offset_log(scroll: &ScrollHandle) -> impl IntoElement {
+    let scroll = scroll.clone();
+    canvas(
+        |_, _, _| {},
+        move |_, _, _, _| {
+            thread_local! {
+                static LAST: Cell<i32> = const { Cell::new(0) };
+            }
+            let offset = (f32::from(scroll.offset().y) / 8.).round() as i32 * 8;
+            if LAST.replace(offset) != offset {
+                log::info!("smoke: nav messages offset {offset}");
+            }
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 /// Logs where `what` is on screen, in pixels, once per change, so the smoke script can touch it.

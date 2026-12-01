@@ -137,7 +137,7 @@ tap_label() {
 "${adb[@]}" logcat -v brief -s gpui:I nativegpui:D >"$applog" 2>/dev/null &
 logger=$!
 "${adb[@]}" shell am start -W -S -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
-  -n "$activity" --es NG_SMOKE_PAGE nav >/dev/null
+  -n "$activity" --es NG_SMOKE_PAGE nav --es NG_TRACE_TOUCH 1 >/dev/null
 pid=$("${adb[@]}" shell pidof "$package" | tr -d '\r' || true)
 [[ $pid =~ ^[0-9]+$ ]] || { printf 'nav: %s is not running after launch\n' "$package" >&2; exit 1; }
 sleep 6
@@ -269,16 +269,17 @@ else
 fi
 
 step 'dismiss the keyboard, then fling the messages'
+seen['smoke: nav messages offset']=$(count 'smoke: nav messages offset')
 "${adb[@]}" shell input keyevent KEYCODE_BACK
 sleep 1.5
 shot dismissed-light
 "${adb[@]}" shell input swipe "$((width / 2))" "$((height * 17 / 20))" "$((width / 2))" "$((height * 11 / 20))" 120
 sleep 2
 shot flung-light
-if cmp -s "$out/android-nav-dismissed-light.png" "$out/android-nav-flung-light.png"; then
-  miss 'the first fling after the keyboard went away did not scroll'
+if wait_for 'smoke: nav messages offset' 4; then
+  step "the first fling after the keyboard went away scrolled: $(lines | grep -oE 'messages offset -?[0-9]+' | tail -n 1)"
 else
-  step 'the first fling after the keyboard went away scrolled'
+  miss 'the first fling after the keyboard went away did not scroll'
 fi
 
 step 'dark'

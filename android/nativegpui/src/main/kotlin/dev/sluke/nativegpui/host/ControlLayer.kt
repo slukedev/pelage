@@ -76,6 +76,8 @@ class ControlLayer(
 
     init {
         isFocusable = false
+        // The controls' own semantics and GPUI's mirrored nodes are one tree here, in reading order.
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
 
     private fun follow(on: Boolean) {
