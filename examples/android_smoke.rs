@@ -4,7 +4,8 @@
 //! touch, the list flings with Android's own friction, and the switches move with their rows.
 //!
 //! Build and run on a device or emulator with `scripts/android/run.sh android_smoke`. It runs on
-//! the desktop too (`cargo run --example android_smoke`).
+//! the desktop too (`cargo run --example android_smoke`). `NG_SMOKE_PAGE=controls` shows every
+//! hosted control instead.
 
 use std::cell::Cell;
 
@@ -15,6 +16,9 @@ use gpui::{
     px, rgb,
 };
 use native_gpui::{native_root, native_scroll, native_switch};
+
+#[path = "android_smoke/controls.rs"]
+mod controls;
 
 const ROWS: usize = 40;
 
@@ -232,6 +236,7 @@ mod steps;
 /// `NG_SMOKE_PAGE` picks a page other slices' smokes add; without it, the switch list.
 fn launch(cx: &mut App) {
     match std::env::var("NG_SMOKE_PAGE").as_deref() {
+        Ok("controls") => return controls::open(cx),
         Ok("feedback") => return feedback::open(cx),
         Ok("form") => return form::open(cx),
         _ => {}

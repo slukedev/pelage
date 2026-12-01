@@ -340,7 +340,7 @@ jobs:
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           # One line: the runner starts a shell per line, and every page runs even when one fails.
-          script: s=0; scripts/android/smoke.sh "$SMOKE_EXAMPLE" emulator-5554 shots "$SMOKE_SECONDS" || s=1; NG_SMOKE_PAGE=feedback SMOKE_FLING=0 scripts/android/smoke.sh "$SMOKE_EXAMPLE" emulator-5554 shots "$SMOKE_SECONDS" || s=1; NG_SMOKE_PAGE=form scripts/android/smoke.sh "$SMOKE_EXAMPLE" emulator-5554 shots "$SMOKE_SECONDS" || s=1; exit $s
+          script: s=0; scripts/android/smoke.sh "$SMOKE_EXAMPLE" emulator-5554 shots "$SMOKE_SECONDS" || s=1; NG_SMOKE_PAGE=controls SMOKE_FLINGS=6 scripts/android/smoke.sh "$SMOKE_EXAMPLE" emulator-5554 shots "$SMOKE_SECONDS" || s=1; NG_SMOKE_PAGE=feedback SMOKE_FLING=0 scripts/android/smoke.sh "$SMOKE_EXAMPLE" emulator-5554 shots "$SMOKE_SECONDS" || s=1; NG_SMOKE_PAGE=form scripts/android/smoke.sh "$SMOKE_EXAMPLE" emulator-5554 shots "$SMOKE_SECONDS" || s=1; exit $s
       - name: Upload the Android smoke
         if: always() && hashFiles('shots/**') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -2,16 +2,20 @@
 # Launches an example on a device or emulator, screenshots it in light and dark and after a
 # fling, measures its CPU at rest, and fails if the app died, crashed or panicked. An example
 # that logs "smoke: tap <x> <y> expect <line>" (pixels) is tapped there once, and the run fails
-# unless it then logs <line>. Scripted steps run in order after it: "smoke: step <n> tap <x> <y>
-# expect <line>" taps a point, "smoke: step <n> text <label> expect <line>" taps whatever shows
-# <label> (found with UI Automator); each is screenshotted as -step<n>.png, and "-" expects
-# nothing. Dark mode is switched on while the app runs (-dark.png, whose status bar icons must
+# unless it then logs <line>.
+#
+# NG_SMOKE_PAGE=<page> is passed to the app as a launch extra and names the outputs
+# android-<example>-<page>-*. An example that logs "smoke: step <n> <tap|type:TEXT> <x> <y>
+# expect <line>" or "smoke: step <n> text <label> expect <line>" is driven through those steps
+# in order (type taps, then types TEXT; text taps whatever shows <label>, found with UI
+# Automator), each of which must log its <line> ("-" expects nothing) and is screenshotted as
+# -step<n>.png. SMOKE_FLINGS=<n> flings and screenshots n times (default 1); SMOKE_FLING=0 skips
+# the fling. Dark mode is switched on while the app runs (-dark.png, whose status bar icons must
 # turn light), then the app is launched again in dark (-dark-launch.png).
 #
-#   [NG_SMOKE_PAGE=<page>] scripts/android/smoke.sh <example> <serial> <out-dir> [seconds]
+#   scripts/android/smoke.sh <example> <serial> <out-dir> [seconds]
 #
-# NG_SMOKE_PAGE is passed to the app as a launch extra and names the outputs
-# android-<example>-<page>-*. Writes <out-dir>/android-<example>-{light,tapped,scrolled,dark}.png, <out-dir>/android-<example>.log
+# Writes <out-dir>/android-<example>-{light,tapped,scrolled,dark}.png, <out-dir>/android-<example>.log
 # (logcat for the whole run), <out-dir>/android-<example>-idle.txt and
 # <out-dir>/android-<example>-fling.txt (the window's frame stats over the fling). Builds an optimized
 # library for the emulator ABI through build.sh; set SMOKE_APK to install an APK built already.
@@ -25,11 +29,12 @@ out=$3
 seconds=${4:-6}
 [[ $example =~ ^[a-z0-9_]+$ ]] || { printf 'smoke: bad example name %s\n' "$example" >&2; exit 2; }
 [[ $seconds =~ ^[0-9]+$ ]] || { printf 'smoke: bad seconds %s\n' "$seconds" >&2; exit 2; }
+
 page=${NG_SMOKE_PAGE:-}
-[[ -z $page || $page =~ ^[a-z0-9_]+$ ]] || { printf 'smoke: bad page %s\n' "$page" >&2; exit 2; }
+[[ -z $page || $page =~ ^[a-z0-9_]+$ ]] || { printf 'smoke: bad page name %s\n' "$page" >&2; exit 2; }
+flings=${SMOKE_FLINGS:-1}
+[[ $flings =~ ^[1-9]$ ]] || { printf 'smoke: bad SMOKE_FLINGS %s\n' "$flings" >&2; exit 2; }
 name=$example${page:+-$page}
-launch_extras=()
-[[ -n $page ]] && launch_extras=(--es NG_SMOKE_PAGE "$page")
 
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=env.sh
@@ -114,12 +119,15 @@ ticks() {
   "${adb[@]}" shell cat "/proc/$pid/stat" | tr -d '\r' | sed 's/^.*) //' | awk '{ print $12 + $13 }'
 }
 
+extras=()
+[[ -n $page ]] && extras=(--es NG_SMOKE_PAGE "$page")
+
 printf 'smoke: installing %s\n' "$apk"
 "${adb[@]}" install -r -t "$apk" >/dev/null
 "${adb[@]}" shell cmd uimode night no >/dev/null
 "${adb[@]}" logcat -c
 launch() {
-  "${adb[@]}" shell am start -W -S -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$activity" "${launch_extras[@]}" >/dev/null
+  "${adb[@]}" shell am start -W -S -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$activity" "${extras[@]}" >/dev/null
 }
 
 # Whether the status bar's icons in a dark capture are light: icons drawn dark over the dark
@@ -155,19 +163,6 @@ for node in root.iter("node"):
 sys.exit(1)' "$dump" "$1"
 }
 
-# Waits up to fifteen seconds for the app to log <line> (not counting the step requests): the
-# CI emulator renders on the CPU and can take seconds over a frame.
-await_line() {
-  local _
-  for _ in $(seq 1 60); do
-    if "${adb[@]}" logcat -d -v brief | grep -vF ' expect ' | grep -qF "$1"; then
-      return 0
-    fi
-    sleep 0.25
-  done
-  return 1
-}
-
 launch
 pid=$("${adb[@]}" shell pidof "$package" | tr -d '\r' || true)
 [[ $pid =~ ^[0-9]+$ ]] || { printf 'smoke: %s is not running after launch\n' "$package" >&2; exit 1; }
@@ -183,6 +178,73 @@ sleep 5
 after=$(ticks)
 printf 'cpu ticks over 5 s at rest: %s\n' "$((after - before))" | tee "$idle"
 "${adb[@]}" shell dumpsys gfxinfo "$package" | sed -n '/Total frames rendered/,/Number Frame deadline missed/p' >>"$idle" || true
+
+# Waits up to fifteen seconds for the app to log <line> (not counting the step lines themselves):
+# the CI emulator renders on the CPU and can take seconds over a frame.
+logged() {
+  local _
+  for _ in $(seq 1 60); do
+    # Not grep -q: it stops reading early, and pipefail counts the writer's SIGPIPE as a miss.
+    if "${adb[@]}" logcat -d -v brief | grep -vE ' expect |smoke: step ' | grep -F -- "$1" >/dev/null; then
+      return 0
+    fi
+    sleep 0.25
+  done
+  return 1
+}
+
+# Scripted steps, each with the latest position the app reported for it.
+mapfile -t steps < <("${adb[@]}" logcat -d -v brief \
+  | grep -oE 'smoke: step [0-9]+ ([^ ]+ [0-9]+ [0-9]+|text .+) expect .+$' \
+  | tr -d '\r' | awk '{ last[$3] = $0 } END { for (n in last) print last[n] }' | sort -k3,3n)
+typed=0
+for step in "${steps[@]}"; do
+  read -r _ _ n action rest <<<"$step"
+  expect=${step##* expect }
+  if [[ $action == text ]]; then
+    label=${rest% expect *}
+    point=""
+    for _ in 1 2 3 4 5 6 7 8; do
+      point=$(find_text "$label" || true)
+      [[ -n $point ]] && break
+      sleep 0.5
+    done
+    if [[ -z $point ]]; then
+      printf 'smoke: step %s found nothing showing "%s"\n' "$n" "$label" >&2
+      fail=1
+      continue
+    fi
+    read -r x y <<<"$point"
+  else
+    read -r x y _ <<<"$rest"
+  fi
+  printf 'smoke: step %s: %s at %s,%s, expecting "%s"\n' "$n" "$action" "$x" "$y" "$expect"
+  "${adb[@]}" shell input tap "$x" "$y"
+  if [[ $action == type:* ]]; then
+    typed=1
+    sleep 1
+    "${adb[@]}" shell input text "${action#type:}"
+  fi
+  if [[ $expect == - ]]; then
+    sleep 1
+  elif logged "$expect"; then
+    printf 'smoke: step %s logged "%s"\n' "$n" "$expect"
+  else
+    printf 'smoke: step %s never logged "%s"\n' "$n" "$expect" >&2
+    fail=1
+  fi
+  sleep 1
+  shot "$out/android-$name-step$n.png" || fail=1
+done
+if (( ${#steps[@]} > 0 )); then
+  sleep 1
+  shot "$out/android-$name-tapped.png" || fail=1
+  if (( typed )); then
+    # The keyboard a typing step raised goes before the fling.
+    "${adb[@]}" shell input keyevent KEYCODE_BACK
+    sleep 1
+  fi
+fi
 
 # Tap the target the app reported, and wait for the line it promised.
 target=$("${adb[@]}" logcat -d -v brief | grep -oE 'smoke: tap [0-9]+ [0-9]+ expect .+$' | tail -n 1 || true)
@@ -209,51 +271,6 @@ if [[ -n $target ]]; then
   fi
 fi
 
-# Scripted steps, in order, until a page logs no more.
-step=1
-while :; do
-  request=""
-  for _ in $(seq 1 8); do
-    request=$("${adb[@]}" logcat -d -v brief | grep -oE "smoke: step $step (tap [0-9]+ [0-9]+|text .+) expect .+\$" | tail -n 1 || true)
-    [[ -n $request ]] && break
-    sleep 0.25
-  done
-  [[ -n $request ]] || break
-  request=${request%$'\r'}
-  expect=${request##* expect }
-  action=${request#smoke: step $step }
-  action=${action% expect *}
-  case $action in
-    tap\ *)
-      read -r _ x y <<<"$action"
-      ;;
-    text\ *)
-      label=${action#text }
-      point=""
-      for _ in 1 2 3 4 5 6; do
-        point=$(find_text "$label" || true)
-        [[ -n $point ]] && break
-        sleep 0.5
-      done
-      if [[ -z $point ]]; then
-        printf 'smoke: step %s found nothing showing "%s"\n' "$step" "$label" >&2
-        fail=1
-        break
-      fi
-      read -r x y <<<"$point"
-      ;;
-  esac
-  printf 'smoke: step %s taps %s,%s (%s), expecting "%s"\n' "$step" "$x" "$y" "$action" "$expect"
-  "${adb[@]}" shell input tap "$x" "$y"
-  if [[ $expect != - ]] && ! await_line "$expect"; then
-    printf 'smoke: step %s never logged "%s"\n' "$step" "$expect" >&2
-    fail=1
-  fi
-  sleep 1.2
-  shot "$out/android-$name-step$step.png" || fail=1
-  step=$((step + 1))
-done
-
 size=$("${adb[@]}" shell wm size | tr -d '\r' | sed -n 's/^Physical size: //p')
 width=${size%x*}
 height=${size#*x}
@@ -278,6 +295,11 @@ if [[ ${SMOKE_FLING:-1} == 1 && $width =~ ^[0-9]+$ && $height =~ ^[0-9]+$ ]]; th
       fail=1
     fi
   fi
+  for (( more = 2; more <= flings; more++ )); do
+    "${adb[@]}" shell input swipe "$x" "$((height * 3 / 4))" "$x" "$((height / 4))" 120
+    sleep 2
+    shot "$out/android-$name-scrolled-$more.png" || fail=1
+  done
 fi
 
 "${adb[@]}" shell cmd uimode night yes >/dev/null
@@ -293,7 +315,7 @@ if python3 -c 'import PIL' 2>/dev/null && ! light_icons "$out/android-$name-dark
   fail=1
 fi
 
-# The run so far is checked for panics below along with the relaunch.
+# The run so far is checked for panics below along with the relaunch in dark.
 first_pid=$pid
 "${adb[@]}" shell am force-stop "$package"
 launch
@@ -319,4 +341,4 @@ if (( fail )); then
   tail -n 60 <<<"$app_lines" >&2
   exit 1
 fi
-printf 'smoke: %s ran %s seconds and drew light, scrolled and dark frames\n' "$example" "$seconds"
+printf 'smoke: %s ran %s seconds and drew light, scrolled and dark frames\n' "$name" "$seconds"
