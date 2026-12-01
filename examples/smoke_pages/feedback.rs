@@ -49,13 +49,16 @@ impl Feedback {
         haptic(Haptic::Light, window, cx);
         let this = cx.entity().downgrade();
         show_toast(
-            Toast::new("Draft archived").action("Undo", move |_, cx| {
-                log::info!("smoke: snackbar undo");
-                let _ = this.update(cx, |this, cx| {
-                    this.last = "Draft restored".into();
-                    cx.notify();
-                });
-            }),
+            // Material keeps a snackbar with an action up for ten seconds.
+            Toast::new("Draft archived")
+                .timeout(Some(std::time::Duration::from_secs(10)))
+                .action("Undo", move |_, cx| {
+                    log::info!("smoke: snackbar undo");
+                    let _ = this.update(cx, |this, cx| {
+                        this.last = "Draft restored".into();
+                        cx.notify();
+                    });
+                }),
             window,
             cx,
         );

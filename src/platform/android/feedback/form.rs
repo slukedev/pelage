@@ -15,14 +15,16 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, Pixels, Point, Size, Style, Window, relative,
+    InspectorElementId, IntoElement, LayoutId, Pixels, Point, Size, Style, Window, px, relative,
 };
 
 use crate::controls::form::{Disclosure, FormRow, FormSection, NativeForm, RowKind};
 use crate::core::element::ComposedElement;
+use crate::core::sidebar::SidebarMetrics;
 use crate::core::value::{Layer, NativeHandler, NativeValue, ValueKind};
 use crate::platform::android::batch::{Kind, Prop};
 use crate::platform::android::host::{NativeHost, NodeRef};
+use crate::platform::android::root::has_top_bar;
 use crate::platform::android::rules::RowStyle;
 
 /// The channel an expander row reports its toggles on; values come on channel 0.
@@ -120,10 +122,32 @@ impl Element for FormList {
         let key = crate::core::value::element_key(id);
         let host = NativeHost::get(window, cx);
         // Up to the window's top, so a top app bar collapsing over the form can give it room.
-        let mask = window.content_mask().bounds;
-        let mask =
-            Bounds::from_corners(gpui::point(mask.left(), Pixels::ZERO), mask.bottom_right());
-        let form = host.place::<FormList>(key, Kind::Form, Layer::Above, bounds, mask);
+        // Right under a top app bar, the form's node reaches up to the window's top: the bar
+        // collapses over the list as it scrolls, and the list grows into the room it gives up.
+        let top = cx
+            .try_global::<SidebarMetrics>()
+            .map_or(Pixels::ZERO, |metrics| metrics.top);
+        let under_bar = has_top_bar() && (bounds.top() - top).abs() < px(1.);
+        let (frame, mask) = if under_bar {
+            let mask = window.content_mask().bounds;
+            (
+                Bounds::from_corners(
+                    gpui::point(bounds.left(), Pixels::ZERO),
+                    bounds.bottom_right(),
+                ),
+                Bounds::from_corners(gpui::point(mask.left(), Pixels::ZERO), mask.bottom_right()),
+            )
+        } else {
+            (bounds, window.content_mask().bounds)
+        };
+        let form = host.place::<FormList>(key, Kind::Form, Layer::Above, frame, mask);
+        host.props(form, |props| {
+            props.opt(
+                Prop::Value,
+                under_bar.then(|| f64::from(f32::from(bounds.top()))),
+                |p, prop, inset| p.f64(prop, inset),
+            );
+        });
         let mut controls = laid.drain(..);
         let sections = std::mem::take(&mut self.sections);
         for (index, section) in sections.into_iter().enumerate() {

@@ -155,10 +155,11 @@ for node in root.iter("node"):
 sys.exit(1)' "$dump" "$1"
 }
 
-# Waits up to five seconds for the app to log <line> (not counting the step requests).
+# Waits up to fifteen seconds for the app to log <line> (not counting the step requests): the
+# CI emulator renders on the CPU and can take seconds over a frame.
 await_line() {
   local _
-  for _ in $(seq 1 20); do
+  for _ in $(seq 1 60); do
     if "${adb[@]}" logcat -d -v brief | grep -vF ' expect ' | grep -qF "$1"; then
       return 0
     fi
@@ -191,7 +192,7 @@ if [[ -n $target ]]; then
   printf 'smoke: tapping %s,%s, expecting "%s"\n' "$tap_x" "$tap_y" "$expect"
   "${adb[@]}" shell input tap "$tap_x" "$tap_y"
   seen=0
-  for _ in $(seq 1 20); do
+  for _ in $(seq 1 60); do
     if "${adb[@]}" logcat -d -v brief | grep -vF ' expect ' | grep -qF "$expect"; then
       seen=1
       break

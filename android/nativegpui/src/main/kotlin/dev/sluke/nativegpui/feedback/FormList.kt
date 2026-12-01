@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -101,14 +102,19 @@ private fun ordered(node: ControlNode): List<ControlNode> =
 @Composable
 internal fun FormListControl(node: ControlNode, host: ControlHost, modifier: Modifier) {
     val sections = ordered(node).filter { it.kind == Kind.FORM_SECTION }
-    val underBar = TopBars.shown(host)
+    // The form's frame then starts at the window's top, its list `VALUE` dp below that.
+    val inset = node.props[Prop.VALUE] as? Double
+    val underBar = inset != null && TopBars.shown(host)
     val bar = TopBars.state(host)
     val behavior = TopBars.behavior(host)
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Box(modifier) {
         LazyColumn(
             modifier = Modifier
-                .growUnder(if (underBar) -bar.heightOffset else 0f)
+                .below(
+                    with(LocalDensity.current) { (inset ?: 0.0).toFloat().dp.toPx() },
+                    if (underBar) -bar.heightOffset else 0f,
+                )
                 .background(MaterialTheme.colorScheme.surfaceContainer)
                 .then(if (underBar) Modifier.nestedScroll(behavior.nestedScrollConnection) else Modifier),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottom + 24.dp),
@@ -118,13 +124,15 @@ internal fun FormListControl(node: ControlNode, host: ControlHost, modifier: Mod
     }
 }
 
-/** Moves the list up by [rise] px of the parent's frame and makes it that much taller. */
-private fun Modifier.growUnder(rise: Float): Modifier = layout { measurable, constraints ->
-    val extra = rise.roundToInt().coerceAtLeast(0)
-    val placeable = measurable.measure(
-        constraints.copy(minHeight = constraints.minHeight + extra, maxHeight = constraints.maxHeight + extra),
-    )
-    layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(0, -extra) }
+/**
+ * Places the list [inset] px down the frame, raised by the [rise] px a collapsing top app bar
+ * gave up, and as tall as the rest of the frame.
+ */
+private fun Modifier.below(inset: Float, rise: Float): Modifier = layout { measurable, constraints ->
+    val top = (inset - rise.coerceAtLeast(0f)).roundToInt().coerceIn(0, constraints.maxHeight)
+    val height = constraints.maxHeight - top
+    val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+    layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(0, top) }
 }
 
 private fun LazyListScope.section(section: ControlNode, host: ControlHost) {

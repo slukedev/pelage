@@ -69,6 +69,7 @@ impl NativeRoot {
     fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         window.paint_quad(gpui::fill(bounds, tokens::window_background()));
         SCROLLED.set(0.);
+        TOP_BAR.set(self.title.is_some());
         self.child.paint(window, cx);
         let bar = self.title.as_ref().map(|title| top_bar(title, window, cx));
         alert::paint(window, cx);
@@ -89,6 +90,13 @@ thread_local! {
     /// How far GPUI's scroll areas are scrolled this frame, in dp: the top bar tints when
     /// anything is.
     static SCROLLED: Cell<f32> = const { Cell::new(0.) };
+    /// Whether the root painting now shows a top app bar.
+    static TOP_BAR: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether content is being painted under a top app bar.
+pub(crate) fn has_top_bar() -> bool {
+    TOP_BAR.get()
 }
 
 /// A GPUI scroll area under the root is scrolled `by` dp from its top.
