@@ -319,6 +319,7 @@ jobs:
       - name: Build the smoke APK
         id: apk
         run: |
+          scripts/android/align16k.sh --self-test
           apk=$(scripts/android/build.sh "$SMOKE_EXAMPLE" --release --abi arm64-v8a --abi x86_64)
           printf 'apk=%s\n' "$apk" >>"$GITHUB_OUTPUT"
       - name: Pillow for the smoke's capture checks

@@ -140,6 +140,7 @@ kotlin_checks() {
 }
 
 android() {
+  step 'Android 16 KB alignment check' scripts/android/align16k.sh --self-test
   if ! has_android_targets || [[ ! -d ${ANDROID_NDK_HOME:-} ]]; then
     printf '\n== Android skipped: run `rustup target add %s` and set ANDROID_NDK_HOME to NDK r30 to check it\n' \
       "${android_targets[*]}"
