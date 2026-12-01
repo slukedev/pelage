@@ -770,7 +770,11 @@ fn kotlin_mirrors_the_button_kinds() {
         ("PUSH_DISCLOSURE", PushDisclosure),
         ("HELP", Help),
     ] {
-        let line = format!("const val {name} = {}\n", kind as i32);
-        assert!(kotlin.contains(&line), "Support.kt lacks `{}`", line.trim());
+        // Line by line: a Windows checkout ends lines with CRLF.
+        let line = format!("const val {name} = {}", kind as i32);
+        assert!(
+            kotlin.lines().any(|l| l.trim() == line),
+            "Support.kt lacks `{line}`"
+        );
     }
 }
