@@ -69,6 +69,31 @@ impl NativeWindow {
         self.open()?.host()?.activity.measure(kind, props)
     }
 
+    /// An accessibility service came or went; GPUI builds its tree only while one is on.
+    pub fn set_a11y_active(&self, active: bool) {
+        if let Some(window) = self.open() {
+            window.a11y.set_active(active);
+            window.force_full_frame();
+        }
+    }
+
+    /// A service asked for `action` on GPUI's node `id`, with an optional text argument.
+    pub fn a11y_action(&self, id: u64, action: gpui::accesskit::Action, value: Option<String>) {
+        if let Some(window) = self.open() {
+            window.a11y.action(id, action, value);
+            window.request_frame();
+        }
+    }
+
+    /// GPUI's tree in reading order, once per change, for the realizer's mirror.
+    pub fn take_a11y_mirror(&self) -> Option<Vec<super::accessibility::MirrorNode>> {
+        let window = self.open()?;
+        if !window.a11y.is_active() {
+            return window.a11y.take_mirror(window.scale()).map(|_| Vec::new());
+        }
+        window.a11y.take_mirror(window.scale())
+    }
+
     /// Asks for a Choreographer frame, as GPUI's own invalidation does.
     pub fn request_frame(&self) {
         if let Some(window) = self.open() {

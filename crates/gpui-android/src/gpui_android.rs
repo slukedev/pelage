@@ -25,4 +25,6 @@ pub use url::{DEFAULT_SCHEMES, allowed_scheme};
 mod android;
 
 #[cfg(target_os = "android")]
-pub use android::{AndroidPlatform, ControlLayer, NativeWindow, on_load, open_url_allowing};
+pub use android::{
+    AndroidPlatform, ControlLayer, MirrorNode, NativeWindow, on_load, open_url_allowing,
+};

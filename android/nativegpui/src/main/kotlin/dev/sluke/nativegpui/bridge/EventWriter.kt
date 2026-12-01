@@ -141,6 +141,15 @@ class EventWriter(
         putString(argument, length)
     }
 
+    /** An action on a mirrored GPUI node, routed through the window's mirror node. */
+    fun a11yAction(node: Long, instance: Int, channel: Int, target: Long, action: Int, argument: CharSequence) {
+        val length = utf8Length(argument)
+        head(EventKind.A11Y_ACTION, node, instance, channel, 8 + 4 + 4 + length)
+        buf.putLong(target)
+        buf.putInt(action)
+        putString(argument, length)
+    }
+
     private fun head(kind: Int, node: Long, instance: Int, channel: Int, payload: Int) {
         require(channel in 0..0xffff) { "channel $channel" }
         ensure(1 + 8 + 4 + 2 + payload)

@@ -135,7 +135,7 @@ tap_label list Inbox && expect 'smoke: nav page inbox'
 sleep 1.5
 shot pushed-light
 ui page
-for label in Inbox Back 'Ada Lovelace' 'Search mail'; do
+for label in Inbox Back 'Message from Ada, long press for options' 'Search mail'; do
   labelled page "$label" || miss "the page has no \"$label\" in the accessibility tree"
 done
 

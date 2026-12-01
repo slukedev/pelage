@@ -103,6 +103,7 @@ pub(crate) struct WindowState {
     /// The direct `ByteBuffer` over the control layer's batch storage, and where that storage
     /// was when it was made: re-made only when the storage moves.
     batch_buffer: RefCell<Option<BatchBuffer>>,
+    pub(crate) a11y: super::accessibility::A11y,
 }
 
 pub(crate) struct BatchBuffer {
@@ -579,6 +580,7 @@ impl AndroidWindow {
             input: Default::default(),
             control_layer: RefCell::new(None),
             batch_buffer: RefCell::new(None),
+            a11y: Default::default(),
         });
         state.config_changed(&host.config.get());
         Ok(Self(state))
@@ -868,7 +870,13 @@ impl PlatformWindow for AndroidWindow {
         }
     }
 
-    // TODO(android-m4): accesskit on the surface view (design 3.6, stage 1), then the mirror.
-    // Until then GPUI's tree is never activated, so it costs nothing.
-    fn a11y_init(&self, _callbacks: gpui::A11yCallbacks) {}
+    /// GPUI's tree is built only while an accessibility service is on; the realizer mirrors it
+    /// into Compose's semantics beside the hosted controls.
+    fn a11y_init(&self, callbacks: gpui::A11yCallbacks) {
+        self.0.a11y.init(callbacks);
+    }
+
+    fn a11y_tree_update(&self, tree_update: gpui::accesskit::TreeUpdate) {
+        self.0.a11y.update(tree_update);
+    }
 }

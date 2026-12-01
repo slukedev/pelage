@@ -223,6 +223,8 @@ wire_enum! {
         Navigation = 40,
         /// The app's menu commands, as hardware keyboard shortcuts and Meta+/'s list.
         KeyCommands = 41,
+        /// Where accessibility comes and goes and the mirror's actions arrive; draws nothing.
+        A11yMirror = 42,
     }
 }
 

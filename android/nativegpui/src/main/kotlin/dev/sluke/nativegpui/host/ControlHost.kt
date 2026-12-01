@@ -15,6 +15,24 @@ import dev.sluke.nativegpui.bridge.Kind
 import dev.sluke.nativegpui.bridge.ScrollAxis
 import java.nio.ByteBuffer
 
+/** One entry of the accessibility mirror: a GPUI node (dp, window coordinates) or a hosted control. */
+sealed interface MirrorItem {
+    data class Node(
+        val id: Long,
+        val x: Float,
+        val y: Float,
+        val width: Float,
+        val height: Float,
+        val role: Int,
+        val states: Int,
+        val actions: Int,
+        val name: String,
+        val value: String,
+    ) : MirrorItem
+
+    data class Control(val id: Long) : MirrorItem
+}
+
 /**
  * A window's hosted controls: applies each frame batch to the snapshot-state node tree the
  * [ControlLayer] composes, and sends the controls' events back. Main thread only.
@@ -35,6 +53,21 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
 
     /** What the sidebar's list and the page's bar agree on. */
     val navigationUi = dev.sluke.nativegpui.navigation.NavigationUi()
+
+    /** Where accessibility comes and goes; GPUI builds its tree only while a service is on. */
+    private var mirrorNode: ControlNode? = null
+    private var mirrorWanted = false
+
+    /** GPUI's accessibility nodes with the hosted controls among them, in reading order. */
+    var mirror by mutableStateOf<List<MirrorItem>>(emptyList())
+        private set
+
+    /** Each hosted control's place in [mirror]'s reading order. */
+    var mirrorOrder by mutableStateOf<Map<Long, Int>>(emptyMap())
+        private set
+
+    private var pendingMirror: MutableList<MirrorItem>? = null
+    private var pendingCount = 0
 
     /** The app's menu commands, offered as hardware keyboard shortcuts. */
     var keyCommands by mutableStateOf<ControlNode?>(null)
@@ -100,6 +133,21 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
         flush()
     }
 
+    /** An accessibility service is on (or went away); GPUI's tree is mirrored only while one is. */
+    fun setA11yActive(active: Boolean) {
+        mirrorWanted = active
+        val node = mirrorNode ?: return
+        events.bool(node.id, node.instance, MIRROR_ACTIVE, active)
+        flush()
+    }
+
+    /** [action] (an `A11yAction` bit) on GPUI's node [target], with [argument] for set-text. */
+    fun a11yAction(target: Long, action: Int, argument: CharSequence = "") {
+        val node = mirrorNode ?: return
+        events.a11yAction(node.id, node.instance, MIRROR_ACTION, target, action, argument)
+        flush()
+    }
+
     private fun flush() {
         val buffer = events.finish()
         try {
@@ -117,6 +165,10 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
         when (kind) {
             Kind.NAVIGATION -> navigation = node
             Kind.KEY_COMMANDS -> keyCommands = node
+            Kind.A11Y_MIRROR -> {
+                mirrorNode = node
+                if (mirrorWanted) setA11yActive(true)
+            }
         }
     }
 
@@ -130,6 +182,7 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
         nodes.remove(node.id)
         if (navigation === node) navigation = null
         if (keyCommands === node) keyCommands = null
+        if (mirrorNode === node) mirrorNode = null
         for (child in node.children) forget(child)
     }
 
@@ -225,8 +278,26 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
         regionCount++
     }
 
-    // The accessibility mirror arrives with M4.
-    override fun a11yBegin(count: Int) = Unit
+    override fun a11yBegin(count: Int) {
+        pendingCount = count
+        pendingMirror = ArrayList(count)
+        if (count == 0) endMirror()
+    }
+
+    private fun addMirror(item: MirrorItem) {
+        val pending = pendingMirror ?: return
+        pending += item
+        if (pending.size == pendingCount) endMirror()
+    }
+
+    private fun endMirror() {
+        val items = pendingMirror ?: return
+        pendingMirror = null
+        mirror = items
+        val order = HashMap<Long, Int>()
+        items.forEachIndexed { at, item -> if (item is MirrorItem.Control) order[item.id] = at }
+        mirrorOrder = order
+    }
 
     override fun a11yNode(
         id: Long,
@@ -239,14 +310,18 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
         actions: Int,
         name: String,
         value: String,
-    ) = Unit
+    ) = addMirror(MirrorItem.Node(id, x, y, width, height, role, states, actions, name, value))
 
-    override fun a11yControl(id: Long) = Unit
+    override fun a11yControl(id: Long) = addMirror(MirrorItem.Control(id))
 
     // Synchronized presentation arrives with M3; the swapchain path presents on its own.
     override fun present(mode: Int, token: Long) = Unit
 
     private companion object {
         const val TAG = "nativegpui"
+
+        /** The mirror node's event channels, as `a11y.rs` numbers them. */
+        const val MIRROR_ACTIVE = 0
+        const val MIRROR_ACTION = 1
     }
 }

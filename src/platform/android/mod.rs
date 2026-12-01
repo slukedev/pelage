@@ -3,6 +3,8 @@
 //! Kotlin's `ControlLayer` draws; [`host`] writes the frame's changes into the batch Kotlin
 //! applies in the same Choreographer frame GPUI draws in.
 
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) mod a11y;
 pub(crate) mod batch;
 #[cfg(target_os = "android")]
 mod context_menu;

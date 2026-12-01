@@ -482,6 +482,57 @@ impl Tree {
     pub(crate) fn instance_of(&self, id: u64) -> Option<u32> {
         self.nodes.get(&id).map(|node| node.instance)
     }
+
+    /// Every hosted control Kotlin shows, with its frame in window coordinates, for the
+    /// accessibility mirror's reading order.
+    pub(crate) fn control_frames(&self) -> Vec<(u64, Bounds<Pixels>)> {
+        self.nodes
+            .iter()
+            .filter(|(_, node)| node.announced && reads_as_control(node.kind))
+            .filter_map(|(id, node)| {
+                let mut frame = node.frame?;
+                let mut parent = node.parent;
+                while let Some(above) = parent.filter(|id| !is_root(*id)) {
+                    let holder = self.nodes.get(&above)?;
+                    frame.origin += holder.frame?.origin;
+                    parent = holder.parent;
+                }
+                Some((*id, frame))
+            })
+            .collect()
+    }
+
+    /// Replaces the accessibility mirror Kotlin shows.
+    pub(crate) fn write_a11y(&mut self, items: &[crate::platform::android::a11y::Item]) {
+        use crate::platform::android::a11y::Item;
+        let mut writer = self.writer().a11y();
+        for item in items {
+            match item {
+                Item::Node(entry) => {
+                    writer.node(
+                        entry.id,
+                        entry.bounds,
+                        entry.role,
+                        entry.states,
+                        entry.actions,
+                        &entry.name,
+                        &entry.value,
+                    );
+                }
+                Item::Control(id) => {
+                    writer.control(*id);
+                }
+            }
+        }
+    }
+}
+
+/// Kinds TalkBack reads as controls; clips and window nodes only hold or route.
+fn reads_as_control(kind: Kind) -> bool {
+    !matches!(
+        kind,
+        Kind::Clip | Kind::Navigation | Kind::KeyCommands | Kind::A11yMirror | Kind::ContextMenu
+    )
 }
 
 fn same_regions(a: &[ScrollRegion], b: &[ScrollRegion]) -> bool {
@@ -726,6 +777,7 @@ impl ComposeSurface {
 struct ControlLayer {
     shared: Rc<Shared>,
     cx: gpui::AsyncWindowContext,
+    native: Option<gpui_android::NativeWindow>,
 }
 
 #[cfg(target_os = "android")]
@@ -734,6 +786,19 @@ impl gpui_android::ControlLayer for ControlLayer {
         let Ok(mut tree) = self.shared.tree.try_borrow_mut() else {
             return;
         };
+        if let Some(mirror) = self
+            .native
+            .as_ref()
+            .and_then(|native| native.take_a11y_mirror())
+        {
+            use crate::platform::android::a11y;
+            let entries = mirror
+                .iter()
+                .map(|node| a11y::entry(node.id, node.bounds, &node.node, node.focused))
+                .collect();
+            let items = a11y::interleave(entries, tree.control_frames());
+            tree.write_a11y(&items);
+        }
         if let Some((bytes, capacity)) = tree.take_batch() {
             out(bytes, capacity);
         }
@@ -775,6 +840,7 @@ impl Surface for ComposeSurface {
             native.set_control_layer(Some(Rc::new(ControlLayer {
                 shared: shared.clone(),
                 cx: window.to_async(cx),
+                native: Some(native.clone()),
             })));
         }
         Self {

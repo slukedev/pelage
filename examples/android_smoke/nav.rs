@@ -172,6 +172,7 @@ impl Render for NavSmoke {
                     div()
                         .id("nav-heading")
                         .role(Role::Heading)
+                        .aria_label(title)
                         .pt(px(8.))
                         .text_size(px(28.))
                         .line_height(px(36.))

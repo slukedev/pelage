@@ -1,3 +1,4 @@
+mod accessibility;
 mod dispatcher;
 mod display;
 mod events;
@@ -10,6 +11,7 @@ mod prewarm;
 mod text_system;
 mod window;
 
+pub use accessibility::MirrorNode;
 pub use hooks::{ControlLayer, NativeWindow};
 pub use jni_entry::on_load;
 pub use platform::{AndroidPlatform, open_url_allowing};
