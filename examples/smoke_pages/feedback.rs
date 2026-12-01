@@ -75,8 +75,9 @@ fn button(
 ) -> gpui::Stateful<gpui::Div> {
     let (bg, fg) = if destructive {
         (
+            // On Android the error colour with the surface for its text, as `onError` reads.
             system_color(SystemColor::SystemRed),
-            system_color(SystemColor::AlternateSelectedControlText),
+            system_color(SystemColor::WindowBackground),
         )
     } else {
         (

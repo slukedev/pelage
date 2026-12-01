@@ -107,7 +107,11 @@ internal fun TextFieldControl(node: ControlNode, host: ControlHost, modifier: Mo
     val incoming = node.string(Prop.TEXT)
     val incomingGeneration = node.props[Prop.TEXT_GENERATION] as? Long ?: 0L
     LaunchedEffect(incoming, incomingGeneration) {
-        if (incoming != null && Fields.applies(incomingGeneration, reported) && incoming != state.text.toString()) {
+        // A keystroke the text flow below has not reported yet is newer than anything Rust sent.
+        val unreported = state.text.toString() != known[0]
+        if (incoming != null && !unreported && Fields.applies(incomingGeneration, reported) &&
+            incoming != state.text.toString()
+        ) {
             known[0] = incoming
             state.setTextAndPlaceCursorAtEnd(incoming)
         }
