@@ -353,6 +353,10 @@ fi
 if grep -qE 'panicked|FATAL EXCEPTION' <<<"$app_lines"; then
   miss "$package panicked or threw"
 fi
+grep -q 'render: first frame presented' <<<"$app_lines" || miss 'the render thread never presented a frame'
+if unpresented=$(grep -oE 'render: frame [0-9]+ not presented after [0-9]+ ms.*' <<<"$app_lines"); then
+  miss "GPUI produced a frame the render thread did not present: $(head -n 1 <<<"$unpresented")"
+fi
 skipped=$(grep -E 'Choreographer.*Skipped [0-9]+ frames' <<<"$app_lines" | sed -E 's/.*Skipped ([0-9]+) frames.*/\1/' | paste -sd, - || true)
 step "frames Choreographer reported skipped: ${skipped:-none}"
 grep -E 'system font files loaded|renderer ready' <<<"$app_lines" | sed 's/^/nav: /' || true

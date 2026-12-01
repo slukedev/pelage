@@ -346,6 +346,16 @@ if grep -qE 'panicked|FATAL EXCEPTION' <<<"$app_lines"; then
   printf 'smoke: %s panicked or threw\n' "$package" >&2
   fail=1
 fi
+# GPUI's frames reach the screen through the render thread: it must present the first, and
+# never leave one GPUI produced undrawn.
+if ! grep -q 'render: first frame presented' <<<"$app_lines"; then
+  printf 'smoke: the render thread never presented a frame (did GPUI launch?)\n' >&2
+  fail=1
+fi
+if unpresented=$(grep -oE 'render: frame [0-9]+ not presented after [0-9]+ ms.*' <<<"$app_lines"); then
+  printf 'smoke: GPUI produced a frame the render thread did not present: %s\n' "$(head -n 1 <<<"$unpresented")" >&2
+  fail=1
+fi
 if grep -E ' F DEBUG ' "$log" | grep -qF ">>> $package <<<"; then
   printf 'smoke: a native crash report names %s\n' "$package" >&2
   fail=1

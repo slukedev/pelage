@@ -208,6 +208,7 @@ impl WindowState {
         if !self.can_draw() || self.is_in_gpui() {
             return false;
         }
+        self.renderer.borrow_mut().check_stalled();
         let report = self.renderer.borrow().take_report();
         self.unpresented.set(report.unpresented);
         if report.unpresented > 0 {

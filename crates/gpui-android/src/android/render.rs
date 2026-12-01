@@ -24,6 +24,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// A frame GPUI produced that the render thread has not drawn this long after is logged as
+/// stalled; the smoke fails on the line.
+const STALLED: Duration = Duration::from_secs(3);
+
 /// A present this long is logged from the render thread.
 const SLOW_PRESENT: Duration = Duration::from_millis(100);
 
@@ -124,6 +128,10 @@ pub(crate) struct RenderThread {
     specs: Option<GpuSpecs>,
     context: Option<WgpuContext>,
     seq: u64,
+    /// The oldest frame produced since the render thread last caught up, and when.
+    waiting: Option<(u64, Instant)>,
+    /// The newest frame already logged as stalled.
+    reported: u64,
 }
 
 impl RenderThread {
@@ -173,6 +181,8 @@ impl RenderThread {
             specs,
             context,
             seq: 0,
+            waiting: None,
+            reported: 0,
         })
     }
 
@@ -192,7 +202,9 @@ impl RenderThread {
     /// Queues `scene` for drawing at `size` and returns its sequence number. Never waits on the
     /// GPU: a frame still pending is replaced.
     pub(crate) fn submit(&mut self, scene: &Scene, size: (i32, i32)) -> u64 {
+        self.check_stalled();
         self.seq += 1;
+        self.waiting.get_or_insert((self.seq, Instant::now()));
         let mut copy = self.shared.slot.lock().spare.pop().unwrap_or_default();
         copy_scene(scene, &mut copy.0);
         let frame = Frame {
@@ -207,6 +219,27 @@ impl RenderThread {
         drop(slot);
         self.shared.work.notify_one();
         self.seq
+    }
+
+    /// Logs a frame GPUI produced that the render thread has not drawn in [`STALLED`]: drawing
+    /// has stopped even though frames keep coming.
+    pub(crate) fn check_stalled(&mut self) {
+        let Some((seq, since)) = self.waiting else {
+            return;
+        };
+        let done = self.done();
+        if done >= seq {
+            self.waiting = (done < self.seq).then(|| (done + 1, Instant::now()));
+            return;
+        }
+        if since.elapsed() >= STALLED && self.reported < seq {
+            self.reported = seq;
+            log::warn!(
+                "render: frame {seq} not presented after {} ms ({} produced, {done} drawn)",
+                since.elapsed().as_millis(),
+                self.seq
+            );
+        }
     }
 
     /// The newest frame the render thread drew, or dropped with its surface. A frame replaced
@@ -307,6 +340,8 @@ fn copy_scene(from: &Scene, to: &mut Scene) {
 /// The render thread: commands first, then the newest frame, then sleep.
 fn run(mut owned: Owned, surface: Surface, mut size: (i32, i32), shared: &Shared) {
     let mut surface = Some(surface);
+    let started = Instant::now();
+    let mut first = true;
     loop {
         let mut slot = shared.slot.lock();
         while slot.command.is_none() && slot.pending.is_none() {
@@ -356,9 +391,15 @@ fn run(mut owned: Owned, surface: Surface, mut size: (i32, i32), shared: &Shared
                 .renderer
                 .update_drawable_size(Size::new(DevicePixels(size.0), DevicePixels(size.1)));
         }
-        let started = Instant::now();
+        let drawing = Instant::now();
         let presented = owned.renderer.draw(&frame.scene.0);
-        let took = started.elapsed();
+        let took = drawing.elapsed();
+        if presented && std::mem::take(&mut first) {
+            log::info!(
+                "render: first frame presented {} ms after the window opened",
+                started.elapsed().as_millis()
+            );
+        }
         if took >= SLOW_PRESENT {
             log::info!("slow present: {} ms on the render thread", took.as_millis());
         }
