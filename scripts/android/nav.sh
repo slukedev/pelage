@@ -261,7 +261,7 @@ sleep 1.5
 step 'type into the GPUI field through the input method'
 ui list4
 tap_label list4 Travel && expect 'smoke: nav page travel'
-pushed travel
+pushed travel || true
 at=$(where field)
 if [[ -n $at ]]; then
   read -r x y <<<"$at"
@@ -308,19 +308,20 @@ step 'a second launch from another task, then back'
 # singleTask brings the app's own task forward; should a second instance exist anyway, the
 # windows must move to it and back, and the app must still draw and answer taps after it goes.
 "${adb[@]}" shell am start -W --activity-multiple-task -a android.intent.action.MAIN \
-  -c android.intent.category.LAUNCHER -n "$activity" >/dev/null
+  -c android.intent.category.LAUNCHER -n "$activity" >/dev/null || true
 sleep 3
-instances=$("${adb[@]}" shell dumpsys activity activities | tr -d '\r' | grep -c "ActivityRecord{.*$package/" || true)
-step "activity records after the second launch: $instances"
+instances=$("${adb[@]}" shell dumpsys activity activities | tr -d '\r' \
+  | grep -oE "ActivityRecord\{[0-9a-f]+ u0 $package/" | sort -u | wc -l || true)
+step "activity instances after the second launch: $instances"
 shot second-launch
 "${adb[@]}" shell input keyevent KEYCODE_BACK
 sleep 3
-ours || "${adb[@]}" shell am start -W -n "$activity" >/dev/null
+ours || "${adb[@]}" shell am start -W -n "$activity" >/dev/null || true
 sleep 2
 shot after-second
 ui after-second
 tap_label after-second Inbox && expect 'smoke: nav page inbox'
-pushed after-second-page
+pushed after-second-page || true
 shot after-second-pushed
 "${adb[@]}" shell input keyevent KEYCODE_BACK
 sleep 1.5

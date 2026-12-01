@@ -176,6 +176,7 @@ impl PlatformState {
         if width <= 0 || height <= 0 {
             return;
         }
+        let key = surface.0.ptr().as_ptr() as usize;
         let (sender, receiver) = oneshot::channel::<()>();
         self.prewarm.borrow_mut().start(
             &surface,
@@ -192,7 +193,7 @@ impl PlatformState {
             .spawn(async move {
                 let _ = receiver.await;
                 if let Some(state) = weak.upgrade() {
-                    state.prewarm.borrow_mut().finish_if_done();
+                    state.prewarm.borrow_mut().finish_on(key);
                     state.try_launch();
                 }
             })

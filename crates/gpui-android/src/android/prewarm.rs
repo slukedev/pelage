@@ -123,10 +123,11 @@ impl Prewarm {
         }
     }
 
-    /// Collects the worker's result if it is done, without waiting. A worker discarded by
-    /// [`Prewarm::surface_lost`] may still wake the UI thread; this leaves its successor alone.
-    pub(crate) fn finish_if_done(&mut self) {
-        if matches!(self, Self::Running { thread, .. } if thread.is_finished()) {
+    /// Collects the result of the worker started on `surface`, which has signalled it is done
+    /// and is only returning. A worker [`Prewarm::surface_lost`] let go may still signal; this
+    /// leaves its successor on another surface alone.
+    pub(crate) fn finish_on(&mut self, surface: usize) {
+        if matches!(self, Self::Running { surface: on, .. } if *on == surface) {
             self.finish();
         }
     }
