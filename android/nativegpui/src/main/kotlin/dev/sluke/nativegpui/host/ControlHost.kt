@@ -1,6 +1,7 @@
 package dev.sluke.nativegpui.host
 
 import android.util.Log
+import dev.sluke.nativegpui.DebugLog
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.focus.FocusRequester
@@ -272,7 +273,7 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
             regionAxes = IntArray(count)
         }
         regionCount = 0
-        Log.d(TAG, "GPUI scroll areas: $count")
+        DebugLog.d(TAG) { "GPUI scroll areas: $count" }
     }
 
     override fun scrollRegion(x: Float, y: Float, width: Float, height: Float, axes: Int) {

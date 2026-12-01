@@ -63,6 +63,7 @@ open class NativeGpuiActivity : ComponentActivity() {
         // back to the old appearance after every runtime switch.
         WindowCompat.enableEdgeToEdge(window)
         window.isNavigationBarContrastEnforced = false
+        DebugLog.enabled = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         applyDebugEnvironment()
         if (!loadLibrary()) {
             finish()
@@ -181,7 +182,7 @@ open class NativeGpuiActivity : ComponentActivity() {
     private fun followAppearance() {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         val light = !isNight()
-        if (controller.isAppearanceLightStatusBars != light) Log.d(TAG, "system bars: light icons ${!light}")
+        if (controller.isAppearanceLightStatusBars != light) DebugLog.d(TAG) { "system bars: light icons ${!light}" }
         controller.isAppearanceLightStatusBars = light
         controller.isAppearanceLightNavigationBars = light
     }
