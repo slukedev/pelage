@@ -6,6 +6,8 @@
 #            With the aarch64-apple-ios-sim and aarch64-apple-ios rustup targets, also the iOS
 #            builds (simulator examples, device library) and clippy for the simulator.
 #   Linux:   clippy, and the showcase example screenshotted under Xvfb (scripts/linux/smoke.sh).
+#            With the Android rustup targets and ANDROID_NDK_HOME, also clippy for Android; with
+#            the SDK and a JDK too, the Kotlin library's unit tests and lint.
 #   Windows: clippy (run from Git Bash). The WinUI smoke runs in CI, where the runtime is installed.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -110,6 +112,50 @@ ios() {
                                         --all-targets -p native-gpui -p gpui_ios -- -D warnings
 }
 
+android_targets=(aarch64-linux-android x86_64-linux-android)
+
+has_android_targets() {
+  local installed target
+  installed=$(rustup target list --installed 2>/dev/null) || return 1
+  for target in "${android_targets[@]}"; do
+    grep -qx "$target" <<<"$installed" || return 1
+  done
+}
+
+android_sdk() {
+  local candidate
+  for candidate in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$HOME/Android/Sdk" /opt/android-sdk; do
+    [[ -n $candidate && -d $candidate/platforms ]] && { printf '%s\n' "$candidate"; return 0; }
+  done
+  return 1
+}
+
+has_jdk() {
+  [[ -n ${JAVA_HOME:-} && -x $JAVA_HOME/bin/java ]] || command -v java >/dev/null
+}
+
+kotlin_checks() {
+  (cd android && ANDROID_HOME=$1 ANDROID_SDK_ROOT=$1 ./gradlew --no-daemon --quiet \
+    :nativegpui:testDebugUnitTest :nativegpui:lint)
+}
+
+android() {
+  if ! has_android_targets || [[ ! -d ${ANDROID_NDK_HOME:-} ]]; then
+    printf '\n== Android skipped: run `rustup target add %s` and set ANDROID_NDK_HOME to NDK r30 to check it\n' \
+      "${android_targets[*]}"
+    return
+  fi
+  step 'Android clippy'               cargo clippy --locked --release --target aarch64-linux-android \
+                                        -p native-gpui -p gpui_android --lib --tests \
+                                        --example android_smoke -- -D warnings
+  local sdk
+  if ! sdk=$(android_sdk) || ! has_jdk; then
+    printf '\n== Kotlin skipped: set ANDROID_HOME to the Android SDK and install JDK 21 to check it\n'
+    return
+  fi
+  step 'Kotlin unit tests and lint'   kotlin_checks "$sdk"
+}
+
 portable() {
   step 'build'                        cargo build --release --examples
   step 'formatting'                   formatting
@@ -124,6 +170,7 @@ case $os in
   linux)
     portable
     step 'showcase renders in light and dark' scripts/linux/smoke.sh
+    android
     ;;
   windows) portable ;;
 esac

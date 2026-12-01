@@ -8,6 +8,7 @@ Rust 1.97 or later on every platform, plus:
 |---|---|
 | macOS | macOS 26 or later on Apple silicon, Xcode command line tools |
 | iOS (from a Mac) | Xcode 26 or later (the iOS 26 SDK and simulators), `rustup target add aarch64-apple-ios-sim aarch64-apple-ios` |
+| Android (from Linux) | The Android SDK with `platforms;android-37.2`, `build-tools;37.0.0` and `platform-tools`, NDK r30 (`ndk;30.0.16248370`) with `ANDROID_NDK_HOME` pointing at it, JDK 21, `cargo install cargo-ndk --version 4.1.2 --locked`, `rustup target add aarch64-linux-android x86_64-linux-android`; for the smoke, an emulator or device and `python3-pil` |
 | Windows | Windows 10 or 11 x64, Visual Studio Build Tools with the C++ workload and a Windows SDK, the [Windows App SDK 2.7 runtime](https://aka.ms/windowsappsdk/2.7/latest/windowsappruntimeinstall-x64.exe), Git Bash for the gate |
 | Linux (Ubuntu package names) | `libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libx11-xcb-dev libxcb-xkb-dev libfontconfig-dev libfreetype-dev libssl-dev libzstd-dev`, and for screenshots `xvfb imagemagick xdotool dbus-x11 python3-gi mesa-vulkan-drivers` |
 
@@ -25,6 +26,14 @@ IPHONEOS_DEPLOYMENT_TARGET=26.0 cargo build --release --target aarch64-apple-ios
 scripts/ios/run.sh gallery <simulator udid>
 ```
 
+For Android, with the SDK and NDK installed:
+
+```sh
+scripts/android/build.sh android_smoke --release           # prints the APK's path
+scripts/android/run.sh android_smoke <serial>
+(cd android && ./gradlew :nativegpui:lint :nativegpui:testDebugUnitTest)
+```
+
 Examples that need another platform or the `private-api` feature are skipped by the build.
 
 ## The gate
@@ -40,10 +49,12 @@ It must end with `== VERDICT: PASS`. Per host:
 | Host | `check.sh` runs | Also run |
 |---|---|---|
 | macOS | both feature configs, formatting, unit tests, the probes in `probes/`, docs, zero warnings, `./scripts/surface.sh` (the public surface stays additive). Opens small windows: run it unlocked. With both iOS targets installed, also the simulator examples, the device library and clippy for the simulator; without them it prints how to add them and skips | `scripts/ios/smoke.sh gallery <udid> shots` for a change under `src/platform/ios` or `crates/gpui-ios` (launches the gallery on a booted simulator and screenshots it) |
-| Linux | build, formatting, clippy, unit tests, docs, zero warnings, the gallery in light and dark under Xvfb | `probes/linux_click.sh` after `cargo build --example linux_click` |
+| Linux | build, formatting, clippy, unit tests, docs, zero warnings, the gallery in light and dark under Xvfb. With the Android targets installed and `ANDROID_NDK_HOME` set, also clippy for `aarch64-linux-android`; with the SDK and a JDK too, the Kotlin library's unit tests and lint through the Gradle wrapper. Without them it prints what is missing and skips | `probes/linux_click.sh` after `cargo build --example linux_click`; `scripts/android/smoke.sh android_smoke <serial> shots` for a change under `src/platform/android`, `crates/gpui-android` or `android/` (with `NG_SMOKE_PAGE=controls`, `feedback` or `form` for those pages) |
 | Windows (Git Bash) | build, formatting, clippy, unit tests, docs, zero warnings | `scripts/windows/gallery.ps1 -Exe target/release/examples/gallery.exe` and `scripts/windows/smoke.ps1 -Exe target/release/examples/fluent_gallery.exe` (they click, type and screenshot; leave the desktop alone while they run) |
 
-CI runs all of it on the three hosts, an `ios` job on macOS (both iOS targets, clippy, docs and the simulator smoke), plus `cargo deny check`, and uploads screenshots and logs. A change to `src/core` or `src/controls` reaches every platform: `cargo check --all-targets --target <triple>` for the others at least (`aarch64-apple-darwin`, `aarch64-apple-ios-sim`, `x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`). The pure iOS decisions in `src/platform/ios/plan.rs` and `rules.rs` build on every host, so `cargo test --lib` runs their tests anywhere.
+CI runs all of it on the three hosts, an `ios` job on macOS (both iOS targets, clippy, docs and the simulator smoke), an `android` job on Linux (clippy for both Android targets, docs, `gpui_android`'s tests, the Kotlin library's lint, unit tests and release build, and the emulator smoke of every page), plus `cargo deny check`, and uploads screenshots and logs. A change to `src/core` or `src/controls` reaches every platform: `cargo check --all-targets --target <triple>` for the others at least (`aarch64-apple-darwin`, `aarch64-apple-ios-sim`, `x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`, `aarch64-linux-android`). The pure iOS decisions in `src/platform/ios/plan.rs` and `rules.rs`, and the Android realizer's rules, batch format and control props, build on every host, so `cargo test --lib` runs their tests anywhere.
+
+A change to the batch format in `src/platform/android/batch.rs` changes Kotlin's side too: regenerate the golden files and tables with `NG_WRITE_GOLDEN=1 cargo test --lib android::batch`, then run the Kotlin unit tests.
 
 `./scripts/keys.sh` and `./scripts/menubar.sh` are macOS-only and list their permission needs at the top.
 
@@ -72,12 +83,13 @@ Commit the regenerated sources with the change that needed them. Never edit gene
 * A comment only where the code is incomprehensible without one.
 * `unsafe` only under `src/platform/` and `crates/`, each block with a `// SAFETY:` comment. `src/core` denies it.
 * On iOS, public API only, and no Rust panic unwinds into UIKit: wrap a callback that runs app code in `guarded`.
+* On Android, every native method runs inside `gpui_android`'s guard, which aborts on a panic instead of unwinding into ART. Kotlin members Rust calls by name carry `@Keep`.
 * Refactors preserve behaviour.
 * Keep the public surface: `./scripts/surface.sh` fails on anything removed or changed. Platform-only setters compile everywhere and document where they are ignored.
 
 ## Vendored GPUI crates
 
-One zed revision for everything: `gpui`, the vendored `crates/gpui-platform`, `crates/gpui-macos` and `crates/gpui-windows`, and `crates/gpui-ios`'s zed dependencies all track the same commit. Never gpui from crates.io, never two revisions; `cargo tree -i gpui` must show one.
+One zed revision for everything: `gpui`, the vendored `crates/gpui-platform`, `crates/gpui-macos` and `crates/gpui-windows`, and `crates/gpui-ios`'s and `crates/gpui-android`'s zed dependencies all track the same commit. Never gpui from crates.io, never two revisions; `cargo tree -i gpui` must show one.
 
 Each vendored crate is zed's code at that revision plus a small patch series in its `patches/`. To move to a newer gpui, move both crates in the same change, following [crates/gpui-macos/UPSTREAM.md](crates/gpui-macos/UPSTREAM.md) and [crates/gpui-windows/UPSTREAM.md](crates/gpui-windows/UPSTREAM.md).
 
@@ -88,10 +100,10 @@ Each vendored crate is zed's code at that revision plus a small patch series in 
 ## Commits
 
 * Conventional Commits with a lowercase imperative subject: `fix(sidebar): keep the selection after a collapse`.
-* The scope is the area you changed, such as `sidebar`, `ios`, `windows`, `linux`, `gpui-macos` or `gpui-ios`.
+* The scope is the area you changed, such as `sidebar`, `ios`, `android`, `windows`, `linux`, `gpui-macos`, `gpui-ios` or `gpui-android`.
 * One concern per commit.
 * No AI or tool attribution trailers.
 
 ## License
 
-By contributing, you agree that your contributions are licensed under the MIT license in [LICENSE](LICENSE). Changes under `crates/gpui-macos`, `crates/gpui-windows`, `crates/gpui-platform` and `crates/gpui-ios` are Apache-2.0, like the rest of those crates.
+By contributing, you agree that your contributions are licensed under the MIT license in [LICENSE](LICENSE). Changes under `crates/gpui-macos`, `crates/gpui-windows`, `crates/gpui-platform`, `crates/gpui-ios` and `crates/gpui-android` are Apache-2.0, like the rest of those crates.
