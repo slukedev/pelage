@@ -257,7 +257,7 @@ if [[ -n $at ]]; then
   expect 'smoke: nav text hell'
   sleep 1
   shot ime-light
-  if "${adb[@]}" shell dumpsys input_method | tr -d '\r' | grep -qiE 'inputshown=true|inputviewshown=true|mServedInputConnection|showRequested=true'; then
+  if "${adb[@]}" logcat -d -v brief | tr -d '\r' | grep -qE "ImeTracker.*$package:[0-9a-f]+: onShown"; then
     step 'the soft keyboard is up'
   else
     miss 'the soft keyboard did not show for the GPUI field'

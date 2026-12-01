@@ -343,10 +343,19 @@ fn on_window<A: gpui::Action>(
     handle: AnyWindowHandle,
     run: impl Fn(&A, &mut Window, &mut App) + 'static,
 ) {
+    let run = std::rc::Rc::new(run);
     cx.on_action(move |action: &A, cx| {
-        handle
-            .update(cx, |_, window, cx| run(action, window, cx))
-            .ok();
+        // The window is busy dispatching this action; run once it is free again.
+        let (run, action) = (run.clone(), action.boxed_clone());
+        cx.defer(move |cx| {
+            handle
+                .update(cx, |_, window, cx| {
+                    if let Some(action) = action.as_any().downcast_ref::<A>() {
+                        run(action, window, cx);
+                    }
+                })
+                .ok();
+        });
     });
 }
 
