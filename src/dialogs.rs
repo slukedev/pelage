@@ -9,6 +9,9 @@
 //! - Linux: the FileChooser, OpenURI and Screenshot portals, parented to the window on X11.
 //! - iOS: the Files picker, which keeps a picked file's security scope open for the app; links
 //!   through `UIApplication`; the system colour picker.
+//! - Android: links through an `Intent` to a browsable app, never `intent:`, `file:`,
+//!   `content:` or `javascript:` links whatever the list says. The file pickers are not there
+//!   yet and answer [`DialogError::Unavailable`]; `pick_color` answers `None`.
 //!
 //! Links open only when their scheme is allowed: `http`, `https` and `mailto`, or the app's own
 //! list through [`open_url_allowing`].
@@ -21,6 +24,8 @@ pub use crate::core::dialogs::{
     DialogError, FileFilter, OPENABLE_SCHEMES, OpenOptions, SaveOptions, openable_scheme,
 };
 
+#[cfg(target_os = "android")]
+use crate::platform::android::dialogs as imp;
 #[cfg(target_os = "ios")]
 use crate::platform::ios::dialogs as imp;
 #[cfg(target_os = "linux")]

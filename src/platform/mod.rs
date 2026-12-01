@@ -37,8 +37,11 @@
 //! and anything that can block goes through [`crate::core::exec`]. `unsafe` stays in here, each
 //! block with a `SAFETY` comment.
 
-// GPUI's prompt, where WinUI cannot show an alert.
-#[cfg(target_os = "windows")]
+// The Android realizer's pure decisions compile everywhere so their tests run on any host.
+#[cfg(any(target_os = "android", test))]
+pub(crate) mod android;
+// GPUI's prompt, where WinUI cannot show an alert, and on Android until its Material alerts.
+#[cfg(any(target_os = "windows", target_os = "android"))]
 pub(crate) mod interim;
 // The iOS realizer's pure decisions compile everywhere so their tests run on any host.
 #[cfg(any(target_os = "ios", test))]
@@ -53,6 +56,8 @@ pub(crate) mod shell_dialogs;
 #[cfg(any(target_os = "windows", test))]
 pub(crate) mod windows;
 
+#[cfg(target_os = "android")]
+pub(crate) use android::feedback;
 #[cfg(target_os = "ios")]
 pub(crate) use ios::feedback;
 #[cfg(target_os = "linux")]

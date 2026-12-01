@@ -1,5 +1,5 @@
-//! One GPUI app that looks and behaves native on macOS, Windows and Linux. GPUI owns layout and
-//! state. On macOS real AppKit views, chrome and liquid glass sit over the window; Windows hosts
+//! One GPUI app that looks and behaves native on macOS, Windows, Linux, iOS and Android. GPUI
+//! owns layout and state. On macOS real AppKit views, chrome and liquid glass sit over the window; Windows hosts
 //! WinUI 3 controls the same way; Linux draws libadwaita-spec controls with GPUI.
 //!
 //! `core` and `controls` are shared; `platform` holds one realizer per OS. macOS-only modules
@@ -26,6 +26,50 @@ pub use crate::core::value::{
     ControlSize, Layer, NativeDispatch, NativeHandler, NativeValue, ValueKind, element_key,
 };
 pub use controls::*;
+
+/// Makes this library an Android app's entry point: writes the `JNI_OnLoad` that
+/// `NativeGpuiActivity` reaches when it loads the library, which runs `launch` once the
+/// activity's surface exists. Elsewhere it expands to nothing, so the same file keeps its `main`
+/// for desktop:
+///
+/// ```ignore
+/// fn launch(cx: &mut gpui::App) { /* open windows */ }
+///
+/// native_gpui::android_main!(launch);
+///
+/// fn main() {
+///     gpui_platform::application().run(launch);
+/// }
+/// ```
+///
+/// On Android the app is built as a `cdylib` and packaged by the Gradle project in `android/`
+/// (`scripts/android/build.sh`).
+#[macro_export]
+macro_rules! android_main {
+    ($launch:path) => {
+        #[cfg(target_os = "android")]
+        #[unsafe(no_mangle)]
+        pub extern "system" fn JNI_OnLoad(
+            vm: *mut ::core::ffi::c_void,
+            _reserved: *mut ::core::ffi::c_void,
+        ) -> i32 {
+            // SAFETY: Android calls JNI_OnLoad once per load with the process's JavaVM.
+            unsafe { $crate::__android::on_load(vm.cast(), $launch) }
+        }
+
+        #[cfg(not(target_os = "android"))]
+        const _: fn(&mut $crate::__gpui::App) = $launch;
+    };
+}
+
+#[doc(hidden)]
+pub use gpui as __gpui;
+
+#[doc(hidden)]
+#[cfg(target_os = "android")]
+pub mod __android {
+    pub use gpui_android::on_load;
+}
 
 #[cfg(target_os = "macos")]
 pub use platform::macos::appkit::{fitting_size, fitting_size_keyed, focus_gpui};
