@@ -9,7 +9,7 @@ mod platform;
 mod text_system;
 mod window;
 
-pub use hooks::NativeWindow;
+pub use hooks::{ControlLayer, NativeWindow};
 pub use jni_entry::on_load;
 pub use platform::{AndroidPlatform, open_url_allowing};
 

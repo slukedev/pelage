@@ -1,9 +1,22 @@
-//! The hooks the NativeGPUI realizer uses to host Compose controls over a GPUI window. M1 exposes
-//! the window's geometry; the control layer's batch and events arrive with M2.
+//! The hooks the NativeGPUI realizer uses to host Compose controls over a GPUI window: the
+//! window's geometry, the [`ControlLayer`] that hands each frame's batch to Kotlin and takes its
+//! events back, and control measurement.
 
 use super::{platform::platform_state, window::WindowState};
 use gpui::{AnyWindowHandle, WindowInsets};
 use std::rc::{Rc, Weak};
+
+/// The realizer's side of a window's hosted controls. Main thread only.
+pub trait ControlLayer {
+    /// Called after each Choreographer frame GPUI drew in: hands `out` the batch to apply, with the
+    /// capacity of the storage it lives in, or calls nothing when the frame changed no control.
+    /// The bytes must stay where they are, unwritten, until the next call.
+    fn take_batch(&self, out: &mut dyn FnMut(&[u8], usize));
+
+    /// An event buffer Kotlin wrote. Never called while GPUI is drawing; the realizer must not
+    /// call into GPUI from here either, only schedule work for it.
+    fn deliver(&self, events: &[u8]);
+}
 
 /// A GPUI window's Android side. Main thread only. It holds the window weakly, so callbacks may
 /// capture it freely; once the window closes every getter returns `None`.
@@ -41,6 +54,19 @@ impl NativeWindow {
     /// The display's font scale, for sizing text the way `sp` does.
     pub fn font_scale(&self) -> Option<f32> {
         Some(self.open()?.host()?.config.get().font_scale)
+    }
+
+    /// Hosts `layer`'s controls over this window, replacing any layer set before.
+    pub fn set_control_layer(&self, layer: Option<Rc<dyn ControlLayer>>) {
+        if let Some(window) = self.open() {
+            window.set_control_layer(layer);
+        }
+    }
+
+    /// A control's fitting size in dp for `kind` and its encoded `props`, as the Kotlin library's
+    /// `Metrics` measures it. `None` when no activity can answer.
+    pub fn measure(&self, kind: u16, props: &[u8]) -> Option<(f32, f32)> {
+        self.open()?.host()?.activity.measure(kind, props)
     }
 
     /// Asks for a Choreographer frame, as GPUI's own invalidation does.

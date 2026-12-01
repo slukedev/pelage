@@ -9,7 +9,7 @@ use super::{
     host::{self, Host, Surface},
     java::ActivityRef,
     platform::{PlatformState, platform_state},
-    window::WindowState,
+    window::{BatchBuffer, WindowState},
 };
 use crate::{android::guard, config::HostConfig};
 use gpui::{App, AppLifecyclePhase, Application, ApplicationHandle};
@@ -17,7 +17,10 @@ use jni::{
     Env, EnvUnowned, JavaVM, NativeMethod,
     errors::Result as JniResult,
     jni_str,
-    objects::{JByteBuffer, JClass, JFloatArray, JLongArray, JObject, JString},
+    jni_sig,
+    objects::{JByteBuffer, JClass, JFloatArray, JLongArray, JMethodID, JObject, JString, JValue},
+    refs::Global,
+    signature::JavaType,
     sys::{jboolean, jint, jlong, jobject},
 };
 use std::{cell::RefCell, ffi::c_void, rc::Rc, sync::OnceLock};
@@ -442,10 +445,11 @@ extern "system" fn native_config<'local>(
     })
 }
 
-/// One Choreographer frame: GPUI lays out, paints and presents. Returns the control layer's
-/// batch, which arrives with M2; until then Kotlin always gets `null`.
+/// One Choreographer frame: GPUI lays out, paints and presents, and the control layer's batch
+/// for the same frame comes back to Kotlin, which applies it before Compose places this frame.
+/// Returns `null` when no hosted control changed.
 extern "system" fn native_frame<'local>(
-    _env: EnvUnowned<'local>,
+    mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
     handle: jlong,
     _frame_nanos: jlong,
@@ -467,8 +471,68 @@ extern "system" fn native_frame<'local>(
         } else {
             host.set_high_frame_rate(window.input.is_touching());
         }
-        std::ptr::null_mut()
+        let Some(layer) = window.control_layer() else {
+            return std::ptr::null_mut();
+        };
+        let mut batch = std::ptr::null_mut();
+        layer.take_batch(&mut |bytes, capacity| {
+            batch = with_env(&mut env, "nativeFrame", |env| {
+                batch_buffer(env, &window, bytes, capacity)
+            });
+        });
+        batch
     })
+}
+
+thread_local! {
+    /// `java.nio.Buffer.limit(int)`, resolved on the first batch.
+    static BUFFER_LIMIT: std::cell::OnceCell<(Global<JClass<'static>>, JMethodID)> =
+        const { std::cell::OnceCell::new() };
+}
+
+/// The window's direct buffer over `bytes`' storage with its limit at their end, as a new local
+/// reference for Kotlin. The buffer object is re-made only when the storage moved.
+fn batch_buffer(
+    env: &mut Env<'_>,
+    window: &WindowState,
+    bytes: &[u8],
+    capacity: usize,
+) -> JniResult<jobject> {
+    let storage = (bytes.as_ptr() as usize, capacity);
+    let mut cached = window.batch_buffer().borrow_mut();
+    if cached.as_ref().is_none_or(|cached| cached.storage != storage) {
+        // SAFETY: the control layer keeps this storage alive and unmoved until it reports a new
+        // one, and the cached buffer is replaced then; Kotlin keeps no reference past `apply`,
+        // which returns before Rust writes the storage again. Kotlin never reads past the limit,
+        // so the spare capacity is never read.
+        let buffer = unsafe { env.new_direct_byte_buffer(bytes.as_ptr().cast_mut(), capacity) }?;
+        *cached = Some(BatchBuffer {
+            storage,
+            buffer: env.new_global_ref(&buffer)?,
+        });
+    }
+    let buffer = &cached.as_ref().expect("cached above").buffer;
+    let limit = BUFFER_LIMIT.with(|cell| -> JniResult<JMethodID> {
+        if let Some((_, limit)) = cell.get() {
+            return Ok(*limit);
+        }
+        let class = env.find_class(jni_str!("java/nio/Buffer"))?;
+        let limit = env.get_method_id(&class, jni_str!("limit"), jni_sig!("(I)Ljava/nio/Buffer;"))?;
+        let _ = cell.set((env.new_global_ref(&class)?, limit));
+        Ok(limit)
+    })?;
+    let length = jint::try_from(bytes.len()).map_err(|_| jni::errors::Error::JniCall(jni::errors::JniError::InvalidArguments))?;
+    // SAFETY: `limit` is `Buffer.limit(int)` and `buffer` is a ByteBuffer; the returned buffer
+    // is the same object, dropped as a local reference.
+    unsafe {
+        env.call_method_unchecked(
+            &**buffer,
+            limit,
+            JavaType::Object,
+            &[JValue::Int(length).as_jni()],
+        )
+    }?;
+    Ok(env.new_local_ref(&**buffer)?.into_raw())
 }
 
 /// A follow frame inside a native list's traversal (design 1.5); native lists arrive with M4.
@@ -567,15 +631,45 @@ extern "system" fn native_event<'local>(
 ) {
 }
 
-/// Hosted controls' events, encoded by Kotlin's `EventWriter` into one buffer per input
-/// dispatch; the control layer decodes them from M2 on.
+/// Hosted controls' events, encoded by Kotlin's `EventWriter`. The control layer decodes them,
+/// drops stale ones and schedules their handlers; nothing here re-enters GPUI.
 extern "system" fn native_events<'local>(
-    _env: EnvUnowned<'local>,
+    mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
-    _handle: jlong,
-    _events: JByteBuffer<'local>,
-    _length: jint,
+    handle: jlong,
+    events: JByteBuffer<'local>,
+    length: jint,
 ) {
+    guard(|| {
+        if !on_ui_thread("nativeEvents") {
+            return;
+        }
+        let Some(window) = host::lookup(handle)
+            .and_then(|host| platform_state().and_then(|state| front_window(&state, &host)))
+        else {
+            return;
+        };
+        let Some(layer) = window.control_layer() else {
+            return;
+        };
+        let Ok(length) = usize::try_from(length) else {
+            return;
+        };
+        with_env(&mut env, "nativeEvents", |env| {
+            let address = env.get_direct_buffer_address(&events)?;
+            let capacity = env.get_direct_buffer_capacity(&events)?;
+            if address.is_null() || length > capacity {
+                log::error!("nativeEvents: not a direct buffer, or shorter than {length} bytes");
+                return Ok(());
+            }
+            // SAFETY: a direct buffer's address is valid for `capacity` bytes while the buffer is
+            // reachable, which it is for this call, and `length` is within it; Kotlin does not
+            // write it until the call returns.
+            let bytes = unsafe { std::slice::from_raw_parts(address.cast_const(), length) };
+            layer.deliver(bytes);
+            Ok(())
+        });
+    })
 }
 
 /// GPUI-drawn editors' input connection; it arrives with M4.

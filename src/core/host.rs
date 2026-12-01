@@ -204,7 +204,7 @@ impl<S: Surface> Host<S> {
         host
     }
 
-    fn from_surface(surface: S, dispatch: Rc<Dispatch<S::Sender>>) -> Self {
+    pub(crate) fn from_surface(surface: S, dispatch: Rc<Dispatch<S::Sender>>) -> Self {
         Self(Rc::new(RefCell::new(HostState {
             surface,
             dispatch,

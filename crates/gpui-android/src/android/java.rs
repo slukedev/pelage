@@ -24,10 +24,12 @@ pub(crate) struct ActivityRef {
     write_clipboard: JMethodID,
     open_url: JMethodID,
     finish_task: JMethodID,
+    measure_control: JMethodID,
 }
 
 const VOID: JavaType = JavaType::Primitive(Primitive::Void);
 const BOOLEAN: JavaType = JavaType::Primitive(Primitive::Boolean);
+const LONG: JavaType = JavaType::Primitive(Primitive::Long);
 
 impl ActivityRef {
     pub(crate) fn new(env: &mut Env<'_>, activity: &JObject<'_>) -> JniResult<Self> {
@@ -46,6 +48,10 @@ impl ActivityRef {
             jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Z"),
         )?;
         let finish_task = method(jni_str!("finishTask"), jni_sig!("()V"))?;
+        let measure_control = method(
+            jni_str!("measureControl"),
+            jni_sig!("(ILjava/nio/ByteBuffer;)J"),
+        )?;
         Ok(Self {
             _class: env.new_global_ref(&class)?,
             activity: env.new_global_ref(activity)?,
@@ -56,6 +62,7 @@ impl ActivityRef {
             write_clipboard,
             open_url,
             finish_task,
+            measure_control,
         })
     }
 
@@ -132,6 +139,34 @@ impl ActivityRef {
         .unwrap_or(false)
     }
 
+    /// Kotlin's `Metrics` answer for a control: its fitting size in dp, packed as two 1/64 dp
+    /// integers (width high, height low). Kotlin only reads `props`, during the call.
+    pub(crate) fn measure(&self, kind: u16, props: &[u8]) -> Option<(f32, f32)> {
+        with_env("measureControl", |env| {
+            let buffer = if props.is_empty() {
+                None
+            } else {
+                // SAFETY: `props` outlives the call, and the Kotlin callee only reads the buffer
+                // within it and keeps no reference to it.
+                Some(unsafe { env.new_direct_byte_buffer(props.as_ptr().cast_mut(), props.len()) }?)
+            };
+            let null = JObject::null();
+            let buffer: &JObject<'_> = buffer.as_deref().unwrap_or(&null);
+            let args = [
+                JValue::Int(i32::from(kind)).as_jni(),
+                JValue::Object(buffer).as_jni(),
+            ];
+            // SAFETY: the method ID matches `(ILjava/nio/ByteBuffer;)J`, and `args` are an int
+            // and a (possibly null) ByteBuffer.
+            let packed = unsafe {
+                env.call_method_unchecked(&*self.activity, self.measure_control, LONG, &args)
+            }?
+            .j()?;
+            Ok(unpack_size(packed))
+        })
+        .flatten()
+    }
+
     fn call_void(&self, method: JMethodID, args: &[jvalue]) {
         with_env("activity callback", |env| {
             // SAFETY: every caller passes a method ID resolved from this activity's class whose
@@ -172,4 +207,11 @@ pub(crate) fn with_env<T>(what: &str, f: impl FnOnce(&mut Env<'_>) -> JniResult<
             None
         }
     }
+}
+
+/// Two 1/64 dp integers, width in the high word; a negative word means Kotlin could not measure.
+fn unpack_size(packed: i64) -> Option<(f32, f32)> {
+    let width = (packed >> 32) as i32;
+    let height = packed as i32;
+    (width >= 0 && height >= 0).then(|| (width as f32 / 64., height as f32 / 64.))
 }

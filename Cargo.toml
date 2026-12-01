@@ -65,6 +65,7 @@ objc2-ui-kit = "0.3.2"
 [target.'cfg(target_os = "android")'.dependencies]
 # The realizer's hooks into the GPUI window and the JNI entry `android_main!` writes.
 gpui_android = { path = "crates/gpui-android" }
+log = { version = "0.4", default-features = false, features = ["std"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Without x11 and wayland gpui_linux has no windowing backend: named here so apps get both.

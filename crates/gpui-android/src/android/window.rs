@@ -1,5 +1,6 @@
 use super::{
     display::AndroidDisplay,
+    hooks::ControlLayer,
     host::{Host, Surface},
     platform::{PlatformState, platform_state},
 };
@@ -86,6 +87,15 @@ pub(crate) struct WindowState {
     /// rather than re-entering it.
     gpui_depth: Cell<u32>,
     pub(crate) input: super::events::InputState,
+    control_layer: RefCell<Option<Rc<dyn ControlLayer>>>,
+    /// The direct `ByteBuffer` over the control layer's batch storage, and where that storage
+    /// was when it was made: re-made only when the storage moves.
+    batch_buffer: RefCell<Option<BatchBuffer>>,
+}
+
+pub(crate) struct BatchBuffer {
+    pub(crate) storage: (usize, usize),
+    pub(crate) buffer: jni::refs::Global<jni::objects::JByteBuffer<'static>>,
 }
 
 impl WindowState {
@@ -138,6 +148,18 @@ impl WindowState {
 
     fn can_draw(&self) -> bool {
         !self.closed.get() && self.visible.get() && self.configured.get()
+    }
+
+    pub(crate) fn set_control_layer(&self, layer: Option<Rc<dyn ControlLayer>>) {
+        *self.control_layer.borrow_mut() = layer;
+    }
+
+    pub(crate) fn control_layer(&self) -> Option<Rc<dyn ControlLayer>> {
+        self.control_layer.borrow().clone()
+    }
+
+    pub(crate) fn batch_buffer(&self) -> &RefCell<Option<BatchBuffer>> {
+        &self.batch_buffer
     }
 
     /// GPUI wants a frame: ask Kotlin for the next Choreographer callback.
@@ -463,6 +485,8 @@ impl AndroidWindow {
             force_render: Cell::new(true),
             gpui_depth: Cell::new(0),
             input: Default::default(),
+            control_layer: RefCell::new(None),
+            batch_buffer: RefCell::new(None),
         });
         state.config_changed(&host.config.get());
         Ok(Self(state))
@@ -472,6 +496,8 @@ impl AndroidWindow {
 impl Drop for AndroidWindow {
     fn drop(&mut self) {
         self.0.closed.set(true);
+        self.0.control_layer.borrow_mut().take();
+        self.0.batch_buffer.borrow_mut().take();
         self.0.renderer.borrow_mut().destroy();
     }
 }

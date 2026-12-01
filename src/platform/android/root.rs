@@ -1,16 +1,19 @@
-//! The window root until the control layer lands: the Material surface colour edge to edge,
-//! the content, and the toast layer over it. Content keeps to the system bars through
-//! [`SidebarMetrics`], published from the window's insets as on iPhone.
+//! The window root: the Material surface colour edge to edge, the content, and the toast layer
+//! over it, then the frame's hosted controls committed into the batch Kotlin applies. Content
+//! keeps to the system bars through [`SidebarMetrics`], published from the window's insets as on
+//! iPhone.
 
 use gpui::{
-    AnyElement, AnyView, App, ElementId, IntoElement, ParentElement, Rgba, SharedString,
-    StyleRefinement, Styled, Window, WindowBackgroundAppearance, WindowOptions, div, px,
+    AnyElement, AnyView, App, Bounds, EntityId, IntoElement, ParentElement, Pixels, Rgba,
+    SharedString, StyleRefinement, Styled, Window, WindowBackgroundAppearance, WindowOptions, div,
+    px,
 };
 
 use crate::controls::toast::toast_layer;
-use crate::core::element::{ComposedElement, composed_element};
+use crate::core::element::wrapper_element;
 use crate::core::sidebar::SidebarMetrics;
 use crate::core::theme::{Appearance, Theme};
+use crate::platform::android::host::NativeHost;
 
 /// Material 3's baseline `surface`; dynamic colour arrives with the theme feed.
 fn surface(cx: &App) -> Rgba {
@@ -23,14 +26,17 @@ fn surface(cx: &App) -> Rgba {
 /// The window's content over Android's surface colour, edge to edge.
 pub fn native_root(child: impl IntoElement) -> NativeRoot {
     NativeRoot {
-        id: "ng-root".into(),
-        child: Some(child.into_any_element()),
+        child: div()
+            .relative()
+            .size_full()
+            .child(child)
+            .child(toast_layer())
+            .into_any_element(),
     }
 }
 
 pub struct NativeRoot {
-    id: ElementId,
-    child: Option<AnyElement>,
+    child: AnyElement,
 }
 
 impl NativeRoot {
@@ -58,22 +64,18 @@ impl NativeRoot {
     pub fn header_bar(self, _: bool) -> Self {
         self
     }
-}
 
-impl ComposedElement for NativeRoot {
-    fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
+    fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        window.paint_quad(gpui::fill(bounds, surface(cx)));
+        self.child.paint(window, cx);
+        let host = NativeHost::get(window, cx);
+        host.commit();
+        host.finish_frame();
         publish_safe_area(window, cx);
-        div()
-            .relative()
-            .size_full()
-            .bg(surface(cx))
-            .children(self.child.take())
-            .child(toast_layer())
-            .into_any_element()
     }
 }
 
-composed_element!(NativeRoot);
+wrapper_element!(NativeRoot);
 
 /// The system bars, cutout and keyboard as [`SidebarMetrics`], where content on every platform
 /// starts.
@@ -98,23 +100,65 @@ fn publish_safe_area(window: &mut Window, cx: &mut App) {
     });
 }
 
-/// Replays `view` from GPUI's cache; `fresh` draws it anew.
-pub fn native_cached(view: impl Into<AnyView>, style: StyleRefinement, fresh: bool) -> AnyElement {
+/// Replays `view` from GPUI's cache, its hosted controls left placed; `fresh` draws it anew.
+pub fn native_cached(
+    view: impl Into<AnyView>,
+    style: StyleRefinement,
+    fresh: bool,
+) -> NativeCached {
     let view = view.into();
-    if fresh {
-        view.into_any_element()
-    } else {
-        view.cached(style).into_any_element()
+    NativeCached {
+        owner: view.entity_id(),
+        fresh,
+        child: if fresh {
+            view.into_any_element()
+        } else {
+            view.cached(style).into_any_element()
+        },
     }
 }
 
-/// `child` drawn at `opacity`.
-pub fn native_opacity(opacity: f32, child: impl Styled + IntoElement) -> AnyElement {
-    child.opacity(opacity).into_any_element()
+pub struct NativeCached {
+    owner: EntityId,
+    fresh: bool,
+    child: AnyElement,
 }
 
-pub type NativeCached = AnyElement;
-pub type NativeOpacity = AnyElement;
+impl NativeCached {
+    fn paint(&mut self, _: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let host = NativeHost::get(window, cx);
+        let from = host.placed();
+        self.child.paint(window, cx);
+        host.keep(self.owner, from, self.fresh);
+    }
+}
+
+wrapper_element!(NativeCached);
+
+/// `child` drawn at `opacity`, the controls it hosts faded with it.
+pub fn native_opacity(opacity: f32, child: impl Styled + IntoElement) -> NativeOpacity {
+    NativeOpacity {
+        opacity,
+        child: child.opacity(opacity).into_any_element(),
+    }
+}
+
+pub struct NativeOpacity {
+    opacity: f32,
+    child: AnyElement,
+}
+
+impl NativeOpacity {
+    fn paint(&mut self, _: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let host = NativeHost::get(window, cx);
+        let outer = host.alpha();
+        host.set_alpha(outer * self.opacity);
+        self.child.paint(window, cx);
+        host.set_alpha(outer);
+    }
+}
+
+wrapper_element!(NativeOpacity);
 
 /// The whole activity, edge to edge: Android draws no title bar, and content keeps to the
 /// system bars through the window's insets.
