@@ -8,11 +8,13 @@ mod jni_entry;
 mod platform;
 mod prewarm;
 mod text_system;
+mod theme;
 mod window;
 
 pub use hooks::{ControlLayer, NativeWindow};
 pub use jni_entry::on_load;
 pub use platform::{AndroidPlatform, open_url_allowing};
+pub use theme::{observe_theme, theme_record};
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 

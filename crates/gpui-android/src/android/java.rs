@@ -25,6 +25,7 @@ pub(crate) struct ActivityRef {
     open_url: JMethodID,
     finish_task: JMethodID,
     measure_control: JMethodID,
+    perform_haptic: JMethodID,
 }
 
 const VOID: JavaType = JavaType::Primitive(Primitive::Void);
@@ -52,6 +53,7 @@ impl ActivityRef {
             jni_str!("measureControl"),
             jni_sig!("(ILjava/nio/ByteBuffer;)J"),
         )?;
+        let perform_haptic = method(jni_str!("performHaptic"), jni_sig!("(I)Z"))?;
         Ok(Self {
             _class: env.new_global_ref(&class)?,
             activity: env.new_global_ref(activity)?,
@@ -63,6 +65,7 @@ impl ActivityRef {
             open_url,
             finish_task,
             measure_control,
+            perform_haptic,
         })
     }
 
@@ -76,6 +79,23 @@ impl ActivityRef {
 
     pub(crate) fn set_back_enabled(&self, enabled: bool) {
         self.call_void(self.set_back_enabled, &[JValue::Bool(enabled).as_jni()]);
+    }
+
+    /// `View.performHapticFeedback(constant)` on the decor view; whether it played.
+    pub(crate) fn perform_haptic(&self, constant: i32) -> bool {
+        with_env("performHaptic", |env| {
+            // SAFETY: the method ID matches `(I)Z`, and the one argument is an int.
+            let played = unsafe {
+                env.call_method_unchecked(
+                    &*self.activity,
+                    self.perform_haptic,
+                    BOOLEAN,
+                    &[JValue::Int(constant).as_jni()],
+                )
+            }?;
+            played.z()
+        })
+        .unwrap_or(false)
     }
 
     pub(crate) fn finish_task(&self) {

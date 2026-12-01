@@ -213,7 +213,7 @@ impl ComposedElement for ToastLayer {
     fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
         let id = window.window_handle().window_id();
         let now = Instant::now();
-        let exit = Motion::native().exit.duration();
+        let exit = crate::core::motion::scaled(Motion::native().exit.duration());
         let reduced_motion = Theme::global(cx).reduced_motion;
         let Some(state) = toasts(cx, id) else {
             return div().into_any_element();

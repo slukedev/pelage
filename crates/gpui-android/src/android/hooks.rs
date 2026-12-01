@@ -16,6 +16,10 @@ pub trait ControlLayer {
     /// An event buffer Kotlin wrote. Never called while GPUI is drawing; the realizer must not
     /// call into GPUI from here either, only schedule work for it.
     fn deliver(&self, events: &[u8]);
+
+    /// The window moved to a new activity whose Compose tree starts empty: everything the layer
+    /// shows must be sent again. Never called while GPUI is drawing.
+    fn reattached(&self) {}
 }
 
 /// A GPUI window's Android side. Main thread only. It holds the window weakly, so callbacks may
@@ -54,6 +58,19 @@ impl NativeWindow {
     /// The display's font scale, for sizing text the way `sp` does.
     pub fn font_scale(&self) -> Option<f32> {
         Some(self.open()?.host()?.config.get().font_scale)
+    }
+
+    /// `Build.VERSION.SDK_INT` of the device.
+    pub fn sdk_int(&self) -> Option<i32> {
+        Some(self.open()?.host()?.config.get().sdk_int)
+    }
+
+    /// Plays `HapticFeedbackConstants` `constant` on the activity's decor view, which honours
+    /// the user's touch feedback setting; whether it played.
+    pub fn perform_haptic(&self, constant: i32) -> bool {
+        self.open()
+            .and_then(|window| window.host())
+            .is_some_and(|host| host.activity.perform_haptic(constant))
     }
 
     /// Hosts `layer`'s controls over this window, replacing any layer set before.

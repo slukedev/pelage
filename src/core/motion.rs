@@ -1,6 +1,7 @@
 //! Motion as data and time: springs and curves sampled by elapsed time, never by frame count.
 
 use std::f32::consts::TAU;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::Window;
@@ -207,15 +208,86 @@ impl Motion {
         exit: Easing::Curve(Curve::new(0.25, 0.1, 0.25, 1.), Duration::from_millis(300)),
     };
 
+    /// Material 3 Expressive's motion scheme, as Compose's `MotionScheme.expressive()` springs
+    /// it: the default spatial spring, with its bounce, for movement; the fast spatial one for
+    /// small quick changes; and the fast effects spring, which never overshoots, for fading out.
+    pub const MATERIAL: Motion = Motion {
+        standard: Easing::Spring(material::DEFAULT_SPATIAL),
+        quick: Easing::Spring(material::FAST_SPATIAL),
+        exit: Easing::Spring(material::FAST_EFFECTS),
+    };
+
     /// The vocabulary of the platform this was built for.
     pub const fn native() -> Motion {
         if cfg!(target_os = "macos") {
             Self::APPLE
         } else if cfg!(target_os = "windows") {
             Self::FLUENT
+        } else if cfg!(target_os = "android") {
+            Self::MATERIAL
         } else {
             Self::ADWAITA
         }
+    }
+}
+
+/// Material 3 Expressive's springs (`ExpressiveMotionTokens` in Compose's material3 1.5), each a
+/// stiffness and damping ratio on a unit mass written as a [`Spring`] whose `response` is
+/// `2 pi / sqrt(stiffness)`. Spatial springs move things and may bounce; effects springs change
+/// colour and opacity and never overshoot.
+pub mod material {
+    use super::Spring;
+
+    /// Stiffness 380, damping 0.8.
+    pub const DEFAULT_SPATIAL: Spring = Spring::new(0.322_32, 0.8);
+    /// Stiffness 800, damping 0.6.
+    pub const FAST_SPATIAL: Spring = Spring::new(0.222_14, 0.6);
+    /// Stiffness 200, damping 0.8.
+    pub const SLOW_SPATIAL: Spring = Spring::new(0.444_29, 0.8);
+    /// Stiffness 1600, damping 1.
+    pub const DEFAULT_EFFECTS: Spring = Spring::new(0.157_08, 1.);
+    /// Stiffness 3800, damping 1.
+    pub const FAST_EFFECTS: Spring = Spring::new(0.101_93, 1.);
+    /// Stiffness 800, damping 1.
+    pub const SLOW_EFFECTS: Spring = Spring::new(0.222_14, 1.);
+}
+
+/// The system's animation duration scale, as an `f32`'s bits: Android's animator duration scale.
+/// 1 where the system has none.
+static DURATION_SCALE: AtomicU32 = AtomicU32::new(0x3f80_0000);
+
+/// How much longer than written animations run: 1 normally, 2 at double length, 0 for none.
+pub fn duration_scale() -> f32 {
+    f32::from_bits(DURATION_SCALE.load(Ordering::Relaxed))
+}
+
+/// For a platform with a system-wide scale; a negative or broken value counts as 1.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn set_duration_scale(scale: f32) {
+    let scale = if scale.is_finite() && scale >= 0. {
+        scale
+    } else {
+        1.
+    };
+    DURATION_SCALE.store(scale.to_bits(), Ordering::Relaxed);
+}
+
+/// The longest scale honoured; Android's developer options stop at 10.
+const MAX_SCALE: f32 = 10.;
+
+/// How long `duration` lasts under the system's scale.
+pub fn scaled(duration: Duration) -> Duration {
+    duration.mul_f32(duration_scale().min(MAX_SCALE))
+}
+
+/// Elapsed wall time as the written easing sees it under `scale`.
+fn unscaled(elapsed: Duration, scale: f32) -> Duration {
+    if scale <= 0. {
+        Duration::MAX
+    } else if scale == 1. {
+        elapsed
+    } else {
+        elapsed.div_f32(scale.min(MAX_SCALE))
     }
 }
 
@@ -237,15 +309,25 @@ impl Animation {
     }
 
     pub fn progress(&self, now: Instant) -> f32 {
-        if self.reduced || self.is_done(now) {
-            return 1.;
-        }
-        self.easing
-            .sample(now.saturating_duration_since(self.started))
+        self.progress_at(now, duration_scale())
     }
 
     pub fn is_done(&self, now: Instant) -> bool {
-        self.reduced || now.saturating_duration_since(self.started) >= self.easing.duration()
+        self.is_done_at(now, duration_scale())
+    }
+
+    fn progress_at(&self, now: Instant, scale: f32) -> f32 {
+        if self.is_done_at(now, scale) {
+            return 1.;
+        }
+        self.easing
+            .sample(unscaled(now.saturating_duration_since(self.started), scale))
+    }
+
+    fn is_done_at(&self, now: Instant, scale: f32) -> bool {
+        self.reduced
+            || unscaled(now.saturating_duration_since(self.started), scale)
+                >= self.easing.duration()
     }
 }
 
@@ -382,6 +464,58 @@ mod tests {
         assert_eq!(at(1000), 1.);
         assert!(!animation.is_done(started + Duration::from_millis(99)));
         assert!(animation.is_done(started + Duration::from_millis(100)));
+    }
+
+    #[test]
+    fn material_springs_match_compose_stiffness_and_damping() {
+        use material::*;
+        for (spring, stiffness, damping) in [
+            (DEFAULT_SPATIAL, 380., 0.8),
+            (FAST_SPATIAL, 800., 0.6),
+            (SLOW_SPATIAL, 200., 0.8),
+            (DEFAULT_EFFECTS, 1600., 1.),
+            (FAST_EFFECTS, 3800., 1.),
+            (SLOW_EFFECTS, 800., 1.),
+        ] {
+            let omega = TAU / spring.response;
+            let error = (omega * omega - stiffness).abs() / stiffness;
+            assert!(error < 1e-3, "{spring:?} is off by {error}");
+            assert_eq!(spring.damping_fraction, damping);
+        }
+    }
+
+    #[test]
+    fn material_spatial_springs_bounce_and_effects_springs_do_not() {
+        let peak = |spring: Spring| {
+            (0..600)
+                .map(|i| spring.sample(i as f32 / 600.))
+                .fold(0., f32::max)
+        };
+        assert!(peak(material::DEFAULT_SPATIAL) > 1.01);
+        assert!(peak(material::FAST_SPATIAL) > 1.05);
+        assert!(peak(material::FAST_EFFECTS) <= 1.);
+        assert!(Motion::MATERIAL.exit.duration() < Duration::from_millis(400));
+    }
+
+    #[test]
+    fn a_doubled_duration_scale_takes_twice_as_long() {
+        let started = Instant::now();
+        let animation = Animation {
+            easing: Easing::Curve(Curve::LINEAR, Duration::from_millis(100)),
+            started,
+            reduced: false,
+        };
+        let at = started + Duration::from_millis(100);
+        assert!((animation.progress_at(at, 2.) - 0.5).abs() < 1e-3);
+        assert!(!animation.is_done_at(at, 2.));
+        assert!(animation.is_done_at(started + Duration::from_millis(200), 2.));
+    }
+
+    #[test]
+    fn a_zero_duration_scale_lands_at_once() {
+        let animation = Animation::new(Motion::MATERIAL.standard, false);
+        assert!(animation.is_done_at(animation.started, 0.));
+        assert_eq!(animation.progress_at(animation.started, 0.), 1.);
     }
 
     #[test]

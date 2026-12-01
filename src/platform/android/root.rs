@@ -4,24 +4,15 @@
 //! iPhone.
 
 use gpui::{
-    AnyElement, AnyView, App, Bounds, EntityId, IntoElement, ParentElement, Pixels, Rgba,
-    SharedString, StyleRefinement, Styled, Window, WindowBackgroundAppearance, WindowOptions, div,
-    px,
+    AnyElement, AnyView, App, Bounds, EntityId, IntoElement, ParentElement, Pixels, SharedString,
+    StyleRefinement, Styled, Window, WindowBackgroundAppearance, WindowOptions, div, px,
 };
 
 use crate::controls::toast::toast_layer;
 use crate::core::element::wrapper_element;
 use crate::core::sidebar::SidebarMetrics;
-use crate::core::theme::{Appearance, Theme};
 use crate::platform::android::host::NativeHost;
-
-/// Material 3's baseline `surface`; dynamic colour arrives with the theme feed.
-fn surface(cx: &App) -> Rgba {
-    match Theme::global(cx).appearance {
-        Appearance::Dark => gpui::rgb(0x141218),
-        Appearance::Light => gpui::rgb(0xfef7ff),
-    }
-}
+use crate::platform::android::system::tokens;
 
 /// The window's content over Android's surface colour, edge to edge.
 pub fn native_root(child: impl IntoElement) -> NativeRoot {
@@ -66,7 +57,7 @@ impl NativeRoot {
     }
 
     fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        window.paint_quad(gpui::fill(bounds, surface(cx)));
+        window.paint_quad(gpui::fill(bounds, tokens::window_background()));
         self.child.paint(window, cx);
         let host = NativeHost::get(window, cx);
         host.commit();

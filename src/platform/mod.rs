@@ -67,11 +67,13 @@ pub(crate) use macos::feedback;
 #[cfg(target_os = "windows")]
 pub(crate) use windows::feedback;
 
+#[cfg(target_os = "android")]
+pub(crate) use android::haptics;
 #[cfg(target_os = "ios")]
 pub(crate) use ios::haptics;
 
-/// Haptics are an iPhone's; elsewhere playing one does nothing.
-#[cfg(not(target_os = "ios"))]
+/// Haptics are a phone's; elsewhere playing one does nothing.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub(crate) mod haptics {
     use gpui::{App, Window};
 

@@ -1,7 +1,8 @@
 //! Touch feedback: what happened, in the terms the system's haptics use.
 
-/// Played on hardware that has haptics, the iPhone; nothing elsewhere. UIKit controls that give
-/// their own, as a switch flipping or a slider crossing a tick, need none added.
+/// Played on hardware that has haptics, iPhone and Android phones; nothing elsewhere. Native
+/// controls that give their own, as a switch flipping or a slider crossing a tick, need none
+/// added. On Android `Warning` and `Error` play the same rejection effect.
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Haptic {
     /// A selection moved: a picker's value ticking past, a tab changing.

@@ -16,7 +16,6 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
-import androidx.activity.enableEdgeToEdge
 import androidx.annotation.Keep
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -30,6 +29,7 @@ import dev.sluke.nativegpui.host.FrameDriver
 import dev.sluke.nativegpui.host.Metrics
 import dev.sluke.nativegpui.links.Links
 import dev.sluke.nativegpui.surface.GpuiSurfaceView
+import dev.sluke.nativegpui.theme.ThemeFeed
 import java.nio.ByteBuffer
 
 /**
@@ -45,6 +45,8 @@ open class NativeGpuiActivity : ComponentActivity() {
     private lateinit var frameDriver: FrameDriver
     private val config = ConfigWriter()
     private var insets = WindowInsetsCompat.CONSUMED
+    private val themeFeed = ThemeFeed(this) { record, length -> NativeBridge.nativeTheme(record, length) }
+    private var themeStarted = false
 
     private val backCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
@@ -53,8 +55,11 @@ open class NativeGpuiActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Not activity's enableEdgeToEdge(): its configuration listener re-reads night mode from
+        // the decor view's resources, which lag a handled uiMode change, and set the bar icons
+        // back to the old appearance after every runtime switch.
+        WindowCompat.enableEdgeToEdge(window)
         window.isNavigationBarContrastEnforced = false
         applyDebugEnvironment()
         if (!loadLibrary()) {
@@ -103,6 +108,8 @@ open class NativeGpuiActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, backCallback)
         followAppearance()
         pushConfig()
+        themeFeed.start()
+        themeStarted = true
         NativeBridge.nativeStart(handle)
     }
 
@@ -111,6 +118,7 @@ open class NativeGpuiActivity : ComponentActivity() {
         if (handle == 0L) return
         followAppearance()
         pushConfig()
+        themeFeed.push()
     }
 
     override fun onStart() {
@@ -120,6 +128,8 @@ open class NativeGpuiActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Accessibility timeouts and contrast may have changed while another app was in front.
+        if (themeStarted) themeFeed.push()
         lifecycle(NativeBridge.RESUMED)
     }
 
@@ -140,6 +150,10 @@ open class NativeGpuiActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (themeStarted) {
+            themeFeed.stop()
+            themeStarted = false
+        }
         if (handle != 0L) {
             if (isFinishing) lifecycle(NativeBridge.FINISHING)
             frameDriver.release()
@@ -153,7 +167,11 @@ open class NativeGpuiActivity : ComponentActivity() {
         if (handle != 0L) NativeBridge.nativeLifecycle(handle, phase)
     }
 
-    /** Status and navigation bar icons follow the appearance GPUI draws in. */
+    /**
+     * Status and navigation bar icons follow the appearance GPUI draws in: dark icons over a
+     * light surface, light icons over a dark one. Read from the activity's own configuration,
+     * which is current inside onConfigurationChanged.
+     */
     private fun followAppearance() {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         val light = !isNight()
@@ -161,9 +179,7 @@ open class NativeGpuiActivity : ComponentActivity() {
         controller.isAppearanceLightNavigationBars = light
     }
 
-    private fun isNight(): Boolean =
-        resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
-            Configuration.UI_MODE_NIGHT_YES
+    private fun isNight(): Boolean = ThemeFeed.isNight(resources.configuration)
 
     private fun pushConfig() {
         if (handle == 0L) return
@@ -288,6 +304,10 @@ open class NativeGpuiActivity : ComponentActivity() {
 
     @Keep
     fun measureControl(kind: Int, props: ByteBuffer?): Long = Metrics.measure(kind, props)
+
+    /** `HapticFeedbackConstants` [constant] on the decor view; whether it played. */
+    @Keep
+    fun performHaptic(constant: Int): Boolean = window.decorView.performHapticFeedback(constant)
 
     @Keep
     fun finishTask() {
