@@ -46,7 +46,7 @@ pub(crate) struct PlatformState {
     windows: RefCell<Vec<Weak<WindowState>>>,
     finish_launching: Callback<dyn FnOnce()>,
     launched: Cell<bool>,
-    /// GPUI panics if it cannot resolve a font, so it launches only once the primary family is
+    /// GPUI panics if it cannot resolve a font, so it launches only once the system fonts are
     /// loaded.
     fonts_ready: Cell<bool>,
     reopen: Callback<dyn FnMut()>,
@@ -216,19 +216,13 @@ impl PlatformState {
     pub(crate) fn memory_warning(&self) {
         Self::with_callback(&self.memory_warning, |callback| callback());
     }
-
-    fn refresh_windows(&self) {
-        for window in self.live_windows() {
-            window.force_full_frame();
-        }
-    }
 }
 
 /// GPUI's platform on Android phones, foldables and tablets.
 ///
 /// [`Platform::run`] returns at once: Android owns the main loop. The launch callback runs when
-/// the first activity's surface exists and the system's primary font family is loaded, so the
-/// app's first window can draw text immediately.
+/// the first activity's surface exists and the system fonts are loaded, so the app's first
+/// window can draw text immediately.
 pub struct AndroidPlatform(pub(crate) Rc<PlatformState>);
 
 impl AndroidPlatform {
@@ -262,15 +256,11 @@ impl AndroidPlatform {
             text_system,
             &background_executor,
             &foreground_executor,
-            move |all| {
-                let Some(state) = weak.upgrade() else {
-                    return;
-                };
-                if !all {
+            move || {
+                if let Some(state) = weak.upgrade() {
                     state.fonts_ready.set(true);
                     state.try_launch();
                 }
-                state.refresh_windows();
             },
         );
         Self(state)
@@ -312,8 +302,8 @@ impl Platform for AndroidPlatform {
         self.0.text_system.clone()
     }
 
-    /// Returns at once. The launch callback runs when the first activity has a surface and the
-    /// primary font family is loaded.
+    /// Returns at once. The launch callback runs when the first activity has a surface, the
+    /// system fonts are loaded and the first renderer is made.
     fn run(&self, on_finish_launching: Box<dyn FnOnce()>) {
         *self.0.finish_launching.borrow_mut() = Some(on_finish_launching);
         self.0.try_launch();

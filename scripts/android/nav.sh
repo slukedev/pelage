@@ -252,5 +252,8 @@ app_lines=$(awk -v pid="$pid" '$3 == pid' "$log")
 if grep -qE 'panicked|FATAL EXCEPTION' <<<"$app_lines"; then
   miss "$package panicked or threw"
 fi
+skipped=$(grep -E 'Choreographer.*Skipped [0-9]+ frames' <<<"$app_lines" | sed -E 's/.*Skipped ([0-9]+) frames.*/\1/' | paste -sd, - || true)
+step "frames Choreographer reported skipped: ${skipped:-none}"
+grep -E 'system font files loaded|renderer ready' <<<"$app_lines" | sed 's/^/nav: /' || true
 (( fail == 0 )) || exit 1
 step 'pushed, went back by key and gesture, opened both menus, ran a chord, typed, and laid out two panes'

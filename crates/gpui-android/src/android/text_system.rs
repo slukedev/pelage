@@ -1,6 +1,6 @@
 //! Text through `gpui_wgpu`'s cosmic-text system with Android's own fonts. fontdb does not look
-//! in `/system/fonts`, so the files there are mapped (never copied) on the background executor:
-//! the Roboto family first, then every other face, each batch followed by a redraw.
+//! in `/system/fonts`, so the files there are mapped (never copied) and parsed on the background
+//! executor, all before GPUI launches.
 
 use gpui::{BackgroundExecutor, PlatformTextSystem};
 use gpui_wgpu::CosmicTextSystem;
@@ -9,6 +9,7 @@ use std::{
     fs::File,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Instant,
 };
 
 /// The platform's sans-serif on AOSP and Pixel devices; other faces fill in through fallback.
@@ -54,54 +55,43 @@ fn map(path: &Path) -> Option<&'static [u8]> {
     Some(&mapping[..])
 }
 
-/// Adds faces one file at a time, so the text system's lock is held only briefly between UI
-/// frames that shape text.
-fn add(text_system: &CosmicTextSystem, files: &[PathBuf]) -> usize {
-    let mut added = 0;
-    for path in files {
-        let Some(bytes) = map(path) else {
-            continue;
-        };
-        if text_system.add_fonts(vec![Cow::Borrowed(bytes)]).is_ok() {
-            added += 1;
-        }
-    }
-    added
-}
-
-/// Loads the system fonts off the UI thread. `loaded` runs on the UI thread with `false` once
-/// the primary family is in, which is when GPUI can first shape text, and with `true` once
-/// every face is.
+/// Loads every system face on a worker, in one batch: the text system's lock is taken once,
+/// before GPUI launches, so the UI thread never waits on it or shapes against a font list that
+/// is still growing. `loaded` runs on the UI thread once every face is in; the first window's
+/// renderer is made on another worker meanwhile, and GPUI launches when both are done.
 pub(crate) fn load_system_fonts(
     text_system: Arc<CosmicTextSystem>,
     background: &BackgroundExecutor,
     foreground: &gpui::ForegroundExecutor,
-    loaded: impl Fn(bool) + 'static,
+    loaded: impl FnOnce() + 'static,
 ) {
-    let primary = background.spawn({
-        let text_system = text_system.clone();
-        async move {
-            let (mut primary, mut rest): (Vec<_>, Vec<_>) =
-                font_files().into_iter().partition(|p| is_primary(p));
-            if primary.is_empty() {
-                log::warn!("no {PRIMARY_FAMILY} in the system fonts; loading every face first");
-                std::mem::swap(&mut primary, &mut rest);
-            }
-            let count = add(&text_system, &primary);
-            (count, rest)
+    let task = background.spawn(async move {
+        let started = Instant::now();
+        let mut files = font_files();
+        // The primary family first, so its faces win ties in fontdb's matching.
+        files.sort_by_key(|path| !is_primary(path));
+        if !files.iter().any(|path| is_primary(path)) {
+            log::warn!("no {PRIMARY_FAMILY} in the system fonts; text falls back to another face");
         }
+        let fonts: Vec<Cow<'static, [u8]>> = files
+            .iter()
+            .filter_map(|path| map(path))
+            .map(Cow::Borrowed)
+            .collect();
+        let count = fonts.len();
+        if let Err(error) = text_system.add_fonts(fonts) {
+            log::error!("system fonts refused: {error:#}");
+        }
+        (count, started.elapsed())
     });
-    let background = background.clone();
     foreground
         .spawn(async move {
-            let (count, rest) = primary.await;
-            log::info!("{count} {PRIMARY_FAMILY} faces loaded");
-            loaded(false);
-            let others = background
-                .spawn(async move { add(&text_system, &rest) })
-                .await;
-            log::info!("{others} more system font files loaded");
-            loaded(true);
+            let (count, took) = task.await;
+            log::info!(
+                "{count} system font files loaded in {} ms, off the UI thread",
+                took.as_millis()
+            );
+            loaded();
         })
         .detach();
 }

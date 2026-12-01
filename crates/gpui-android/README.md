@@ -71,9 +71,11 @@ every frame of the keyboard's animation. The appearance is the configuration's n
 ## Text
 
 `gpui_wgpu`'s cosmic-text system without fontdb's own scan, which skips Android's fonts. The
-files in `/system/fonts` and `/product/fonts` are memory-mapped (never copied) on the background
-executor, Roboto first, the rest after, one file per lock so shaping on the UI thread never
-waits long; each stage redraws every window. Glyphs are grayscale at device density.
+files in `/system/fonts` and `/product/fonts` are memory-mapped (never copied) and parsed on the
+background executor in one batch, Roboto first, while another worker makes the first window's
+renderer. GPUI launches when both are done, so the UI thread never takes the text system's lock
+while fonts load and never shapes against a list that is still growing. Glyphs are grayscale at
+device density.
 
 ## Clipboard and links
 
