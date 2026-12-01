@@ -3,6 +3,7 @@
 //! and realizes what the shared layers need to run there; the hosted control layer, its frame
 //! batch and the Material feedback arrive in the next stages.
 
+pub(crate) mod batch;
 #[cfg(target_os = "android")]
 pub(crate) mod dialogs;
 #[cfg(target_os = "android")]
