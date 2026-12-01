@@ -135,7 +135,7 @@ impl HostConfig {
     }
 
     /// Physical pixels to GPUI pixels (dp).
-    pub(crate) fn to_dp(&self, px: f32) -> f32 {
+    pub(crate) fn to_dp(self, px: f32) -> f32 {
         px / self.density
     }
 }

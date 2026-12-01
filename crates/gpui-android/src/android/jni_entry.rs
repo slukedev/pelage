@@ -92,7 +92,7 @@ macro_rules! native {
     };
 }
 
-fn natives() -> [NativeMethod<'static>; 13] {
+fn natives() -> [NativeMethod<'static>; 14] {
     [
         native!(
             "nativeInit",
@@ -199,6 +199,18 @@ fn natives() -> [NativeMethod<'static>; 13] {
                     jlong,
                     f64,
                     JString<'static>,
+                )
+        ),
+        native!(
+            "nativeEvents",
+            "(JLjava/nio/ByteBuffer;I)V",
+            native_events
+                as extern "system" fn(
+                    EnvUnowned<'static>,
+                    JClass<'static>,
+                    jlong,
+                    JByteBuffer<'static>,
+                    jint,
                 )
         ),
         native!(
@@ -552,6 +564,17 @@ extern "system" fn native_event<'local>(
     _long: jlong,
     _double: f64,
     _string: JString<'local>,
+) {
+}
+
+/// Hosted controls' events, encoded by Kotlin's `EventWriter` into one buffer per input
+/// dispatch; the control layer decodes them from M2 on.
+extern "system" fn native_events<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    _handle: jlong,
+    _events: JByteBuffer<'local>,
+    _length: jint,
 ) {
 }
 

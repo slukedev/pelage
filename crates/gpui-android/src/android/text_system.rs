@@ -69,19 +69,24 @@ fn add(text_system: &CosmicTextSystem, files: &[PathBuf]) -> usize {
     added
 }
 
-/// Loads the system fonts off the UI thread. `loaded` runs on the UI thread after the primary
-/// family is in and again once every face is.
+/// Loads the system fonts off the UI thread. `loaded` runs on the UI thread with `false` once
+/// the primary family is in, which is when GPUI can first shape text, and with `true` once
+/// every face is.
 pub(crate) fn load_system_fonts(
     text_system: Arc<CosmicTextSystem>,
     background: &BackgroundExecutor,
     foreground: &gpui::ForegroundExecutor,
-    loaded: impl Fn() + 'static,
+    loaded: impl Fn(bool) + 'static,
 ) {
     let primary = background.spawn({
         let text_system = text_system.clone();
         async move {
-            let (primary, rest): (Vec<_>, Vec<_>) =
+            let (mut primary, mut rest): (Vec<_>, Vec<_>) =
                 font_files().into_iter().partition(|p| is_primary(p));
+            if primary.is_empty() {
+                log::warn!("no {PRIMARY_FAMILY} in the system fonts; loading every face first");
+                std::mem::swap(&mut primary, &mut rest);
+            }
             let count = add(&text_system, &primary);
             (count, rest)
         }
@@ -91,12 +96,12 @@ pub(crate) fn load_system_fonts(
         .spawn(async move {
             let (count, rest) = primary.await;
             log::info!("{count} {PRIMARY_FAMILY} faces loaded");
-            loaded();
+            loaded(false);
             let others = background
                 .spawn(async move { add(&text_system, &rest) })
                 .await;
             log::info!("{others} more system font files loaded");
-            loaded();
+            loaded(true);
         })
         .detach();
 }

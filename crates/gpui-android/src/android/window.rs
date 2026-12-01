@@ -371,7 +371,7 @@ impl WindowState {
         let should_close = self.callbacks.borrow_mut().should_close.take();
         if let Some(mut should_close) = should_close {
             // The activity is already finishing; the answer cannot keep it.
-            let _ = self.in_gpui(|| should_close());
+            let _ = self.in_gpui(&mut should_close);
         }
         let close = self.callbacks.borrow_mut().close.take();
         if let Some(close) = close {

@@ -45,6 +45,9 @@ pub(crate) struct PlatformState {
     windows: RefCell<Vec<Weak<WindowState>>>,
     finish_launching: Callback<dyn FnOnce()>,
     launched: Cell<bool>,
+    /// GPUI panics if it cannot resolve a font, so it launches only once the primary family is
+    /// loaded.
+    fonts_ready: Cell<bool>,
     reopen: Callback<dyn FnMut()>,
     lifecycle: Callback<dyn FnMut(AppLifecyclePhase)>,
     memory_warning: Callback<dyn FnMut()>,
@@ -117,16 +120,37 @@ impl PlatformState {
     /// window can create its renderer at once; a later activity reattaches the front window,
     /// or asks the app to reopen one.
     pub(crate) fn surface_ready(&self, host: &Rc<Host>) {
-        if let Some(launch) = self.finish_launching.borrow_mut().take() {
-            self.launched.set(true);
-            launch();
-        } else if self.launched.get() && self.front_window().is_none() {
+        if self.try_launch() {
+            return;
+        }
+        if self.launched.get() && self.front_window().is_none() {
             Self::with_callback(&self.reopen, |callback| callback());
         }
         if let Some(window) = self.front_window() {
             window.attach(host);
             window.surface_changed();
         }
+    }
+
+    fn can_launch(&self) -> bool {
+        self.fonts_ready.get() && self.host().is_some_and(|host| host.has_surface())
+    }
+
+    /// Runs GPUI's launch callback once fonts and a surface are both there. Returns whether it
+    /// ran now.
+    fn try_launch(&self) -> bool {
+        if !self.can_launch() {
+            return false;
+        }
+        let Some(launch) = self.finish_launching.borrow_mut().take() else {
+            return false;
+        };
+        self.launched.set(true);
+        launch();
+        if let (Some(host), Some(window)) = (self.host(), self.front_window()) {
+            window.attach(&host);
+        }
+        true
     }
 
     pub(crate) fn lifecycle_changed(&self, phase: AppLifecyclePhase) {
@@ -155,7 +179,8 @@ impl PlatformState {
 /// GPUI's platform on Android phones, foldables and tablets.
 ///
 /// [`Platform::run`] returns at once: Android owns the main loop. The launch callback runs when
-/// the first activity's surface exists, so the app's first window can draw immediately.
+/// the first activity's surface exists and the system's primary font family is loaded, so the
+/// app's first window can draw text immediately.
 pub struct AndroidPlatform(pub(crate) Rc<PlatformState>);
 
 impl AndroidPlatform {
@@ -176,6 +201,7 @@ impl AndroidPlatform {
             windows: RefCell::new(Vec::new()),
             finish_launching: RefCell::new(None),
             launched: Cell::new(false),
+            fonts_ready: Cell::new(false),
             reopen: RefCell::new(None),
             lifecycle: RefCell::new(None),
             memory_warning: RefCell::new(None),
@@ -187,10 +213,15 @@ impl AndroidPlatform {
             text_system,
             &background_executor,
             &foreground_executor,
-            move || {
-                if let Some(state) = weak.upgrade() {
-                    state.refresh_windows();
+            move |all| {
+                let Some(state) = weak.upgrade() else {
+                    return;
+                };
+                if !all {
+                    state.fonts_ready.set(true);
+                    state.try_launch();
                 }
+                state.refresh_windows();
             },
         );
         Self(state)
@@ -232,15 +263,11 @@ impl Platform for AndroidPlatform {
         self.0.text_system.clone()
     }
 
-    /// Returns at once. The launch callback runs when the first activity has a surface.
+    /// Returns at once. The launch callback runs when the first activity has a surface and the
+    /// primary font family is loaded.
     fn run(&self, on_finish_launching: Box<dyn FnOnce()>) {
-        let has_surface = self.0.host().is_some_and(|host| host.has_surface());
-        if has_surface {
-            self.0.launched.set(true);
-            on_finish_launching();
-        } else {
-            *self.0.finish_launching.borrow_mut() = Some(on_finish_launching);
-        }
+        *self.0.finish_launching.borrow_mut() = Some(on_finish_launching);
+        self.0.try_launch();
     }
 
     /// Finishes the activity and removes its task; the process is Android's to end.
