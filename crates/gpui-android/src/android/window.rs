@@ -426,7 +426,7 @@ impl WindowState {
     }
 }
 
-fn surface_config(width: i32, height: i32) -> WgpuSurfaceConfig {
+pub(crate) fn surface_config(width: i32, height: i32) -> WgpuSurfaceConfig {
     WgpuSurfaceConfig {
         size: size(DevicePixels(width.max(1)), DevicePixels(height.max(1))),
         transparent: false,
@@ -453,15 +453,30 @@ impl AndroidWindow {
             .borrow()
             .clone()
             .ok_or_else(|| anyhow!("the activity has no surface yet"))?;
-        let (width, height) = host.surface_size.get();
-        let started = Instant::now();
-        let renderer = WgpuRenderer::new(
-            platform.gpu.clone(),
-            &surface,
-            surface_config(width, height),
-            None,
-        )?;
-        log::info!("renderer ready in {} ms", started.elapsed().as_millis());
+        let prewarmed = platform.prewarm.borrow_mut().take(&surface);
+        let (renderer, (width, height)) = match prewarmed {
+            Some(prewarmed) => {
+                if platform.gpu.borrow().is_none() {
+                    *platform.gpu.borrow_mut() = Some(prewarmed.context);
+                }
+                (prewarmed.renderer, prewarmed.size)
+            }
+            None => {
+                let (width, height) = host.surface_size.get();
+                let started = Instant::now();
+                let renderer = WgpuRenderer::new(
+                    platform.gpu.clone(),
+                    &surface,
+                    surface_config(width, height),
+                    None,
+                )?;
+                log::info!(
+                    "renderer ready in {} ms, made on the UI thread",
+                    started.elapsed().as_millis()
+                );
+                (renderer, (width, height))
+            }
+        };
         let state = Rc::new(WindowState {
             handle,
             host: RefCell::new(Rc::downgrade(&host)),

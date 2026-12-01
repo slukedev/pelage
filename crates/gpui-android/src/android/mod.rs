@@ -6,6 +6,7 @@ mod host;
 mod java;
 mod jni_entry;
 mod platform;
+mod prewarm;
 mod text_system;
 mod window;
 

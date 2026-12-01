@@ -363,9 +363,17 @@ extern "system" fn native_surface<'local>(
             return;
         };
         let window = front_window(&state, &host);
+        let current = host
+            .surface
+            .borrow()
+            .as_ref()
+            .map(|current| current.0.ptr().as_ptr() as usize);
         if surface.is_null() {
             if let Some(window) = &window {
                 window.surface_destroyed();
+            }
+            if let Some(current) = current {
+                state.surface_lost(current);
             }
             host.surface.borrow_mut().take();
             return;
@@ -392,6 +400,9 @@ extern "system" fn native_surface<'local>(
         if !same {
             if let Some(window) = &window {
                 window.surface_destroyed();
+            }
+            if let Some(current) = current {
+                state.surface_lost(current);
             }
             *host.surface.borrow_mut() = Some(Surface(native));
         }

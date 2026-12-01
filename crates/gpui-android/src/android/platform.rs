@@ -2,6 +2,7 @@ use super::{
     dispatcher::AndroidDispatcher,
     display::AndroidDisplay,
     host::Host,
+    prewarm::Prewarm,
     text_system,
     window::{AndroidWindow, WindowState},
 };
@@ -52,6 +53,8 @@ pub(crate) struct PlatformState {
     lifecycle: Callback<dyn FnMut(AppLifecyclePhase)>,
     memory_warning: Callback<dyn FnMut()>,
     keyboard_mapper: Rc<AndroidKeyboardMapper>,
+    /// The first window's renderer, made on a worker before GPUI launches.
+    pub(crate) prewarm: RefCell<Prewarm>,
 }
 
 impl PlatformState {
@@ -119,7 +122,8 @@ impl PlatformState {
     /// The activity's surface exists. GPUI launches on the first one, so the app's first
     /// window can create its renderer at once; a later activity reattaches the front window,
     /// or asks the app to reopen one.
-    pub(crate) fn surface_ready(&self, host: &Rc<Host>) {
+    pub(crate) fn surface_ready(self: &Rc<Self>, host: &Rc<Host>) {
+        self.start_prewarm(host);
         if self.try_launch() {
             return;
         }
@@ -133,7 +137,51 @@ impl PlatformState {
     }
 
     fn can_launch(&self) -> bool {
-        self.fonts_ready.get() && self.host().is_some_and(|host| host.has_surface())
+        self.fonts_ready.get()
+            && self.host().is_some_and(|host| host.has_surface())
+            && !self.prewarm.borrow().is_running()
+    }
+
+    /// Before the first window exists, starts making its renderer on a worker; GPUI launches
+    /// when it is ready.
+    fn start_prewarm(self: &Rc<Self>, host: &Host) {
+        if self.launched.get() || self.gpu.borrow().is_some() {
+            return;
+        }
+        let Some(surface) = host.surface.borrow().clone() else {
+            return;
+        };
+        let (width, height) = host.surface_size.get();
+        if width <= 0 || height <= 0 {
+            return;
+        }
+        let (sender, receiver) = oneshot::channel::<()>();
+        self.prewarm.borrow_mut().start(
+            &surface,
+            super::window::surface_config(width, height),
+            move || {
+                let _ = sender.send(());
+            },
+        );
+        if !self.prewarm.borrow().is_running() {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        self.foreground_executor
+            .spawn(async move {
+                let _ = receiver.await;
+                if let Some(state) = weak.upgrade() {
+                    state.prewarm.borrow_mut().finish();
+                    state.try_launch();
+                }
+            })
+            .detach();
+    }
+
+    /// The activity's surface is going away: a renderer still being made on it is finished and
+    /// dropped first, so no swapchain outlives the native window.
+    pub(crate) fn surface_lost(&self, surface: usize) {
+        self.prewarm.borrow_mut().surface_lost(surface);
     }
 
     /// Runs GPUI's launch callback once fonts and a surface are both there. Returns whether it
@@ -206,6 +254,7 @@ impl AndroidPlatform {
             lifecycle: RefCell::new(None),
             memory_warning: RefCell::new(None),
             keyboard_mapper: Rc::new(AndroidKeyboardMapper),
+            prewarm: RefCell::new(Prewarm::Idle),
         });
         PLATFORM.with(|platform| *platform.borrow_mut() = Rc::downgrade(&state));
         let weak = Rc::downgrade(&state);
