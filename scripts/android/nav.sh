@@ -58,7 +58,7 @@ shot() {
   "${adb[@]}" exec-out screencap -p >"$out/android-nav-$1.png"
   local size
   size=$(wc -c <"$out/android-nav-$1.png")
-  (( size > 40000 )) || miss "$1 looks blank ($size bytes)"
+  (( size > ${2:-40000} )) || miss "$1 looks blank ($size bytes)"
 }
 
 # The app's own log lines, captured as they come: the emulator's ring buffer is too busy to
@@ -118,6 +118,19 @@ PY
 
 # Whether dump $1 has a node labelled $2.
 labelled() { [[ -n $(centre "$1" "$2") ]]; }
+
+# Waits up to 12 s for the pushed page (its bar's Back arrow) to be on screen, saved as dump $1:
+# the page shows a vsync after the frame that selected it is drawn, later on a starved emulator.
+pushed() {
+  local _
+  for _ in 1 2 3 4 5 6; do
+    ui "$1"
+    labelled "$1" Back && return 0
+    sleep 0.5
+  done
+  miss "the page never showed after \"$1\""
+  return 1
+}
 
 tap_label() {
   local at
@@ -183,7 +196,8 @@ sleep 1
 step 'the document picker, the colour sheet and a Custom Tab'
 "${adb[@]}" shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_O
 sleep 3
-shot picker-light
+# The system's picker with no recent files is mostly white, so its floor is lower.
+shot picker-light 20000
 ours || "${adb[@]}" shell input keyevent KEYCODE_BACK
 expect 'smoke: nav opened 0' 15
 sleep 1
@@ -247,7 +261,7 @@ sleep 1.5
 step 'type into the GPUI field through the input method'
 ui list4
 tap_label list4 Travel && expect 'smoke: nav page travel'
-sleep 1.5
+pushed travel
 at=$(where field)
 if [[ -n $at ]]; then
   read -r x y <<<"$at"
@@ -306,7 +320,7 @@ sleep 2
 shot after-second
 ui after-second
 tap_label after-second Inbox && expect 'smoke: nav page inbox'
-sleep 1.5
+pushed after-second-page
 shot after-second-pushed
 "${adb[@]}" shell input keyevent KEYCODE_BACK
 sleep 1.5
