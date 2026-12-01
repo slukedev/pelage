@@ -1,6 +1,7 @@
 package dev.sluke.nativegpui.host
 
 import dev.sluke.nativegpui.bridge.Kind
+import dev.sluke.nativegpui.feedback.FeedbackMetrics
 import java.nio.ByteBuffer
 
 /**
@@ -16,6 +17,7 @@ object Metrics {
     fun measure(kind: Int, props: ByteBuffer?): Long =
         when (kind) {
             Kind.SWITCH -> pack(SWITCH_WIDTH, maxOf(SWITCH_HEIGHT, TOUCH_TARGET))
+            Kind.SNACKBAR -> FeedbackMetrics.snackbar(props)
             else -> -1L
         }
 

@@ -73,6 +73,13 @@ impl NativeWindow {
             .is_some_and(|host| host.activity.perform_haptic(constant))
     }
 
+    /// Speaks `text` to TalkBack, politely, when an accessibility service is on.
+    pub fn announce(&self, text: &str) {
+        if let Some(host) = self.open().and_then(|window| window.host()) {
+            host.activity.announce(text);
+        }
+    }
+
     /// Hosts `layer`'s controls over this window, replacing any layer set before.
     pub fn set_control_layer(&self, layer: Option<Rc<dyn ControlLayer>>) {
         if let Some(window) = self.open() {

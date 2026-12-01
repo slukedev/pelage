@@ -12,6 +12,7 @@ import android.os.PersistableBundle
 import android.system.Os
 import android.util.Log
 import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityManager
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
@@ -23,6 +24,7 @@ import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import dev.sluke.nativegpui.bridge.ConfigWriter
 import dev.sluke.nativegpui.bridge.NativeBridge
+import dev.sluke.nativegpui.feedback.FeedbackMetrics
 import dev.sluke.nativegpui.host.ControlHost
 import dev.sluke.nativegpui.host.ControlLayer
 import dev.sluke.nativegpui.host.FrameDriver
@@ -73,6 +75,7 @@ open class NativeGpuiActivity : ComponentActivity() {
             return
         }
 
+        FeedbackMetrics.attach(this)
         frameDriver = FrameDriver { frameNanos ->
             if (handle != 0L) NativeBridge.nativeFrame(handle, frameNanos) else null
         }
@@ -308,6 +311,15 @@ open class NativeGpuiActivity : ComponentActivity() {
     /** `HapticFeedbackConstants` [constant] on the decor view; whether it played. */
     @Keep
     fun performHaptic(constant: Int): Boolean = window.decorView.performHapticFeedback(constant)
+
+    /** Speaks [text] when an accessibility service is on, without moving its focus. */
+    @Keep
+    fun announce(text: String) {
+        val a11y = getSystemService(AccessibilityManager::class.java) ?: return
+        if (!a11y.isEnabled) return
+        @Suppress("DEPRECATION")
+        window.decorView.announceForAccessibility(text)
+    }
 
     @Keep
     fun finishTask() {

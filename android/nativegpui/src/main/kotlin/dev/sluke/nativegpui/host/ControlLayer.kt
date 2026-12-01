@@ -17,6 +17,10 @@ import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.unit.Constraints
 import dev.sluke.nativegpui.bridge.Kind
 import dev.sluke.nativegpui.controls.SwitchControl
+import dev.sluke.nativegpui.feedback.AlertControl
+import dev.sluke.nativegpui.feedback.FormListControl
+import dev.sluke.nativegpui.feedback.SnackbarControl
+import dev.sluke.nativegpui.feedback.TopBarControl
 import dev.sluke.nativegpui.theme.NativeGpuiTheme
 import kotlin.math.roundToInt
 
@@ -69,7 +73,7 @@ private fun Nodes(nodes: List<ControlNode>, host: ControlHost) {
 }
 
 @Composable
-private fun NodeContent(node: ControlNode, host: ControlHost) {
+internal fun NodeContent(node: ControlNode, host: ControlHost) {
     if (node.hidden) return
     val modifier = Modifier
         .frame(node)
@@ -77,6 +81,10 @@ private fun NodeContent(node: ControlNode, host: ControlHost) {
     when (node.kind) {
         Kind.CLIP -> Box(modifier.clipToBounds()) { Nodes(node.children, host) }
         Kind.SWITCH -> SwitchControl(node, host, modifier)
+        Kind.ALERT -> AlertControl(node, host)
+        Kind.SNACKBAR -> SnackbarControl(node, host, modifier)
+        Kind.FORM -> FormListControl(node, host, modifier)
+        Kind.TOP_APP_BAR -> TopBarControl(node, host, modifier)
         else -> Unit
     }
 }

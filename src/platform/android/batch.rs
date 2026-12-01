@@ -219,6 +219,12 @@ wire_enum! {
         FormRow = 27,
         /// Space reserved in a native list for a GPUI-drawn element, drawn by a follow frame.
         Slot = 28,
+        /// A Material `AlertDialog` in its own window; its frame is unused.
+        Alert = 29,
+        /// A Material `Snackbar`, entering and leaving with the motion scheme.
+        Snackbar = 30,
+        /// A flexible top app bar that collapses as content scrolls under it.
+        TopAppBar = 31,
     }
 }
 
@@ -307,6 +313,12 @@ wire_enum! {
         RowStyle = 63,
         Expanded = 64,
         Activatable = 65,
+        /// Per button, in display order: `default`, `cancel`, `destructive` or `normal`.
+        ButtonRoles = 66,
+        /// The display index Back and a tap outside choose; -1 when only Back dismisses.
+        CancelIndex = 67,
+        /// The node is on its way out: play the exit motion, then wait to be removed.
+        Leaving = 68,
     }
 }
 
@@ -317,17 +329,16 @@ impl Prop {
             Enabled | FillWidth | On | IsDefault | AllowsMixed | SnapToTicks | Vertical | Wraps
             | Autorepeat | Indeterminate | Editable | IsError | Borderless | PullDown
             | OpensOnClick | SupportsAlpha | Emphasized | Tabular | Truncates | Untinted
-            | Destructive | Expanded | Activatable => PropType::Bool,
+            | Destructive | Expanded | Activatable | Leaving => PropType::Bool,
             ControlSize | FontWeight | ButtonKind | Checked | SelectedIndex | TrackingMode
-            | Ticks | LevelStyle | MenuOrigin | Style | DateElements | Align | RowStyle => {
-                PropType::I32
-            }
+            | Ticks | LevelStyle | MenuOrigin | Style | DateElements | Align | RowStyle
+            | CancelIndex => PropType::I32,
             TextGeneration | ImageHandle => PropType::I64,
             FontSize | Width | Square | CornerRadius => PropType::F32,
             Value | Increment | WarningValue | CriticalValue => PropType::F64,
             AccessibilityLabel | Title | Symbol | TrailingSymbol | Text | Placeholder
             | Subtitle | Description => PropType::Str,
-            Items | Symbols | Commands | Titles => PropType::StrList,
+            Items | Symbols | Commands | Titles | ButtonRoles => PropType::StrList,
             Color | Tint => PropType::Argb,
             Menu => PropType::Menu,
             Range => PropType::F64Range,

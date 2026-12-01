@@ -26,6 +26,7 @@ pub(crate) struct ActivityRef {
     finish_task: JMethodID,
     measure_control: JMethodID,
     perform_haptic: JMethodID,
+    announce: JMethodID,
 }
 
 const VOID: JavaType = JavaType::Primitive(Primitive::Void);
@@ -54,6 +55,7 @@ impl ActivityRef {
             jni_sig!("(ILjava/nio/ByteBuffer;)J"),
         )?;
         let perform_haptic = method(jni_str!("performHaptic"), jni_sig!("(I)Z"))?;
+        let announce = method(jni_str!("announce"), jni_sig!("(Ljava/lang/String;)V"))?;
         Ok(Self {
             _class: env.new_global_ref(&class)?,
             activity: env.new_global_ref(activity)?,
@@ -66,6 +68,7 @@ impl ActivityRef {
             finish_task,
             measure_control,
             perform_haptic,
+            announce,
         })
     }
 
@@ -96,6 +99,23 @@ impl ActivityRef {
             played.z()
         })
         .unwrap_or(false)
+    }
+
+    pub(crate) fn announce(&self, text: &str) {
+        with_env("announce", |env| {
+            let text = env.new_string(text)?;
+            // SAFETY: the method ID matches `(Ljava/lang/String;)V`, and the one argument is a
+            // string.
+            unsafe {
+                env.call_method_unchecked(
+                    &*self.activity,
+                    self.announce,
+                    VOID,
+                    &[JValue::Object(&text).as_jni()],
+                )
+            }?;
+            Ok(())
+        });
     }
 
     pub(crate) fn finish_task(&self) {

@@ -1,7 +1,10 @@
 //! The system's look: the theme record Kotlin sends ([`theme`]) and what GPUI content reads
 //! from it ([`tokens`]).
 
+// Off Android only their tests use them.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) mod theme;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub mod tokens;
 
 #[cfg(target_os = "android")]

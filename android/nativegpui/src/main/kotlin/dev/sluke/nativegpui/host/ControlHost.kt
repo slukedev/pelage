@@ -59,6 +59,26 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
         flush()
     }
 
+    fun sendInt(node: ControlNode, value: Long, channel: Int = 0) {
+        events.int(node.id, node.instance, channel, value)
+        flush()
+    }
+
+    fun sendCancel(node: ControlNode, channel: Int = 0) {
+        events.cancel(node.id, node.instance, channel)
+        flush()
+    }
+
+    fun sendText(node: ControlNode, value: CharSequence, channel: Int = 0) {
+        events.text(node.id, node.instance, channel, value)
+        flush()
+    }
+
+    fun sendTap(node: ControlNode, channel: Int = 0) {
+        events.tap(node.id, node.instance, channel)
+        flush()
+    }
+
     private fun flush() {
         val buffer = events.finish()
         try {

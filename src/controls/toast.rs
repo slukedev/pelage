@@ -12,7 +12,7 @@ use crate::core::motion::Motion;
 use crate::core::theme::Theme;
 pub use crate::core::toast::ToastPriority;
 use crate::core::toast::{Entry, ToastQueue};
-use crate::platform::feedback;
+use crate::platform::{self, feedback};
 
 pub(crate) type ToastCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -88,7 +88,9 @@ pub fn show_toast(toast: Toast, window: &mut Window, cx: &mut App) {
         Entry {
             title: toast.title,
             priority: toast.priority,
-            timeout: toast.timeout,
+            timeout: toast
+                .timeout
+                .map(|timeout| platform::toast_timeout(timeout, toast.action.is_some())),
             payload: toast.action,
         },
         Instant::now(),

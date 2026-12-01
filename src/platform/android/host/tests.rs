@@ -383,3 +383,61 @@ fn values_convert_to_the_kind_a_handler_reads() {
     assert_eq!(event.value(ValueKind::Int), NativeValue::Int(1));
     assert_eq!(event.value(ValueKind::None), NativeValue::None);
 }
+
+#[test]
+fn a_new_activity_gets_every_node_again_and_the_next_frame_rewrites_props() {
+    let f = fixture();
+    let switch = f.switch(1, rect(300., 100., 52., 48.), true);
+    let clip = switch.0 - 1;
+    f.end();
+    f.shared.tree.borrow_mut().resync();
+    f.host.finish_frame();
+    let ops = f.take();
+    assert_eq!(
+        &ops[..4],
+        [
+            format!("node {clip} kind=1 layer=0 parent=0"),
+            format!("frame {clip} 300,100 52x48"),
+            format!("node {} kind=5 layer=0 parent={clip}", switch.0),
+            format!("frame {} 0,0 52x48", switch.0),
+        ]
+    );
+    assert!(ops[4].starts_with("z "), "{ops:?}");
+    f.switch(1, rect(300., 100., 52., 48.), true);
+    assert_eq!(f.end(), [format!("props {} 12=true 1=true", switch.0)]);
+}
+
+#[test]
+fn a_hidden_control_stays_hidden_after_a_resync() {
+    let f = fixture();
+    let switch = f.switch(1, rect(300., -100., 52., 48.), true);
+    f.end();
+    f.shared.tree.borrow_mut().resync();
+    let ops = f.take();
+    assert!(
+        ops.contains(&format!("hidden {} 1", switch.0 - 1)),
+        "{ops:?}"
+    );
+}
+
+#[test]
+fn within_a_row_a_control_goes_under_it_relative_to_its_origin() {
+    let f = fixture();
+    let form = f
+        .host
+        .place::<()>(9, Kind::Form, Layer::Above, screen(), screen());
+    let row = f.host.place_child::<u8>(10, Kind::FormRow, form);
+    let switch = NativeHost::within(row, point(px(16.), px(200.)), || {
+        f.switch(11, rect(316., 210., 52., 48.), true)
+    });
+    let ops = f.end();
+    let clip = switch.0 - 1;
+    assert!(
+        ops.contains(&format!("parent {clip} -> {}", row.0)),
+        "{ops:?}"
+    );
+    assert!(
+        ops.contains(&format!("frame {clip} 300,10 52x48")),
+        "{ops:?}"
+    );
+}

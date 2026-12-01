@@ -8,13 +8,13 @@
 //! handlers run a turn later, never inside the JNI call.
 
 use std::any::Any;
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::marker::PhantomData;
 use std::rc::{Rc, Weak};
 
-use gpui::{App, Bounds, Pixels, Style, Window, px, size};
+use gpui::{App, Bounds, Pixels, Point, Style, Window, px, size};
 
 pub(crate) use crate::core::element::hosted_element;
 use crate::core::host::{Dispatch, Edge, Host, Read, Surface};
@@ -181,6 +181,19 @@ fn reported_prop(kind: Kind, channel: u16) -> Option<Prop> {
     }
 }
 
+/// A form row's own value as Kotlin now shows it: a switch row's state, a pop-up row's pick or
+/// an entry row's text, so an app that refuses the change gets it turned back.
+fn form_row_reported(shadow: &mut PropShadow, payload: &Payload<'_>) {
+    match *payload {
+        Payload::Bool(on) => {
+            shadow.0.insert(Prop::On, Shadow::Bool(on));
+        }
+        Payload::Int(index) => shadow.reported_int(Prop::SelectedIndex, index),
+        Payload::Text(text) => shadow.reported_text(Prop::Text, text),
+        _ => {}
+    }
+}
+
 /// The last value written for a prop.
 #[derive(Clone, PartialEq, Debug)]
 #[allow(dead_code, reason = "controls adopt the prop types one at a time")]
@@ -195,7 +208,18 @@ enum Shadow {
 }
 
 #[derive(Default)]
-struct PropShadow(HashMap<Prop, Shadow>);
+pub(crate) struct PropShadow(HashMap<Prop, Shadow>);
+
+impl PropShadow {
+    /// Records a value Kotlin now shows on its own, so the app's answer is diffed against it.
+    pub(crate) fn reported_int(&mut self, prop: Prop, value: i64) {
+        self.0.insert(prop, Shadow::Int(value));
+    }
+
+    pub(crate) fn reported_text(&mut self, prop: Prop, value: &str) {
+        self.0.insert(prop, Shadow::Text(value.into()));
+    }
+}
 
 struct Node {
     /// The slot key events route to, 0 for clips.
@@ -210,6 +234,8 @@ struct Node {
     parent: Option<u64>,
     children: Vec<u64>,
     frame: Option<Bounds<Pixels>>,
+    hidden: bool,
+    alpha: f32,
     shadow: PropShadow,
 }
 
@@ -279,6 +305,8 @@ impl Tree {
                 parent: None,
                 children: Vec::new(),
                 frame: None,
+                hidden: false,
+                alpha: 1.,
                 shadow: PropShadow::default(),
             },
         );
@@ -393,12 +421,18 @@ impl Tree {
     }
 
     fn set_hidden(&mut self, id: u64, hidden: bool) {
+        if let Some(node) = self.nodes.get_mut(&id) {
+            node.hidden = hidden;
+        }
         if self.announced(id) {
             self.writer().hidden(id, hidden);
         }
     }
 
     fn set_alpha(&mut self, id: u64, alpha: f32) {
+        if let Some(node) = self.nodes.get_mut(&id) {
+            node.alpha = alpha;
+        }
         if self.announced(id) {
             self.writer().alpha(id, alpha);
         }
@@ -450,6 +484,57 @@ impl Tree {
         if region.bounds.size.width > px(0.) && region.bounds.size.height > px(0.) {
             self.regions.push(region);
         }
+    }
+
+    /// Kotlin's tree was made anew (the window moved to a new activity): every node is sent
+    /// again, parents first, with its frame, visibility and stacking, and every prop is
+    /// forgotten so the next frame writes them all.
+    pub(crate) fn resync(&mut self) {
+        let mut queue: std::collections::VecDeque<u64> =
+            self.roots.iter().flatten().copied().collect();
+        let mut order = Vec::new();
+        while let Some(id) = queue.pop_front() {
+            let Some(node) = self.nodes.get_mut(&id) else {
+                continue;
+            };
+            node.shadow.0.clear();
+            if !node.announced {
+                continue;
+            }
+            queue.extend(node.children.iter().copied());
+            order.push(id);
+        }
+        for id in order {
+            let node = &self.nodes[&id];
+            let layer = if node.parent == Some(ROOT_BELOW) {
+                Layer::Below
+            } else {
+                Layer::Above
+            };
+            let (instance, kind, frame, hidden, alpha) = (
+                node.instance,
+                node.kind,
+                node.frame,
+                node.hidden,
+                node.alpha,
+            );
+            let parent = Some(node.wire_parent).filter(|p| *p != 0);
+            let writer = self.writer();
+            writer.node(id, instance, kind, layer, parent);
+            if let Some(frame) = frame {
+                writer.frame(id, frame);
+            }
+            if hidden {
+                writer.hidden(id, true);
+            }
+            if alpha != 1. {
+                writer.alpha(id, alpha);
+            }
+            self.restacked.insert(id);
+        }
+        self.restacked.insert(ROOT_ABOVE);
+        self.restacked.insert(ROOT_BELOW);
+        self.sent_regions.clear();
     }
 
     /// Everything Kotlin shows for this window goes, as the window closes.
@@ -631,6 +716,9 @@ impl Shared {
                 {
                     node.shadow.0.insert(prop, Shadow::Bool(on));
                 }
+                if node.kind == Kind::FormRow && event.channel == 0 {
+                    form_row_reported(&mut node.shadow, &event.payload);
+                }
                 let tag = node.key ^ u64::from(event.channel);
                 Some((
                     tag,
@@ -692,6 +780,14 @@ struct ControlLayer {
 
 #[cfg(target_os = "android")]
 impl gpui_android::ControlLayer for ControlLayer {
+    fn reattached(&self) {
+        if let Ok(mut tree) = self.shared.tree.try_borrow_mut() {
+            tree.resync();
+        }
+        // Props are written while painting: draw everything again.
+        defer(&self.cx, |window, _| window.refresh());
+    }
+
     fn take_batch(&self, out: &mut dyn FnMut(&[u8], usize)) {
         let Ok(mut tree) = self.shared.tree.try_borrow_mut() else {
             return;
@@ -840,9 +936,16 @@ impl<M> Clone for Placed<M> {
     }
 }
 
+thread_local! {
+    /// Set by [`NativeHost::within`]: the node controls are placed under, and where its top left
+    /// is in the window.
+    static PARENT: Cell<Option<(NodeRef, Point<Pixels>)>> = const { Cell::new(None) };
+}
+
 impl NativeHost {
     /// The control at `key` this frame: a `kind` node in a clip at `bounds` cut by `mask`, made
     /// on first use. `M` is the element type, so a key reused by another element rebuilds.
+    /// Inside [`Self::within`] it goes under that node instead, whole and relative to it.
     pub(crate) fn place<M: 'static>(
         &self,
         key: u64,
@@ -851,7 +954,45 @@ impl NativeHost {
         bounds: Bounds<Pixels>,
         mask: Bounds<Pixels>,
     ) -> NodeRef {
-        let placed = self.claim(key, layer, None, bounds, mask, |surface| {
+        let (parent, bounds, mask) = match PARENT.get() {
+            Some((parent, origin)) => {
+                let local = Bounds::new(bounds.origin - origin, bounds.size);
+                (Some(parent), local, local)
+            }
+            None => (None, bounds, mask),
+        };
+        self.place_in::<M>(key, kind, layer, parent, bounds, mask)
+    }
+
+    /// A node under `parent` that Kotlin lays out itself, such as a form's section or row.
+    pub(crate) fn place_child<M: 'static>(&self, key: u64, kind: Kind, parent: NodeRef) -> NodeRef {
+        let unit = Bounds::new(Point::default(), size(px(1.), px(1.)));
+        self.place_in::<M>(key, kind, Layer::Above, Some(parent), unit, unit)
+    }
+
+    /// Places every control `paint` hosts under `parent`, its frame relative to `origin` (in
+    /// window coordinates): a list row's control moves with the row Kotlin lays out.
+    pub(crate) fn within<R>(
+        parent: NodeRef,
+        origin: Point<Pixels>,
+        paint: impl FnOnce() -> R,
+    ) -> R {
+        let previous = PARENT.replace(Some((parent, origin)));
+        let result = paint();
+        PARENT.set(previous);
+        result
+    }
+
+    fn place_in<M: 'static>(
+        &self,
+        key: u64,
+        kind: Kind,
+        layer: Layer,
+        parent: Option<NodeRef>,
+        bounds: Bounds<Pixels>,
+        mask: Bounds<Pixels>,
+    ) -> NodeRef {
+        let placed = self.claim(key, layer, parent.as_ref(), bounds, mask, |surface| {
             let node = surface.control(key, kind);
             (Placed::<M>(node, PhantomData), node)
         });
