@@ -21,10 +21,9 @@
 
 use gpui::{
     App, Bounds, ClickEvent, Context, ElementInputHandler, Entity, EntityInputHandler, FocusHandle,
-    Focusable, Hsla, KeyBinding, Pixels, PlatformInput, Point, ShapedLine, SharedString, TextRun,
-    TouchDragEvent, TouchEvent, TouchId, TouchPhase, UTF16Selection, UniformListScrollHandle,
-    Window, WindowAppearance, WindowOptions, accesskit::Role, actions, canvas, div, fill, point,
-    prelude::*, px, rgb, size, uniform_list,
+    Focusable, Hsla, KeyBinding, Pixels, Point, ShapedLine, SharedString, TextRun, TouchDragEvent,
+    TouchPhase, UTF16Selection, UniformListScrollHandle, Window, WindowAppearance, WindowOptions,
+    accesskit::Role, actions, canvas, div, fill, point, prelude::*, px, rgb, size, uniform_list,
 };
 use native_gpui::native_scroll;
 use std::ops::Range;
@@ -575,6 +574,8 @@ fn frame_log() -> Option<impl IntoElement> {
 
 #[cfg(debug_assertions)]
 fn replay(window: &mut Window, cx: &mut App, field: Entity<Field>) {
+    use gpui::{PlatformInput, TouchEvent, TouchId};
+
     let handle = window.window_handle();
     let executor = cx.background_executor().clone();
     cx.spawn(async move |cx| {
