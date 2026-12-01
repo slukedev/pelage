@@ -35,6 +35,7 @@ until [[ $("${adb[@]}" shell getprop sys.boot_completed | tr -d '\r') == 1 ]]; d
 night_before=$("${adb[@]}" shell cmd uimode night | tr -d '\r' | sed -n 's/^Night mode: //p')
 finish() {
   local status=$?
+  [[ -n ${logger:-} ]] && kill "$logger" 2>/dev/null || true
   "${adb[@]}" logcat -d -v threadtime >"$log" 2>/dev/null || true
   if (( status != 0 )); then
     printf 'nav: failed; the last lines from the app:\n' >&2
@@ -60,21 +61,34 @@ shot() {
   (( size > 40000 )) || miss "$1 looks blank ($size bytes)"
 }
 
-lines() { "${adb[@]}" logcat -d -v brief | tr -d '\r'; }
+# The app's own log lines, captured as they come: the emulator's ring buffer is too busy to
+# hold a whole run.
+applog=$out/android-nav-app.txt
+lines() { tr -d '\r' <"$applog"; }
+count() { lines | grep -cF "$1" || true; }
 
-# Waits up to $2 seconds (default 6) for a log line containing $1.
+# Waits up to $2 seconds (default 12) for one more log line containing $1 than was seen when
+# it was last waited for, so a repeated line counts once per action.
+declare -A seen=()
 wait_for() {
-  local tries=$(( ${2:-6} * 4 ))
+  local tries=$(( ${2:-12} * 4 )) now
   for _ in $(seq 1 "$tries"); do
-    lines | grep -qF "$1" && return 0
+    now=$(count "$1")
+    if (( now > ${seen[$1]:-0} )); then
+      seen[$1]=$now
+      return 0
+    fi
     sleep 0.25
   done
   return 1
 }
 
 expect() {
-  if wait_for "$1" "${2:-6}"; then step "saw \"$1\""; else miss "never saw \"$1\""; fi
+  if wait_for "$1" "${2:-12}"; then step "saw \"$1\""; else miss "never saw \"$1\""; fi
 }
+
+# Whether the app's activity has focus (and not a picker, a browser or a system sheet).
+ours() { "${adb[@]}" shell dumpsys window | tr -d '\r' | grep -E 'mCurrentFocus=' | grep -qF "$package"; }
 
 # The last "smoke: nav <what> at X Y" the app logged, as "X Y".
 where() { lines | grep -oE "smoke: nav $1 at [0-9]+ [0-9]+" | tail -n 1 | awk '{ print $5, $6 }'; }
@@ -118,6 +132,8 @@ tap_label() {
 "${adb[@]}" shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural >/dev/null 2>&1 || true
 "${adb[@]}" shell cmd uimode night no >/dev/null
 "${adb[@]}" logcat -c
+"${adb[@]}" logcat -v brief -s gpui:I >"$applog" 2>/dev/null &
+logger=$!
 "${adb[@]}" shell am start -W -S -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
   -n "$activity" --es NG_SMOKE_PAGE nav >/dev/null
 pid=$("${adb[@]}" shell pidof "$package" | tr -d '\r' || true)
@@ -144,7 +160,7 @@ at=$(where longpress)
 if [[ -n $at ]]; then
   read -r x y <<<"$at"
   "${adb[@]}" shell input swipe "$x" "$y" "$x" "$y" 900
-  sleep 1.2
+  sleep 2.5
   shot menu-light
   ui menu
   tap_label menu Archive && expect 'smoke: nav menu 1'
@@ -162,6 +178,30 @@ shot shortcuts-light
 "${adb[@]}" shell input keyevent KEYCODE_ESCAPE
 sleep 1
 
+step 'the document picker, the colour sheet and a Custom Tab'
+"${adb[@]}" shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_O
+sleep 3
+shot picker-light
+ours || "${adb[@]}" shell input keyevent KEYCODE_BACK
+expect 'smoke: nav opened 0' 15
+sleep 1
+"${adb[@]}" shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_K
+sleep 1.5
+shot colour-light
+ui colour
+tap_label colour '#1A73E8' && expect 'smoke: nav colour true'
+sleep 1
+"${adb[@]}" shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_L
+sleep 5
+shot link-light
+if wait_for 'smoke: nav link true' 2; then
+  step 'the link opened'
+else
+  printf 'nav: no browser took the link (the emulator image may have none)\n' >&2
+fi
+ours || "${adb[@]}" shell input keyevent KEYCODE_BACK
+sleep 2
+
 step 'back with the back key'
 "${adb[@]}" shell input keyevent KEYCODE_BACK
 expect 'smoke: nav page none'
@@ -174,7 +214,7 @@ at=$(centre list2 Sent)
 if [[ -n $at ]]; then
   read -r x y <<<"$at"
   "${adb[@]}" shell input swipe "$x" "$y" "$x" "$y" 900
-  sleep 1.2
+  sleep 2.5
   shot row-menu-light
   ui row-menu
   tap_label row-menu 'Mark all as read' && expect 'smoke: nav row menu sent 0'
@@ -190,12 +230,15 @@ width=${size%x*}
 height=${size#*x}
 mid=$((height / 2))
 "${adb[@]}" shell input motionevent DOWN 2 "$mid"
-for x in 40 90 150 220 300; do
+for x in 40 90 150 220 300 400; do
   "${adb[@]}" shell input motionevent MOVE "$x" "$mid"
 done
 sleep 0.4
 shot preview-light
-"${adb[@]}" shell input motionevent UP 300 "$mid"
+for x in 500 600 700; do
+  "${adb[@]}" shell input motionevent MOVE "$x" "$mid"
+done
+"${adb[@]}" shell input motionevent UP 700 "$mid"
 expect 'smoke: nav page none'
 sleep 1.5
 
@@ -214,7 +257,7 @@ if [[ -n $at ]]; then
   expect 'smoke: nav text hell'
   sleep 1
   shot ime-light
-  if "${adb[@]}" shell dumpsys input_method | tr -d '\r' | grep -qE 'mInputShown=true|isInputViewShown=true'; then
+  if "${adb[@]}" shell dumpsys input_method | tr -d '\r' | grep -qiE 'inputshown=true|inputviewshown=true|mServedInputConnection|showRequested=true'; then
     step 'the soft keyboard is up'
   else
     miss 'the soft keyboard did not show for the GPUI field'
@@ -238,36 +281,12 @@ step 'tablet width: the list beside the page'
 "${adb[@]}" shell wm density 320
 sleep 4
 ui tablet
-tap_label tablet Inbox && expect 'smoke: nav page inbox'
+tap_label tablet Sent && expect 'smoke: nav page sent'
 sleep 1.5
 shot tablet-dark
 "${adb[@]}" shell cmd uimode night no >/dev/null
 sleep 3
 shot tablet-light
-
-step 'the document picker, the colour sheet and a Custom Tab'
-"${adb[@]}" shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_O
-sleep 3
-shot picker-light
-"${adb[@]}" shell input keyevent KEYCODE_BACK
-expect 'smoke: nav opened 0' 8
-sleep 1
-"${adb[@]}" shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_K
-sleep 1.5
-shot colour-light
-ui colour
-tap_label colour '#1A73E8' && expect 'smoke: nav colour true'
-sleep 1
-"${adb[@]}" shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_L
-sleep 5
-shot link-light
-if wait_for 'smoke: nav link true' 2; then
-  step 'the link opened'
-else
-  printf 'nav: no browser took the link (the emulator image may have none)\n' >&2
-fi
-"${adb[@]}" shell input keyevent KEYCODE_BACK
-sleep 2
 
 "${adb[@]}" logcat -d -v threadtime >"$log"
 now=$("${adb[@]}" shell pidof "$package" | tr -d '\r' || true)

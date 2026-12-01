@@ -84,8 +84,12 @@ private val WIDE = 600.dp
 /** How far the list drifts toward the start while a page covers it, as a fraction of the width. */
 private const val PARALLAX = 0.25f
 
-/** The back preview's smallest page scale (Material's predictive back for in-app screens). */
-private const val PREVIEW_SCALE = 0.9f
+/**
+ * How far the back preview slides the page toward the swipe, as a fraction of the width. The page
+ * slides rather than shrinks: a SurfaceView's buffer does not follow its parent's scale, and the
+ * page's controls must stay on GPUI's pixels.
+ */
+private const val PREVIEW_SHIFT = 0.3f
 
 @Composable
 internal fun NavigationPane(host: ControlHost, frame: NavigationFrame) {
@@ -93,7 +97,7 @@ internal fun NavigationPane(host: ControlHost, frame: NavigationFrame) {
     if (node == null) {
         SideEffect {
             frame.placePage(0)
-            frame.transformPage(0f, 1f)
+            frame.slidePage(0f)
         }
         return
     }
@@ -112,7 +116,7 @@ internal fun NavigationPane(host: ControlHost, frame: NavigationFrame) {
             SideEffect {
                 ui.pushed = false
                 frame.placePage(if (listShown) paneWidthPx else 0)
-                frame.transformPage(0f, 1f)
+                frame.slidePage(0f)
             }
             if (listShown) {
                 Box(Modifier.width(paneWidth).fillMaxHeight()) {
@@ -180,10 +184,10 @@ private fun Compact(
                     val width = placeable.width.toFloat()
                     val shown = progress.value.coerceIn(0f, 1f)
                     val back = preview.value
-                    val shift = (width / 20f - 8.dp.toPx()).coerceAtLeast(0f) * back *
+                    val shift = PREVIEW_SHIFT * width * back *
                         if (edge == BackEventCompat.EDGE_LEFT) 1f else -1f
                     val away = (1f - shown) * width * if (rtl) -1f else 1f
-                    frame.transformPage(away + shift, 1f - (1f - PREVIEW_SCALE) * back)
+                    frame.slidePage(away + shift)
                     placeable.place(0, 0)
                 }
             },

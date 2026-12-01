@@ -65,10 +65,8 @@ class NavigationFrame(
         onPageMoved()
     }
 
-    /** The page's slide and its back preview: offset in pixels, scale around its centre. */
-    internal fun transformPage(translationX: Float, scale: Float) {
+    /** The page's slide and its back preview, in pixels toward the end edge. */
+    internal fun slidePage(translationX: Float) {
         page.translationX = translationX
-        page.scaleX = scale
-        page.scaleY = scale
     }
 }
