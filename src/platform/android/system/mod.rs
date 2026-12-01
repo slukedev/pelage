@@ -68,6 +68,7 @@ fn apply(bytes: &[u8], cx: &mut gpui::App) {
         theme.reduced_motion = reduced_motion;
         theme.reduced_transparency = false;
         theme.font_size = gpui::px(body);
+        theme.font_family = tokens::system_font_family().into();
     });
     if repaint && !fed {
         cx.refresh_windows();

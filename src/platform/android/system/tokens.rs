@@ -52,6 +52,11 @@ pub fn material(role: MaterialRole) -> Hsla {
     argb(with_theme(|theme| theme.color(role)))
 }
 
+/// The family Android's UI text is set in, and what `Theme::font_family` names on Android.
+pub const fn system_font_family() -> &'static str {
+    "Roboto"
+}
+
 pub fn current_appearance() -> Appearance {
     if with_theme(|theme| theme.dark) {
         Appearance::Dark
