@@ -27,6 +27,8 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 ///   dismisses it.
 /// - Windows: a WinUI `InfoBar`, bottom center.
 /// - Linux: an `AdwToast`, sliding up from the bottom.
+/// - Android: Material 3's `Snackbar` above the navigation bar and keyboard; a swipe dismisses
+///   it, and a timeout lasts at least the user's accessibility "time to take action".
 #[derive(Clone)]
 pub struct Toast {
     pub(crate) title: SharedString,

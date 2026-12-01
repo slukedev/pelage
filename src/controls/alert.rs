@@ -10,6 +10,8 @@ use crate::platform::feedback;
 /// - macOS: `NSAlert` as a sheet on the window.
 /// - Windows: a WinUI `ContentDialog` over the window's content.
 /// - Linux: an `AdwAlertDialog` drawn over the window.
+/// - Android: Material 3's `AlertDialog`, the dismissive button left of the confirming one;
+///   Back and a tap outside choose the `Cancel` button, and alerts wait their turn.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Alert {
     pub(crate) title: SharedString,

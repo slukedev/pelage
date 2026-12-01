@@ -18,6 +18,9 @@ pub(crate) type RowHandler<V> = Rc<dyn Fn(&V, &mut Window, &mut App)>;
 ///   inside its cell. It scrolls itself and fills the window below where it starts; inside a
 ///   [`native_scroll`](crate::native_scroll) it takes the scrolling and the scroll yields.
 ///   Content GPUI draws in a row, rather than a native control, does not show there.
+/// - Android: Android 16 Settings' grouped list, a native `LazyColumn` of Material 3 Expressive
+///   segmented list items; text and choices are edited in dialogs, as Settings does. The same
+///   holds for content GPUI draws in a row.
 pub fn native_form(id: impl Into<ElementId>) -> NativeForm {
     NativeForm {
         id: id.into(),
