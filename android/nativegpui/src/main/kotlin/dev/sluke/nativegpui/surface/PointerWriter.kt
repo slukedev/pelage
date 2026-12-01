@@ -33,7 +33,12 @@ class PointerWriter {
             MotionEvent.ACTION_CANCEL ->
                 for (p in 0 until event.pointerCount) current(event, p, PHASE_CANCEL)
             MotionEvent.ACTION_MOVE -> {
-                for (h in 0 until event.historySize) {
+                // A move batched behind a slow frame can carry hundreds of samples; keep an even
+                // spread of them, so the stream stays under the native limit and is never dropped.
+                val pointers = event.pointerCount
+                val room = (MAX_ENTRIES / pointers - 1).coerceAtLeast(0)
+                val stride = if (event.historySize <= room) 1 else (event.historySize + room - 1) / room.coerceAtLeast(1)
+                for (h in historyIndices(event.historySize, stride)) {
                     for (p in 0 until event.pointerCount) {
                         put(
                             event.getPointerId(p), PHASE_MOVE,
@@ -59,6 +64,9 @@ class PointerWriter {
         }
         return count > 0
     }
+
+    private fun historyIndices(size: Int, stride: Int): IntProgression =
+        if (stride <= 1) 0 until size else (size - 1 downTo 0 step stride).reversed()
 
     private fun current(event: MotionEvent, index: Int, phase: Long) {
         put(
@@ -96,14 +104,17 @@ class PointerWriter {
         else -> 0
     }
 
-    private companion object {
-        const val PHASE_DOWN = 0L
-        const val PHASE_MOVE = 1L
-        const val PHASE_UP = 2L
-        const val PHASE_CANCEL = 3L
-        const val PHASE_HOVER = 4L
-        const val PHASE_SCROLL = 5L
-        const val PHASE_HOVER_EXIT = 6L
-        const val NANOS_PER_MILLI = 1_000_000L
+    companion object {
+        /** `nativeTouch`'s limit on entries per call (`MAX_POINTER_ENTRIES` in `jni_entry.rs`). */
+        const val MAX_ENTRIES = 512
+
+        private const val PHASE_DOWN = 0L
+        private const val PHASE_MOVE = 1L
+        private const val PHASE_UP = 2L
+        private const val PHASE_CANCEL = 3L
+        private const val PHASE_HOVER = 4L
+        private const val PHASE_SCROLL = 5L
+        private const val PHASE_HOVER_EXIT = 6L
+        private const val NANOS_PER_MILLI = 1_000_000L
     }
 }

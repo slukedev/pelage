@@ -627,7 +627,11 @@ extern "system" fn native_touch<'local>(
         let Ok(count) = usize::try_from(count) else {
             return;
         };
-        if count == 0 || count > MAX_POINTER_ENTRIES {
+        if count == 0 {
+            return;
+        }
+        if count > MAX_POINTER_ENTRIES {
+            log::warn!("dropped a pointer batch of {count} samples (limit {MAX_POINTER_ENTRIES})");
             return;
         }
         let Some(window) = host::lookup(handle)
