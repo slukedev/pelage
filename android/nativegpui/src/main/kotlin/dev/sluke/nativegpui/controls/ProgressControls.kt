@@ -140,10 +140,8 @@ internal object Levels {
  */
 @Composable
 internal fun LevelControl(node: ControlNode, host: ControlHost, modifier: Modifier) {
-    val range = node.doubleRange(Prop.RANGE)
-    val min = range?.start ?: 0.0
-    val max = range?.endInclusive ?: 5.0
-    val value = node.double(Prop.VALUE, min)
+    val (min, max) = node.orderedRange(Prop.RANGE, 0.0, 5.0)
+    val value = node.double(Prop.VALUE, min).let { if (it.isNaN()) min else it }
     val style = node.int(Prop.LEVEL_STYLE, LevelStyle.RATING)
     val enabled = node.enabled()
     if (style == LevelStyle.RATING) {
@@ -157,7 +155,7 @@ internal fun LevelControl(node: ControlNode, host: ControlHost, modifier: Modifi
                 progressBarRangeInfo = ProgressBarRangeInfo(value.toFloat(), min.toFloat()..max.toFloat(), count - 1)
                 if (editable) {
                     setProgress { target ->
-                        val next = target.toDouble().coerceIn(min, max)
+                        val next = Ranges.clamp(target.toDouble(), min, max)
                         node.props[Prop.VALUE] = next
                         host.sendNumber(node, next)
                         true

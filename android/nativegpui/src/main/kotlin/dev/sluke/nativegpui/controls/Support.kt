@@ -91,6 +91,25 @@ internal fun ControlNode.bools(prop: Int): BooleanArray? = props[prop] as? Boole
 internal fun ControlNode.doubleRange(prop: Int): ClosedFloatingPointRange<Double>? =
     props[prop] as? ClosedFloatingPointRange<Double>
 
+/**
+ * The range at [prop] as ordered, non-NaN bounds, falling back to [min] and [max]. Rust orders
+ * ranges already; this keeps a bad one from reaching `coerceIn`, which throws on it.
+ */
+internal fun ControlNode.orderedRange(prop: Int, min: Double, max: Double): Pair<Double, Double> =
+    Ranges.ordered(doubleRange(prop), min, max)
+
+internal object Ranges {
+    fun ordered(range: ClosedFloatingPointRange<Double>?, min: Double, max: Double): Pair<Double, Double> {
+        val start = range?.start?.takeUnless { it.isNaN() } ?: min
+        val end = range?.endInclusive?.takeUnless { it.isNaN() } ?: max
+        return if (start <= end) start to end else end to start
+    }
+
+    /** [value] in [min]..[max] without throwing: NaN, or an inverted range, answers [min]. */
+    fun clamp(value: Double, min: Double, max: Double): Double =
+        if (value.isNaN() || !(min <= max)) min else value.coerceIn(min, max)
+}
+
 internal fun ControlNode.intRange(prop: Int): IntRange? = props[prop] as? IntRange
 
 internal fun ControlNode.enabled(): Boolean = bool(Prop.ENABLED, true)
