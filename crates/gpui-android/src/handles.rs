@@ -48,6 +48,11 @@ impl<T> HandleSlab<T> {
             .flatten()
     }
 
+    /// Every stored value, in no particular order.
+    pub(crate) fn values(&self) -> impl Iterator<Item = &T> {
+        self.slots.iter().filter_map(|slot| slot.value.as_ref())
+    }
+
     /// Takes the value out; the handle and every copy of it stop resolving.
     pub(crate) fn remove(&mut self, handle: i64) -> Option<T> {
         let (index, generation) = unpack(handle)?;

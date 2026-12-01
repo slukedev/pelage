@@ -110,6 +110,11 @@ pub(crate) fn lookup(handle: i64) -> Option<Rc<Host>> {
     HOSTS.with(|hosts| hosts.borrow().get(handle).cloned())
 }
 
+/// Every registered activity.
+pub(crate) fn all() -> Vec<Rc<Host>> {
+    HOSTS.with(|hosts| hosts.borrow().values().cloned().collect())
+}
+
 pub(crate) fn release(handle: i64) -> Option<Rc<Host>> {
     HOSTS.with(|hosts| hosts.borrow_mut().remove(handle))
 }

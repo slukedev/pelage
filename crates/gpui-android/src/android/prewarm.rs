@@ -123,7 +123,18 @@ impl Prewarm {
         }
     }
 
-    /// The surface is being destroyed: nothing may keep a swapchain on it past this call.
+    /// Collects the worker's result if it is done, without waiting. A worker discarded by
+    /// [`Prewarm::surface_lost`] may still wake the UI thread; this leaves its successor alone.
+    pub(crate) fn finish_if_done(&mut self) {
+        if matches!(self, Self::Running { thread, .. } if thread.is_finished()) {
+            self.finish();
+        }
+    }
+
+    /// The surface is being destroyed. A renderer made on it is dropped; a worker still making
+    /// one is let go rather than joined, so `surfaceDestroyed` does not wait for pipeline
+    /// compilation. The worker holds its own reference on the native window, never presents,
+    /// and drops what it made on its own thread.
     pub(crate) fn surface_lost(&mut self, surface: usize) {
         let on_surface = match self {
             Self::Running { surface: on, .. } => *on == surface,
@@ -131,7 +142,6 @@ impl Prewarm {
             _ => false,
         };
         if on_surface {
-            self.finish();
             *self = Self::Idle;
         }
     }

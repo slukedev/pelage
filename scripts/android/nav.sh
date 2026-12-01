@@ -290,6 +290,27 @@ shot pushed-dark
 sleep 1.5
 shot list-dark
 
+step 'a second launch from another task, then back'
+# singleTask brings the app's own task forward; should a second instance exist anyway, the
+# windows must move to it and back, and the app must still draw and answer taps after it goes.
+"${adb[@]}" shell am start -W --activity-multiple-task -a android.intent.action.MAIN \
+  -c android.intent.category.LAUNCHER -n "$activity" >/dev/null
+sleep 3
+instances=$("${adb[@]}" shell dumpsys activity activities | tr -d '\r' | grep -c "ActivityRecord{.*$package/" || true)
+step "activity records after the second launch: $instances"
+shot second-launch
+"${adb[@]}" shell input keyevent KEYCODE_BACK
+sleep 3
+ours || "${adb[@]}" shell am start -W -n "$activity" >/dev/null
+sleep 2
+shot after-second
+ui after-second
+tap_label after-second Inbox && expect 'smoke: nav page inbox'
+sleep 1.5
+shot after-second-pushed
+"${adb[@]}" shell input keyevent KEYCODE_BACK
+sleep 1.5
+
 step 'tablet width: the list beside the page'
 "${adb[@]}" shell wm size 1800x2400
 "${adb[@]}" shell wm density 320

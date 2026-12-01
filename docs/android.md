@@ -102,8 +102,11 @@ Use `android/sample` as the template:
   each in `jniLibs` under its ABI and keep `abiFilters` to those two.
 - **The manifest.** Declare `dev.sluke.nativegpui.NativeGpuiActivity` as the sample does, with
   its meta-data `dev.sluke.nativegpui.lib_name` set to `<name>`, every `configChanges` value it
-  lists (rotation, resizing and night mode are handled in place, never by recreation) and
-  `windowSoftInputMode="adjustResize"`.
+  lists (rotation, resizing and night mode are handled in place, never by recreation),
+  `launchMode="singleTask"` (another app's launch intent then brings the app's own task forward
+  instead of creating a second instance in the caller's task) and
+  `windowSoftInputMode="adjustResize"`. Should a second instance exist anyway, the windows
+  move to whichever instance started last and back when it finishes.
 - **The app id** is your own `applicationId`.
 - **Signing** is the app's. The repository has no release key and never will; add a
   `signingConfig` that reads your keystore from outside the source tree.

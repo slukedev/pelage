@@ -303,6 +303,10 @@ impl WindowState {
     pub(crate) fn attach(&self, host: &Rc<Host>) {
         *self.host.borrow_mut() = Rc::downgrade(host);
         let moved = self.shown_in.replace(host.handle.get()) != host.handle.get();
+        if moved {
+            // The old activity's swapchain goes before the new one's surface is configured.
+            self.surface_destroyed();
+        }
         self.set_visible(host.started.get());
         self.set_active(host.resumed.get());
         self.config_changed(&host.config.get());

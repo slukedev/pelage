@@ -816,10 +816,15 @@ extern "system" fn native_lifecycle<'local>(
             RESUMED | PAUSED => host.resumed.set(phase == RESUMED),
             _ => {}
         }
-        let is_current = state
-            .host()
-            .is_some_and(|current| Rc::ptr_eq(&current, &host));
-        if !is_current {
+        // An older instance of the activity coming back while a newer one was current (another
+        // app launched a second instance): the windows move back to it.
+        if phase == STARTED && !state.is_current(&host) {
+            state.attach_host(host.clone());
+            if host.has_surface() {
+                state.surface_ready(&host);
+            }
+        }
+        if !state.is_current(&host) {
             return;
         }
         match phase {
@@ -831,11 +836,13 @@ extern "system" fn native_lifecycle<'local>(
                 state.lifecycle_changed(AppLifecyclePhase::Background);
             }
             TRIM_MEMORY => state.memory_warning(),
-            FINISHING => {
+            // Windows close with the last activity only; another one takes them on release.
+            FINISHING if host::all().len() <= 1 => {
                 for window in state.live_windows() {
                     window.activity_finished();
                 }
             }
+            FINISHING => {}
             other => log::warn!("unknown lifecycle phase {other}"),
         }
     })

@@ -96,7 +96,16 @@ impl PlatformState {
         }
     }
 
-    /// A new activity registered: it becomes the one GPUI's windows show in.
+    /// Whether `host` is the activity GPUI's windows show in.
+    pub(crate) fn is_current(&self, host: &Rc<Host>) -> bool {
+        self.host
+            .borrow()
+            .as_ref()
+            .is_some_and(|current| Rc::ptr_eq(current, host))
+    }
+
+    /// A new activity registered, or an older one started again while another was current: it
+    /// becomes the one GPUI's windows show in.
     pub(crate) fn attach_host(&self, host: Rc<Host>) {
         *self.host.borrow_mut() = Some(host.clone());
         if let Some(window) = self.front_window() {
@@ -106,7 +115,7 @@ impl PlatformState {
 
     /// The activity was destroyed: windows let go of its surface; the process lives on and a
     /// later activity takes over.
-    pub(crate) fn detach_host(&self, host: &Rc<Host>) {
+    pub(crate) fn detach_host(self: &Rc<Self>, host: &Rc<Host>) {
         let current = self.host.borrow().clone();
         if current
             .as_ref()
@@ -115,6 +124,18 @@ impl PlatformState {
             self.host.borrow_mut().take();
             for window in self.live_windows() {
                 window.detach();
+            }
+            // Another instance of the activity is still alive (a second one was launched into
+            // another task): the windows move back to it.
+            if let Some(next) = super::host::all()
+                .into_iter()
+                .filter(|other| !Rc::ptr_eq(other, host))
+                .max_by_key(|other| other.started.get())
+            {
+                self.attach_host(next.clone());
+                if next.has_surface() {
+                    self.surface_ready(&next);
+                }
             }
         }
     }
@@ -171,7 +192,7 @@ impl PlatformState {
             .spawn(async move {
                 let _ = receiver.await;
                 if let Some(state) = weak.upgrade() {
-                    state.prewarm.borrow_mut().finish();
+                    state.prewarm.borrow_mut().finish_if_done();
                     state.try_launch();
                 }
             })
