@@ -24,6 +24,7 @@ import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import dev.sluke.nativegpui.bridge.ConfigWriter
 import dev.sluke.nativegpui.bridge.NativeBridge
+import dev.sluke.nativegpui.bridge.PasteText
 import dev.sluke.nativegpui.feedback.FeedbackMetrics
 import dev.sluke.nativegpui.host.ControlHost
 import dev.sluke.nativegpui.host.ControlLayer
@@ -292,7 +293,7 @@ open class NativeGpuiActivity : ComponentActivity() {
         val clipboard = getSystemService(ClipboardManager::class.java) ?: return null
         val clip = clipboard.primaryClip ?: return null
         if (clip.itemCount == 0) return null
-        return clip.getItemAt(0).coerceToText(this)?.toString()
+        return PasteText.of(clip.getItemAt(0).text)
     }
 
     @Keep
