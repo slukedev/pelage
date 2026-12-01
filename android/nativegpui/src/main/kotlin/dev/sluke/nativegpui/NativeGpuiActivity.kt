@@ -124,7 +124,10 @@ open class NativeGpuiActivity : ComponentActivity() {
         followAppearance()
         // The framework re-applies the theme's bar appearance while it dispatches this change
         // to the view tree, after this callback: set it again once that is done.
-        window.decorView.post(::followAppearance)
+        window.decorView.post {
+            followAppearance()
+            DebugLog.d(TAG) { "system bars: settled, night ${isNight()}" }
+        }
         pushConfig()
         themeFeed.push()
     }

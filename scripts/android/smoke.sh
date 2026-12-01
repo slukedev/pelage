@@ -303,6 +303,11 @@ if [[ ${SMOKE_FLING:-1} == 1 && $width =~ ^[0-9]+$ && $height =~ ^[0-9]+$ ]]; th
 fi
 
 "${adb[@]}" shell cmd uimode night yes >/dev/null
+# A debuggable app logs this once it has set the bar appearance for the new mode.
+if ! logged 'system bars: settled, night true'; then
+  printf 'smoke: the app never set the bar appearance for dark mode\n' >&2
+  fail=1
+fi
 sleep 3
 shot "$out/android-$name-dark.png" || fail=1
 
@@ -310,9 +315,19 @@ if cmp -s "$out/android-$name-light.png" "$out/android-$name-dark.png"; then
   printf 'smoke: light and dark screenshots are identical\n' >&2
   fail=1
 fi
-if python3 -c 'import PIL' 2>/dev/null && ! light_icons "$out/android-$name-dark.png"; then
-  printf 'smoke: after switching to dark mode the status bar icons stayed dark\n' >&2
-  fail=1
+if python3 -c 'import PIL' 2>/dev/null; then
+  # SystemUI redraws the status bar on its own thread, and on a freshly booted emulator it can
+  # lag the app by seconds: look again for up to ten seconds before calling the icons wrong.
+  for _ in $(seq 1 10); do
+    light_icons "$out/android-$name-dark.png" && break
+    sleep 1
+    "${adb[@]}" exec-out screencap -p >"$out/android-$name-dark.png"
+  done
+  if ! light_icons "$out/android-$name-dark.png"; then
+    printf 'smoke: after switching to dark mode the status bar icons stayed dark\n' >&2
+    "${adb[@]}" shell dumpsys window windows 2>/dev/null | grep -iE 'appearance|LIGHT_STATUS' >"$out/android-$name-appearance.txt" || true
+    fail=1
+  fi
 fi
 
 # The run so far is checked for panics below along with the relaunch in dark.
