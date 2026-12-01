@@ -25,6 +25,11 @@ fn with_theme<R>(read: impl FnOnce(&SystemTheme) -> R) -> R {
     }
 }
 
+/// The current record's text key: it changes whenever text measures differently.
+pub(crate) fn text_key() -> u32 {
+    with_theme(|theme| theme.text_key)
+}
+
 pub(crate) fn set_current(theme: SystemTheme) -> bool {
     let mut current = CURRENT
         .write()

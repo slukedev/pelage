@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.format.DateFormat
 import android.util.TypedValue
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.material3.ColorScheme
@@ -44,6 +45,9 @@ class ThemeFeed(
     private val animatorObserver = object : ContentObserver(main) {
         override fun onChange(selfChange: Boolean) = push()
     }
+    private val clockObserver = object : ContentObserver(main) {
+        override fun onChange(selfChange: Boolean) = push()
+    }
     private val contrastListener = UiModeManager.ContrastChangeListener { push() }
 
     fun start() {
@@ -51,6 +55,11 @@ class ThemeFeed(
             Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
             false,
             animatorObserver,
+        )
+        activity.contentResolver.registerContentObserver(
+            Settings.System.getUriFor(Settings.System.TIME_12_24),
+            false,
+            clockObserver,
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             activity.getSystemService(UiModeManager::class.java)
@@ -61,6 +70,7 @@ class ThemeFeed(
 
     fun stop() {
         activity.contentResolver.unregisterContentObserver(animatorObserver)
+        activity.contentResolver.unregisterContentObserver(clockObserver)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             activity.getSystemService(UiModeManager::class.java)
                 ?.removeContrastChangeListener(contrastListener)
@@ -113,6 +123,9 @@ class ThemeFeed(
                 0,
                 AccessibilityManager.FLAG_CONTENT_TEXT,
             ) ?: 0,
+            textKey = activity.resources.configuration.let { config ->
+                textKey(config.locales.toLanguageTags(), DateFormat.is24HourFormat(activity), config.fontWeightAdjustment)
+            },
         )
     }
 
@@ -122,6 +135,13 @@ class ThemeFeed(
 
         /** UiModeManager's medium contrast and above. */
         private const val HIGH_CONTRAST = 0.5f
+
+        /**
+         * What changes measured text besides density and font scale, as one number: Rust keys its
+         * measurement cache on it, so a language, clock or bold text change measures again.
+         */
+        fun textKey(languageTags: String, is24Hour: Boolean, fontWeightAdjustment: Int): Int =
+            listOf(languageTags, is24Hour, fontWeightAdjustment).hashCode()
 
         fun isNight(configuration: Configuration): Boolean =
             configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==

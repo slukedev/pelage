@@ -22,6 +22,8 @@ pub use crate::core::value::{Layer, NativeDispatch, NativeValue, ValueKind};
 use crate::platform::android::batch::{
     BatchWriter, Kind, Payload, Prop, PropsWriter, ScrollRegion, decode_events,
 };
+#[cfg(target_os = "android")]
+use crate::platform::android::measure_cache::MeasureCache;
 
 #[cfg(test)]
 mod tests;
@@ -1131,13 +1133,12 @@ impl Slot<'_> {
 
 #[cfg(target_os = "android")]
 thread_local! {
-    static MEASURED: RefCell<HashMap<(Kind, u64, u32, u32), (f32, f32)>> =
-        RefCell::new(HashMap::new());
+    static MEASURED: RefCell<MeasureCache<(Kind, u64)>> = RefCell::new(MeasureCache::new());
 }
 
-/// A control's fitting size in dp from Kotlin's `Metrics`, cached per kind, props, density and
-/// font scale. `props` are the encoded inputs its size depends on (empty for fixed-size
-/// controls). Until an activity can answer, `fallback` stands in and nothing is cached.
+/// A control's fitting size in dp from Kotlin's `Metrics`, cached per kind and props under the
+/// current density, font scale and text key ([`MeasureCache`]). `props` are the encoded inputs
+/// its size depends on (empty for fixed-size controls). Until an activity can answer, `fallback` stands in and nothing is cached.
 pub(crate) fn measured(window: &Window, kind: Kind, props: &[u8], fallback: (f32, f32)) -> Style {
     let (width, height) = measure(window, kind, props).unwrap_or(fallback);
     Style {
@@ -1149,12 +1150,15 @@ pub(crate) fn measured(window: &Window, kind: Kind, props: &[u8], fallback: (f32
 #[cfg(target_os = "android")]
 fn measure(window: &Window, kind: Kind, props: &[u8]) -> Option<(f32, f32)> {
     let native = gpui_android::NativeWindow::for_window(window.window_handle())?;
-    let density = native.density()?.to_bits();
-    let font_scale = native.font_scale()?.to_bits();
+    let env = (
+        native.density()?.to_bits(),
+        native.font_scale()?.to_bits(),
+        crate::platform::android::system::tokens::text_key(),
+    );
     let mut hasher = DefaultHasher::new();
     props.hash(&mut hasher);
-    let key = (kind, hasher.finish(), density, font_scale);
-    if let Some(size) = MEASURED.with_borrow(|cache| cache.get(&key).copied()) {
+    let key = (kind, hasher.finish());
+    if let Some(size) = MEASURED.with_borrow_mut(|cache| cache.get(env, key)) {
         return Some(size);
     }
     let size = native.measure(kind as u16, props)?;

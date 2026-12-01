@@ -6,14 +6,16 @@
 //! Layout, little-endian 32-bit words: `u32` magic `"NGT1"`, `u32` version, `u32` flags
 //! ([`Flag`]), `f32` contrast (-1 to 1), `f32` animator duration scale, `f32` font scale, `f32`
 //! body text size in dp (16 sp after the font scale), `u32` interactive timeout in ms, `u32`
-//! content timeout in ms (0 when the user set none), `u32` colour count, then that many ARGB
-//! colours in [`MaterialRole`] order. Extra trailing colours from a newer writer are ignored.
+//! content timeout in ms (0 when the user set none), `u32` text key (a hash of what else changes
+//! measured text: the locales, the 12 or 24 hour clock and the font weight adjustment), `u32`
+//! colour count, then that many ARGB colours in [`MaterialRole`] order. Extra trailing colours
+//! from a newer writer are ignored.
 
 use std::time::Duration;
 
 pub(crate) const THEME_MAGIC: u32 = u32::from_le_bytes(*b"NGT1");
-pub(crate) const THEME_VERSION: u32 = 1;
-const HEADER_WORDS: usize = 10;
+pub(crate) const THEME_VERSION: u32 = 2;
+const HEADER_WORDS: usize = 11;
 
 /// Flag bits in the record's third word.
 pub(crate) struct Flag;
@@ -116,6 +118,8 @@ pub(crate) struct SystemTheme {
     pub body_size: f32,
     pub interactive_timeout: Duration,
     pub content_timeout: Duration,
+    /// Changes whenever text measures differently for a reason besides density and font scale.
+    pub text_key: u32,
     /// ARGB by [`MaterialRole`].
     pub colors: [u32; ROLE_COUNT],
 }
@@ -134,6 +138,7 @@ impl SystemTheme {
             body_size: 16.,
             interactive_timeout: Duration::ZERO,
             content_timeout: Duration::ZERO,
+            text_key: 0,
             colors: if dark { BASELINE_DARK } else { BASELINE_LIGHT },
         }
     }
@@ -176,7 +181,7 @@ impl SystemTheme {
         if word(1) != THEME_VERSION {
             return Err(ThemeError::Version(word(1)));
         }
-        let count = word(9) as usize;
+        let count = word(10) as usize;
         if count < ROLE_COUNT || bytes.len() < (HEADER_WORDS + count) * 4 {
             return Err(ThemeError::Colors(count));
         }
@@ -200,6 +205,7 @@ impl SystemTheme {
             body_size: positive(float(6), 16.),
             interactive_timeout: timeout(word(7)),
             content_timeout: timeout(word(8)),
+            text_key: word(9),
             colors,
         })
     }
@@ -221,6 +227,7 @@ impl SystemTheme {
         put(self.body_size.to_bits());
         put(self.interactive_timeout.as_millis() as u32);
         put(self.content_timeout.as_millis() as u32);
+        put(self.text_key);
         put(ROLE_COUNT as u32);
         for color in self.colors {
             put(color);
@@ -287,6 +294,7 @@ mod tests {
             body_size: 20.8,
             interactive_timeout: Duration::from_secs(30),
             content_timeout: Duration::from_secs(10),
+            text_key: 0x5eed_1234,
             colors: std::array::from_fn(|i| 0xff00_0000 | i as u32),
         }
     }
@@ -312,7 +320,7 @@ mod tests {
     #[test]
     fn decode_ignores_colours_a_newer_writer_appends() {
         let mut bytes = sample().encode();
-        let count_at = 9 * 4;
+        let count_at = 10 * 4;
         bytes[count_at..count_at + 4].copy_from_slice(&(ROLE_COUNT as u32 + 2).to_le_bytes());
         bytes.extend_from_slice(&[0xff; 8]);
         assert_eq!(SystemTheme::decode(&bytes), Ok(sample()));
@@ -371,6 +379,17 @@ mod tests {
         assert_eq!(dark.color(MaterialRole::Surface), 0xff141218);
         assert_eq!(light.color(MaterialRole::Primary), 0xff6750a4);
         assert_eq!(dark.color(MaterialRole::SurfaceContainer), 0xff211f26);
+    }
+
+    /// Kotlin's `ThemeWriter` writes the header this file reads.
+    #[test]
+    fn kotlin_writes_this_version_and_header() {
+        let source = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/android/nativegpui/src/main/kotlin/dev/sluke/nativegpui/theme/ThemeWriter.kt"
+        ));
+        assert!(source.contains(&format!("const val VERSION = {THEME_VERSION}\n")));
+        assert!(source.contains(&format!("const val HEADER_WORDS = {HEADER_WORDS}\n")));
     }
 
     /// Kotlin's `ThemeWriter` writes the scheme in this file's role order.
