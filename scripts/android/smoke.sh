@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Launches an example on a device or emulator, screenshots it in light and dark and after a
-# fling, measures its CPU at rest, and fails if the app died, crashed or panicked.
+# fling, measures its CPU at rest, and fails if the app died, crashed or panicked. An example
+# that logs "smoke: tap <x> <y> expect <line>" (pixels) is tapped there once, and the run fails
+# unless it then logs <line>.
 #
 #   scripts/android/smoke.sh <example> <serial> <out-dir> [seconds]
 #
-# Writes <out-dir>/android-<example>-{light,dark,scrolled}.png, <out-dir>/android-<example>.log
-# (logcat for the whole run) and <out-dir>/android-<example>-idle.txt. Builds an optimized
+# Writes <out-dir>/android-<example>-{light,tapped,scrolled,dark}.png, <out-dir>/android-<example>.log
+# (logcat for the whole run), <out-dir>/android-<example>-idle.txt and
+# <out-dir>/android-<example>-fling.txt (the window's frame stats over the fling). Builds an optimized
 # library for the emulator ABI through build.sh; set SMOKE_APK to install an APK built already.
 # Restores the device's night mode afterwards.
 set -euo pipefail
@@ -92,13 +95,41 @@ after=$(ticks)
 printf 'cpu ticks over 5 s at rest: %s\n' "$((after - before))" | tee "$idle"
 "${adb[@]}" shell dumpsys gfxinfo "$package" | sed -n '/Total frames rendered/,/Number Frame deadline missed/p' >>"$idle" || true
 
+# Tap the target the app reported, and wait for the line it promised.
+target=$("${adb[@]}" logcat -d -v brief | grep -oE 'smoke: tap [0-9]+ [0-9]+ expect .+$' | tail -n 1 || true)
+if [[ -n $target ]]; then
+  read -r _ _ tap_x tap_y _ expect <<<"$target"
+  expect=${expect%$'\r'}
+  printf 'smoke: tapping %s,%s, expecting "%s"\n' "$tap_x" "$tap_y" "$expect"
+  "${adb[@]}" shell input tap "$tap_x" "$tap_y"
+  seen=0
+  for _ in $(seq 1 20); do
+    if "${adb[@]}" logcat -d -v brief | grep -qF "$expect"; then
+      seen=1
+      break
+    fi
+    sleep 0.25
+  done
+  sleep 1
+  shot "$out/android-$example-tapped.png" || fail=1
+  if (( seen )); then
+    printf 'smoke: the tap logged "%s"\n' "$expect"
+  else
+    printf 'smoke: the tap at %s,%s never logged "%s"\n' "$tap_x" "$tap_y" "$expect" >&2
+    fail=1
+  fi
+fi
+
 size=$("${adb[@]}" shell wm size | tr -d '\r' | sed -n 's/^Physical size: //p')
 width=${size%x*}
 height=${size#*x}
 if [[ $width =~ ^[0-9]+$ && $height =~ ^[0-9]+$ ]]; then
-  x=$((width / 2))
+  # Starts on the trailing switches, so the drag must be stolen from them to scroll.
+  x=$((width * 7 / 8))
+  "${adb[@]}" shell dumpsys gfxinfo "$package" reset >/dev/null || true
   "${adb[@]}" shell input swipe "$x" "$((height * 3 / 4))" "$x" "$((height / 4))" 120
   sleep 2
+  "${adb[@]}" shell dumpsys gfxinfo "$package" | sed -n '/Total frames rendered/,/Number Frame deadline missed/p' >"$out/android-$example-fling.txt" || true
   shot "$out/android-$example-scrolled.png" || fail=1
 fi
 

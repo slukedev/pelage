@@ -6,10 +6,13 @@
 //! Build and run on a device or emulator with `scripts/android/run.sh android_smoke`. It runs on
 //! the desktop too (`cargo run --example android_smoke`).
 
+use std::cell::Cell;
+
 use gpui::{
-    App, AppContext, Context, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
-    WindowAppearance, WindowOptions, accesskit::Role, div, prelude::FluentBuilder, px, rgb,
+    App, AppContext, Bounds, Context, FontWeight, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Pixels, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    Window, WindowAppearance, WindowOptions, accesskit::Role, canvas, div, prelude::FluentBuilder,
+    px, rgb,
 };
 use native_gpui::{native_root, native_scroll, native_switch};
 
@@ -119,17 +122,34 @@ impl Smoke {
                     ),
             )
             .child(
-                native_switch(("switch", index), self.on[index])
-                    .accessible_label(title)
-                    .on_change(cx.listener(move |this, on: &bool, _, cx| {
-                        this.on[index] = *on;
-                        log::info!(
-                            "smoke: switch {} is {}",
-                            index + 1,
-                            if *on { "on" } else { "off" }
-                        );
-                        cx.notify();
-                    })),
+                div()
+                    .relative()
+                    .child(
+                        native_switch(("switch", index), self.on[index])
+                            .accessible_label(title)
+                            .on_change(cx.listener(move |this, on: &bool, _, cx| {
+                                this.on[index] = *on;
+                                log::info!(
+                                    "smoke: switch {} is {}",
+                                    index + 1,
+                                    if *on { "on" } else { "off" }
+                                );
+                                cx.notify();
+                            })),
+                    )
+                    .when(index == 0, |cell| {
+                        let expect = if self.on[0] { "off" } else { "on" };
+                        cell.child(
+                            canvas(
+                                |_, _, _| {},
+                                move |bounds, _, window, _| {
+                                    report_tap_target(bounds, window.scale_factor(), expect)
+                                },
+                            )
+                            .absolute()
+                            .size_full(),
+                        )
+                    }),
             )
     }
 }
@@ -183,6 +203,20 @@ impl Render for Smoke {
                     ),
                 ),
         )
+    }
+}
+
+/// Tells `scripts/android/smoke.sh` where the first switch is on screen, in pixels, and the line
+/// a tap there should log. Logged only when it changes.
+fn report_tap_target(bounds: Bounds<Pixels>, scale: f32, expect: &'static str) {
+    thread_local! {
+        static LAST: Cell<Option<(i32, i32, &'static str)>> = const { Cell::new(None) };
+    }
+    let center = bounds.center();
+    let x = (f32::from(center.x) * scale).round() as i32;
+    let y = (f32::from(center.y) * scale).round() as i32;
+    if LAST.replace(Some((x, y, expect))) != Some((x, y, expect)) {
+        log::info!("smoke: tap {x} {y} expect smoke: switch 1 is {expect}");
     }
 }
 

@@ -313,9 +313,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-read-only: ${{ github.event_name != 'push' }}
-      - name: Library lint and release build
+      - name: Library lint, unit tests and release build
         working-directory: android
-        run: ./gradlew --no-daemon :nativegpui:lint :nativegpui:assembleRelease
+        run: ./gradlew --no-daemon :nativegpui:lint :nativegpui:testDebugUnitTest :nativegpui:assembleRelease
       - name: Build the smoke APK
         id: apk
         run: |
