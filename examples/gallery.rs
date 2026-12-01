@@ -1891,60 +1891,65 @@ fn today_at(hour: u64, minute: u64) -> f64 {
 
 fn main() {
     init_log();
+    gpui_platform::application().run(launch);
+}
+
+// On Android the activity's library calls `launch`; logging goes to logcat there.
+native_gpui::android_main!(launch);
+
+fn launch(cx: &mut App) {
     let page = std::env::var("NG_GALLERY_PAGE")
         .ok()
         .and_then(|name| Page::named(&name))
         .unwrap_or(Page::Controls);
-    gpui_platform::application().run(move |cx: &mut App| {
-        tokens::init(cx);
-        install_menus(cx);
-        extend_menu(
-            MenuSection::File,
-            [
-                MenuCommand::new("Open…", Open).key("cmd-o"),
-                MenuCommand::new("Save…", Save).key("cmd-s"),
-            ],
-        );
-        replace_about_row(About);
+    tokens::init(cx);
+    install_menus(cx);
+    extend_menu(
+        MenuSection::File,
+        [
+            MenuCommand::new("Open…", Open).key("cmd-o"),
+            MenuCommand::new("Save…", Save).key("cmd-s"),
+        ],
+    );
+    replace_about_row(About);
 
-        let bounds = Bounds::centered(None, size(px(1000.), px(720.)), cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            ..window_options()
-        };
-        let Ok(window) = cx.open_window(options, move |window, cx| {
-            window.set_window_title("Gallery");
-            let sidebar = NativeSidebar::install(window, cx, SidebarOptions::default());
-            sidebar.update(&sidebar_items());
-            sidebar.set_selected(Some(page.title()));
-            let gallery = cx.new(|_| Gallery {
-                sidebar: Some(sidebar.clone()),
-                ..Gallery::new(page)
-            });
-            let weak = gallery.downgrade();
-            sidebar.on_select(move |id, _, cx| {
-                let Some(page) = id.as_deref().and_then(Page::named) else {
-                    return;
-                };
-                weak.update(cx, |gallery, cx| gallery.show(page, cx)).ok();
-            });
-            gallery
-        }) else {
-            log::error!("the gallery window did not open");
-            cx.quit();
-            return;
-        };
+    let bounds = Bounds::centered(None, size(px(1000.), px(720.)), cx);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        ..window_options()
+    };
+    let Ok(window) = cx.open_window(options, move |window, cx| {
+        window.set_window_title("Gallery");
+        let sidebar = NativeSidebar::install(window, cx, SidebarOptions::default());
+        sidebar.update(&sidebar_items());
+        sidebar.set_selected(Some(page.title()));
+        let gallery = cx.new(|_| Gallery {
+            sidebar: Some(sidebar.clone()),
+            ..Gallery::new(page)
+        });
+        let weak = gallery.downgrade();
+        sidebar.on_select(move |id, _, cx| {
+            let Some(page) = id.as_deref().and_then(Page::named) else {
+                return;
+            };
+            weak.update(cx, |gallery, cx| gallery.show(page, cx)).ok();
+        });
+        gallery
+    }) else {
+        log::error!("the gallery window did not open");
+        cx.quit();
+        return;
+    };
 
-        on_window(cx, window, |gallery: &mut Gallery, window, cx, _: &Open| {
-            gallery.open_files(window, cx)
-        });
-        on_window(cx, window, |gallery: &mut Gallery, window, cx, _: &Save| {
-            gallery.save_file(window, cx)
-        });
-        cx.on_action(|_: &About, cx| open_about(cx));
-        quit_after(cx);
-        cx.activate(true);
+    on_window(cx, window, |gallery: &mut Gallery, window, cx, _: &Open| {
+        gallery.open_files(window, cx)
     });
+    on_window(cx, window, |gallery: &mut Gallery, window, cx, _: &Save| {
+        gallery.save_file(window, cx)
+    });
+    cx.on_action(|_: &About, cx| open_about(cx));
+    quit_after(cx);
+    cx.activate(true);
 }
 
 /// `NG_GALLERY_LONG_FORM=1` adds this to the Text page: enough rows of every kind to fling
