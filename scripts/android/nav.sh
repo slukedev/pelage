@@ -134,7 +134,7 @@ tap_label() {
 "${adb[@]}" logcat -c
 # The library's touch routing lines, for diagnosing a stream that went the wrong way.
 "${adb[@]}" shell setprop log.tag.nativegpui DEBUG >/dev/null 2>&1 || true
-"${adb[@]}" logcat -v brief -s gpui:I nativegpui:D >"$applog" 2>/dev/null &
+"${adb[@]}" logcat -v brief -s gpui:I nativegpui:D ImeTracker:I >"$applog" 2>/dev/null &
 logger=$!
 "${adb[@]}" shell am start -W -S -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
   -n "$activity" --es NG_SMOKE_PAGE nav --es NG_TRACE_TOUCH 1 >/dev/null
@@ -259,7 +259,7 @@ if [[ -n $at ]]; then
   expect 'smoke: nav text hell'
   sleep 1
   shot ime-light
-  if "${adb[@]}" logcat -d -v brief | tr -d '\r' | grep -qE "ImeTracker.*$package:[0-9a-f]+: onShown"; then
+  if lines | grep -qE "ImeTracker.*$package:[0-9a-f]+: onShown"; then
     step 'the soft keyboard is up'
   else
     miss 'the soft keyboard did not show for the GPUI field'
