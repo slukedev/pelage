@@ -8,4 +8,6 @@ pub(crate) mod dialogs;
 #[cfg(target_os = "android")]
 pub(crate) mod feedback;
 #[cfg(target_os = "android")]
+pub(crate) mod root;
+#[cfg(target_os = "android")]
 mod scroll;

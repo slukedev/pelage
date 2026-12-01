@@ -106,6 +106,12 @@ pub use platform::macos::system::wording::set_wording;
 #[cfg(target_os = "macos")]
 pub use platform::macos::system::{thumbnails, tokens};
 
+#[cfg(target_os = "android")]
+pub use platform::android::root::{
+    NativeCached, NativeOpacity, NativeRoot, native_cached, native_opacity, native_root,
+    window_options,
+};
+
 #[cfg(target_os = "ios")]
 pub use platform::ios::host::{NativeHost, NativeRead, Slot, Target, wire};
 #[cfg(target_os = "ios")]

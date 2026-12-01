@@ -3,8 +3,8 @@ package dev.sluke.nativegpui.links
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.util.Log
+import androidx.core.net.toUri
 
 /**
  * Opens links Rust has already allowed. The link is parsed again here and opened only if this
@@ -15,7 +15,7 @@ object Links {
     private val REFUSED = setOf("intent", "android-app", "file", "content", "javascript")
 
     fun open(context: Context, url: String, allowedScheme: String): Boolean {
-        val uri = Uri.parse(url)
+        val uri = url.toUri()
         val scheme = uri.scheme?.lowercase() ?: return false
         if (scheme != allowedScheme.lowercase() || scheme in REFUSED) return false
         val intent = when (scheme) {
