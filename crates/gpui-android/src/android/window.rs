@@ -18,11 +18,15 @@ use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 /// Consecutive presented frames after which content counts as animating, so the display is
 /// asked for its top refresh rate. A single redraw (a tap's highlight) does not ask.
 const ANIMATING_STREAK: u32 = 2;
+
+/// A frame this long drops several refreshes at any rate; it is logged with where it went.
+const SLOW_FRAME: Duration = Duration::from_millis(100);
 
 #[derive(Default)]
 struct Callbacks {
@@ -75,6 +79,7 @@ pub(crate) struct WindowState {
     frame_requested: Cell<bool>,
     presented: Cell<bool>,
     presented_streak: Cell<u32>,
+    draw_time: Cell<Duration>,
     force_render: Cell<bool>,
     /// How many GPUI callbacks this window is inside of. JNI entries that arrive while GPUI is
     /// on the stack (Kotlin calling back during a Rust-initiated call) are dropped or deferred
@@ -164,6 +169,8 @@ impl WindowState {
         self.frame_requested.set(false);
         self.presented.set(false);
         let force = self.force_render.replace(false);
+        let started = Instant::now();
+        self.draw_time.set(Duration::ZERO);
         self.in_gpui(|| {
             callback(RequestFrameOptions {
                 require_presentation: force,
@@ -171,6 +178,15 @@ impl WindowState {
                 ..Default::default()
             })
         });
+        let took = started.elapsed();
+        if took >= SLOW_FRAME {
+            log::info!(
+                "slow frame: {} ms, {} ms of it encoding and presenting{}",
+                took.as_millis(),
+                self.draw_time.get().as_millis(),
+                if force { ", full redraw" } else { "" }
+            );
+        }
         {
             let mut callbacks = self.callbacks.borrow_mut();
             if callbacks.request_frame.is_none() {
@@ -416,12 +432,14 @@ impl AndroidWindow {
             .clone()
             .ok_or_else(|| anyhow!("the activity has no surface yet"))?;
         let (width, height) = host.surface_size.get();
+        let started = Instant::now();
         let renderer = WgpuRenderer::new(
             platform.gpu.clone(),
             &surface,
             surface_config(width, height),
             None,
         )?;
+        log::info!("renderer ready in {} ms", started.elapsed().as_millis());
         let state = Rc::new(WindowState {
             handle,
             host: RefCell::new(Rc::downgrade(&host)),
@@ -441,6 +459,7 @@ impl AndroidWindow {
             frame_requested: Cell::new(false),
             presented: Cell::new(false),
             presented_streak: Cell::new(0),
+            draw_time: Cell::new(Duration::ZERO),
             force_render: Cell::new(true),
             gpui_depth: Cell::new(0),
             input: Default::default(),
@@ -652,9 +671,11 @@ impl PlatformWindow for AndroidWindow {
         if !self.0.can_draw() {
             return;
         }
+        let started = Instant::now();
         if self.0.renderer.borrow_mut().draw(scene) {
             self.0.presented.set(true);
         }
+        self.0.draw_time.set(started.elapsed());
     }
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
