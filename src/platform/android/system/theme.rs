@@ -388,8 +388,9 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/android/nativegpui/src/main/kotlin/dev/sluke/nativegpui/theme/ThemeWriter.kt"
         ));
-        assert!(source.contains(&format!("const val VERSION = {THEME_VERSION}\n")));
-        assert!(source.contains(&format!("const val HEADER_WORDS = {HEADER_WORDS}\n")));
+        let has = |line: String| source.lines().any(|l| l.trim() == line);
+        assert!(has(format!("const val VERSION = {THEME_VERSION}")));
+        assert!(has(format!("const val HEADER_WORDS = {HEADER_WORDS}")));
     }
 
     /// Kotlin's `ThemeWriter` writes the scheme in this file's role order.
