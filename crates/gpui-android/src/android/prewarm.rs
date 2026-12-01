@@ -4,18 +4,16 @@
 //! worker builds the renderer on it; GPUI launches once it is ready, and the first window takes it,
 //! so the first frame GPUI shows is already the app's.
 
-use super::host::Surface;
-use gpui_wgpu::{WgpuContext, WgpuRenderer, WgpuSurfaceConfig};
+use super::{host::Surface, render::Owned};
+use gpui_wgpu::{WgpuContext, WgpuSurfaceConfig};
 use std::{
-    cell::RefCell,
-    rc::Rc,
     thread::JoinHandle,
     time::{Duration, Instant},
 };
 
 /// A renderer made on the worker, with the device context it shares.
 pub(crate) struct Prewarmed {
-    pub(crate) renderer: WgpuRenderer,
+    pub(crate) owned: Owned,
     pub(crate) context: WgpuContext,
     pub(crate) surface: usize,
     pub(crate) size: (i32, i32),
@@ -27,9 +25,8 @@ pub(crate) struct Handoff(anyhow::Result<Prewarmed>);
 
 // SAFETY: every wgpu object in the renderer and context is Send. The one thing that is not is the
 // renderer's `Rc<RefCell<Option<WgpuContext>>>`, which the worker created for this renderer and
-// whose only clone travels inside it: the worker drops its own before handing over, so after the
-// move no other thread holds a reference to that `Rc` and its count is never touched from two
-// threads.
+// whose every clone travels inside `owned`, so after the move no other thread holds a reference
+// to that `Rc` and its count is never touched from two threads.
 unsafe impl Send for Handoff {}
 
 pub(crate) enum Prewarm {
@@ -66,8 +63,8 @@ impl Prewarm {
             .name("gpui-renderer".into())
             .spawn(move || {
                 let started = Instant::now();
-                let made = build(&surface, config).map(|(renderer, context)| Prewarmed {
-                    renderer,
+                let made = build(&surface, config).map(|(owned, context)| Prewarmed {
+                    owned,
                     context,
                     surface: key,
                     size,
@@ -140,16 +137,11 @@ impl Prewarm {
     }
 }
 
-fn build(
-    surface: &Surface,
-    config: WgpuSurfaceConfig,
-) -> anyhow::Result<(WgpuRenderer, WgpuContext)> {
-    let context = Rc::new(RefCell::new(None));
-    let renderer = WgpuRenderer::new(context.clone(), surface, config, None)?;
-    let shared = context
-        .borrow()
-        .clone()
+fn build(surface: &Surface, config: WgpuSurfaceConfig) -> anyhow::Result<(Owned, WgpuContext)> {
+    let size = (config.size.width.0, config.size.height.0);
+    let owned = Owned::build(None, surface, size)?;
+    let context = owned
+        .context()
         .ok_or_else(|| anyhow::anyhow!("the renderer made no GPU context"))?;
-    drop(context);
-    Ok((renderer, shared))
+    Ok((owned, context))
 }

@@ -3,7 +3,6 @@ package dev.sluke.nativegpui.surface
 import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
-import android.util.Log
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -128,10 +127,7 @@ class GpuiSurfaceView(context: Context, private val handle: () -> Long) :
 
     private fun send(event: MotionEvent): Boolean {
         val handle = handle()
-        if (handle == 0L || !pointers.write(event)) {
-            if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "pointer event not sent: action ${event.actionMasked}")
-            return false
-        }
+        if (handle == 0L || !pointers.write(event)) return false
         NativeBridge.nativeTouch(handle, pointers.samples, pointers.count, pointers.meta)
         return true
     }
@@ -173,8 +169,6 @@ class GpuiSurfaceView(context: Context, private val handle: () -> Long) :
 
     companion object {
         /** What a key types depends on shift and caps lock only; Ctrl and Alt are GPUI's. */
-        private const val TAG = "nativegpui"
-
         private const val TYPING_META = KeyEvent.META_SHIFT_MASK or KeyEvent.META_CAPS_LOCK_ON
 
         /** A text input focused this soon after a tap was focused by it, so the keyboard shows. */

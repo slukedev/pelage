@@ -8,6 +8,7 @@ mod java;
 mod jni_entry;
 mod platform;
 mod prewarm;
+mod render;
 mod text_system;
 mod theme;
 mod window;

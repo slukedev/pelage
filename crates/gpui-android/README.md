@@ -41,10 +41,22 @@ timers on `gpui-timer`, and `spawn_realtime` threads at `THREAD_PRIORITY_URGENT_
 ## Frames
 
 Each GPUI window draws with `gpui_wgpu` into the activity's `SurfaceView`
-(`RawWindowHandle::AndroidNdk`): Vulkan where it works, GL otherwise, in Mailbox where the
-surface offers it so a draw never blocks the UI thread. `surfaceChanged` creates or resizes the
-swapchain (`replace_surface` after a destroy keeps the device and atlas), and `surfaceDestroyed`
-drops it before returning (`unconfigure_surface`). A lost device is recovered on the next frame.
+(`RawWindowHandle::AndroidNdk`): Vulkan where it works, GL otherwise, Mailbox where the surface
+offers it. The renderer lives on the window's own render thread (`src/android/render.rs`): GPUI
+paints the scene on the UI thread and hands over a copy, and the render thread acquires, encodes
+and presents. One frame draws and one waits at most; a newer frame replaces the waiting one, so
+the UI thread never waits on the GPU or SurfaceFlinger and input is handled within a frame
+however slow presenting is. With nothing to draw the thread sleeps.
+
+`surfaceChanged` creates or resizes the swapchain on the render thread (`replace_surface` after a
+destroy keeps the device and atlas), and `surfaceDestroyed` waits for the render thread to drop
+it (`unconfigure_surface`) before returning. A lost device is recovered on the render thread
+before its next frame.
+
+Hosted controls follow the pixels: the control layer's batch goes to Kotlin once the render thread
+has drawn the frame it started in, on the vsync after. Controls trail GPUI's pixels by up to one
+vsync rather than leading them by however long presenting takes; held batches over 100 ms are
+logged.
 
 Frames come from `Choreographer` and only on request: GPUI's invalidation, input, insets and
 configuration changes ask Kotlin's `FrameDriver` for one callback. After a frame that presented,

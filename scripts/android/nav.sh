@@ -137,7 +137,7 @@ tap_label() {
 "${adb[@]}" logcat -v brief -s gpui:I nativegpui:D ImeTracker:I >"$applog" 2>/dev/null &
 logger=$!
 "${adb[@]}" shell am start -W -S -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
-  -n "$activity" --es NG_SMOKE_PAGE nav --es NG_TRACE_TOUCH 1 >/dev/null
+  -n "$activity" --es NG_SMOKE_PAGE nav >/dev/null
 pid=$("${adb[@]}" shell pidof "$package" | tr -d '\r' || true)
 [[ $pid =~ ^[0-9]+$ ]] || { printf 'nav: %s is not running after launch\n' "$package" >&2; exit 1; }
 sleep 6

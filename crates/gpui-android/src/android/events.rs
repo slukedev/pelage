@@ -124,31 +124,11 @@ pub(crate) fn handle_pointer(
             Tool::Mouse => mouse_input(window, &batch, sample, at),
         };
         if let Some(input) = input {
-            let result = window.dispatch_input(input);
-            if trace_touch() {
-                log::info!(
-                    "touch {:?} at {:.0},{:.0}: {}",
-                    sample.phase,
-                    f32::from(at.x),
-                    f32::from(at.y),
-                    match &result {
-                        None => "not delivered",
-                        Some(result) if result.propagate => "unhandled",
-                        Some(_) => "handled",
-                    }
-                );
-            }
-            seen |= result.is_some();
+            seen |= window.dispatch_input(input).is_some();
         }
     }
     window.request_frame();
     seen
-}
-
-/// `NG_TRACE_TOUCH=1` (a debug launch extra) logs every pointer sample and what GPUI did with it.
-fn trace_touch() -> bool {
-    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *TRACE.get_or_init(|| std::env::var("NG_TRACE_TOUCH").is_ok_and(|value| value == "1"))
 }
 
 fn touch_input(

@@ -1,11 +1,13 @@
 use super::{
     display::AndroidDisplay,
     hooks::ControlLayer,
-    host::{Host, Surface},
-    platform::{PlatformState, platform_state},
+    host::Host,
+    platform::PlatformState,
+    render::{Moving, Owned, RenderThread},
 };
 use crate::config::HostConfig;
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Result, anyhow};
+use futures::StreamExt as _;
 use gpui::{
     AnyWindowHandle, Bounds, Capslock, DevicePixels, DispatchEventResult, Edges, GpuSpecs,
     Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler,
@@ -13,12 +15,15 @@ use gpui::{
     TextInputStateChange, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
     WindowControlArea, WindowInsets, WindowParams, WindowVisibility, px, size,
 };
-use gpui_wgpu::{WgpuRenderer, WgpuSurfaceConfig, wgpu};
+use gpui_wgpu::{WgpuSurfaceConfig, wgpu};
 use raw_window_handle as rwh;
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -33,7 +38,7 @@ const TEXT_INPUT_CHANGED: i32 = 4;
 /// asked for its top refresh rate. A single redraw (a tap's highlight) does not ask.
 const ANIMATING_STREAK: u32 = 2;
 
-/// A frame this long drops several refreshes at any rate; it is logged with where it went.
+/// A UI-thread frame this long drops several refreshes at any rate; it is logged.
 const SLOW_FRAME: Duration = Duration::from_millis(100);
 
 /// Redraws in a row after the swapchain refused a frame, before waiting for the next change.
@@ -75,7 +80,12 @@ pub(crate) struct WindowState {
     host: RefCell<Weak<Host>>,
     /// The handle of the activity this window was last shown in.
     shown_in: Cell<i64>,
-    renderer: RefCell<WgpuRenderer>,
+    /// Draws and presents on its own thread; see [`super::render`].
+    renderer: RefCell<RenderThread>,
+    /// The first frame GPUI drew since the control layer's batch was last handed to Kotlin, and
+    /// when. The batch waits until the render thread has drawn that frame, so hosted controls
+    /// move with the pixels around them instead of ahead of them.
+    hold_from: Cell<Option<(u64, Instant)>>,
     /// The renderer has a configured surface to draw into.
     configured: Cell<bool>,
     callbacks: RefCell<Callbacks>,
@@ -94,7 +104,6 @@ pub(crate) struct WindowState {
     presented_streak: Cell<u32>,
     /// Frames in a row whose drawing the swapchain refused (out of date, suboptimal, timed out).
     unpresented: Cell<u32>,
-    draw_time: Cell<Duration>,
     force_render: Cell<bool>,
     /// How many GPUI callbacks this window is inside of. JNI entries that arrive while GPUI is
     /// on the stack (Kotlin calling back during a Rust-initiated call) are dropped or deferred
@@ -199,7 +208,19 @@ impl WindowState {
         if !self.can_draw() || self.is_in_gpui() {
             return false;
         }
-        self.recover_lost_device();
+        let report = self.renderer.borrow().take_report();
+        self.unpresented.set(report.unpresented);
+        if report.unpresented > 0 {
+            log::info!(
+                "the swapchain did not take a frame ({} in a row); redrawing",
+                report.unpresented
+            );
+        }
+        // A frame the swapchain did not take (out of date, suboptimal, timed out) left the old
+        // buffer, or none, on screen: draw it again, a few times at most.
+        if report.needs_redraw || (1..=MAX_REDRAWS).contains(&report.unpresented) {
+            self.force_render.set(true);
+        }
         let Some(mut callback) = self.callbacks.borrow_mut().request_frame.take() else {
             return false;
         };
@@ -207,7 +228,6 @@ impl WindowState {
         self.presented.set(false);
         let force = self.force_render.replace(false);
         let started = Instant::now();
-        self.draw_time.set(Duration::ZERO);
         self.in_gpui(|| {
             callback(RequestFrameOptions {
                 require_presentation: force,
@@ -218,9 +238,8 @@ impl WindowState {
         let took = started.elapsed();
         if took >= SLOW_FRAME {
             log::info!(
-                "slow frame: {} ms, {} ms of it encoding and presenting{}",
+                "slow frame: {} ms on the UI thread{}",
                 took.as_millis(),
-                self.draw_time.get().as_millis(),
                 if force { ", full redraw" } else { "" }
             );
         }
@@ -229,18 +248,6 @@ impl WindowState {
             if callbacks.request_frame.is_none() {
                 callbacks.request_frame = Some(callback);
             }
-        }
-        if self.renderer.borrow_mut().needs_redraw() {
-            self.force_render.set(true);
-            self.frame_requested.set(true);
-        }
-        // A frame GPUI drew but the swapchain did not take (reconfigured as out of date or
-        // suboptimal, or timed out) left the old buffer, or none, on screen: draw it again on
-        // the next vsync, a few times at most.
-        let unpresented = self.unpresented.get();
-        if unpresented > 0 && unpresented <= MAX_REDRAWS {
-            self.force_render.set(true);
-            self.frame_requested.set(true);
         }
         let presented = self.presented.get();
         let streak = if presented {
@@ -256,18 +263,40 @@ impl WindowState {
         wants_more
     }
 
-    fn recover_lost_device(&self) {
-        let lost = self.renderer.borrow().device_lost();
-        if !lost {
+    /// The render thread finished a frame: hand Kotlin a held batch, or redraw what the
+    /// swapchain refused.
+    fn rendered(&self) {
+        if !self.can_draw() {
             return;
         }
-        let Some(surface) = self.host().and_then(|host| host.surface.borrow().clone()) else {
-            return;
+        if self.hold_from.get().is_some() || self.renderer.borrow().wants_frame() {
+            if self.renderer.borrow().wants_frame() {
+                self.frame_requested.set(true);
+            }
+            if let Some(host) = self.host() {
+                host.request_frame();
+            }
+        }
+    }
+
+    /// Whether the control layer's batch may go to Kotlin now: the render thread drew the frame
+    /// it started in, or a newer one.
+    pub(crate) fn batch_may_go(&self) -> bool {
+        let Some((first, since)) = self.hold_from.get() else {
+            return true;
         };
-        match self.renderer.borrow_mut().recover(&surface) {
-            Ok(()) => self.force_render.set(true),
-            Err(error) => log::error!("GPU device lost and not recovered yet: {error:#}"),
+        if self.renderer.borrow().done() < first {
+            return false;
         }
+        self.hold_from.set(None);
+        let held = since.elapsed();
+        if held >= SLOW_FRAME {
+            log::info!(
+                "controls held {} ms for their frame's pixels",
+                held.as_millis()
+            );
+        }
+        true
     }
 
     /// Shows this window in `host`'s activity.
@@ -304,9 +333,10 @@ impl WindowState {
             return;
         }
         if !self.configured.get() {
-            let result = platform_state()
-                .context("no platform")
-                .and_then(|state| self.replace_surface(&state, &surface, width, height));
+            let result = self
+                .renderer
+                .borrow()
+                .replace_surface(&surface, (width, height));
             match result {
                 Ok(()) => {
                     self.configured.set(true);
@@ -322,28 +352,12 @@ impl WindowState {
         self.force_full_frame();
     }
 
-    fn replace_surface(
-        &self,
-        state: &PlatformState,
-        surface: &Surface,
-        width: i32,
-        height: i32,
-    ) -> Result<()> {
-        let context = state.gpu.borrow();
-        let instance = &context
-            .as_ref()
-            .ok_or_else(|| anyhow!("no GPU context"))?
-            .instance;
-        self.renderer
-            .borrow_mut()
-            .replace_surface(surface, surface_config(width, height), instance)
-    }
-
     /// Android is destroying the surface: drop the swapchain now, before `surfaceDestroyed`
     /// returns and the native window goes away. The device and atlas stay for the next surface.
     pub(crate) fn surface_destroyed(&self) {
         if self.configured.replace(false) {
-            self.renderer.borrow_mut().unconfigure_surface();
+            self.renderer.borrow().unconfigure();
+            self.hold_from.set(None);
             log::debug!("surface released");
         }
     }
@@ -356,11 +370,7 @@ impl WindowState {
             px(config.to_dp(width as f32)),
             px(config.to_dp(height as f32)),
         );
-        if self.drawable_size.replace((width, height)) != (width, height) {
-            self.renderer
-                .borrow_mut()
-                .update_drawable_size(size(DevicePixels(width), DevicePixels(height)));
-        }
+        self.drawable_size.set((width, height));
         if content_size == self.content_size.get() && scale == self.scale.get() {
             return;
         }
@@ -537,34 +547,46 @@ impl AndroidWindow {
             .clone()
             .ok_or_else(|| anyhow!("the activity has no surface yet"))?;
         let prewarmed = platform.prewarm.borrow_mut().take(&surface);
-        let (renderer, (width, height)) = match prewarmed {
+        let (owned, (width, height)) = match prewarmed {
             Some(prewarmed) => {
                 if platform.gpu.borrow().is_none() {
                     *platform.gpu.borrow_mut() = Some(prewarmed.context);
                 }
-                (prewarmed.renderer, prewarmed.size)
+                (Some(Moving(prewarmed.owned)), prewarmed.size)
             }
+            None => (None, host.surface_size.get()),
+        };
+        let shared = platform.gpu.borrow().clone();
+        let thread_surface = surface.clone();
+        let started = Instant::now();
+        let make = move || match owned {
+            Some(owned) => Ok(owned),
             None => {
-                let (width, height) = host.surface_size.get();
-                let started = Instant::now();
-                let renderer = WgpuRenderer::new(
-                    platform.gpu.clone(),
-                    &surface,
-                    surface_config(width, height),
-                    None,
-                )?;
+                let owned = Owned::build(shared, &thread_surface, (width, height))?;
                 log::info!(
-                    "renderer ready in {} ms, made on the UI thread",
+                    "renderer ready in {} ms, made on the render thread",
                     started.elapsed().as_millis()
                 );
-                (renderer, (width, height))
+                Ok(Moving(owned))
             }
         };
+        let (wake, mut woken) = futures::channel::mpsc::unbounded::<()>();
+        let queued = Arc::new(AtomicBool::new(false));
+        let posted = queued.clone();
+        let renderer = RenderThread::start(make, surface.clone(), (width, height), move || {
+            if !posted.swap(true, Ordering::AcqRel) {
+                let _ = wake.unbounded_send(());
+            }
+        })?;
+        if platform.gpu.borrow().is_none() {
+            *platform.gpu.borrow_mut() = renderer.context();
+        }
         let state = Rc::new(WindowState {
             handle,
             host: RefCell::new(Rc::downgrade(&host)),
             shown_in: Cell::new(host.handle.get()),
             renderer: RefCell::new(renderer),
+            hold_from: Cell::new(None),
             configured: Cell::new(true),
             callbacks: RefCell::new(Callbacks::default()),
             input_handler: RefCell::new(None),
@@ -581,7 +603,6 @@ impl AndroidWindow {
             presented: Cell::new(false),
             presented_streak: Cell::new(0),
             unpresented: Cell::new(0),
-            draw_time: Cell::new(Duration::ZERO),
             force_render: Cell::new(true),
             gpui_depth: Cell::new(0),
             input: Default::default(),
@@ -590,6 +611,19 @@ impl AndroidWindow {
             a11y: Default::default(),
         });
         state.config_changed(&host.config.get());
+        let weak = Rc::downgrade(&state);
+        platform
+            .foreground_executor
+            .spawn(async move {
+                while woken.next().await.is_some() {
+                    queued.store(false, Ordering::Release);
+                    let Some(state) = weak.upgrade() else {
+                        break;
+                    };
+                    state.rendered();
+                }
+            })
+            .detach();
         Ok(Self(state))
     }
 }
@@ -599,7 +633,7 @@ impl Drop for AndroidWindow {
         self.0.closed.set(true);
         self.0.control_layer.borrow_mut().take();
         self.0.batch_buffer.borrow_mut().take();
-        self.0.renderer.borrow_mut().destroy();
+        self.0.surface_destroyed();
     }
 }
 
@@ -803,20 +837,19 @@ impl PlatformWindow for AndroidWindow {
             );
             return;
         }
-        let started = Instant::now();
-        if self.0.renderer.borrow_mut().draw(scene) {
-            self.0.presented.set(true);
-            self.0.unpresented.set(0);
-        } else {
-            let unpresented = self.0.unpresented.get().saturating_add(1);
-            self.0.unpresented.set(unpresented);
-            log::info!("the swapchain did not take a frame ({unpresented} in a row); redrawing");
+        let seq = self
+            .0
+            .renderer
+            .borrow_mut()
+            .submit(scene, self.0.drawable_size.get());
+        self.0.presented.set(true);
+        if self.0.hold_from.get().is_none() {
+            self.0.hold_from.set(Some((seq, Instant::now())));
         }
-        self.0.draw_time.set(started.elapsed());
     }
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
-        self.0.renderer.borrow().sprite_atlas().clone()
+        self.0.renderer.borrow().atlas().clone()
     }
 
     fn is_subpixel_rendering_supported(&self) -> bool {

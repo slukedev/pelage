@@ -38,7 +38,7 @@ type Callback<T> = RefCell<Option<Box<T>>>;
 
 pub(crate) struct PlatformState {
     background_executor: BackgroundExecutor,
-    foreground_executor: ForegroundExecutor,
+    pub(crate) foreground_executor: ForegroundExecutor,
     text_system: Arc<gpui_wgpu::CosmicTextSystem>,
     pub(crate) gpu: gpui_wgpu::GpuContext,
     /// The activity GPUI's windows are shown in: the newest one that registered.

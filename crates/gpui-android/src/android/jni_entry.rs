@@ -500,9 +500,9 @@ extern "system" fn native_theme<'local>(
     })
 }
 
-/// One Choreographer frame: GPUI lays out, paints and presents, and the control layer's batch
-/// for the same frame comes back to Kotlin, which applies it before Compose places this frame.
-/// Returns `null` when no hosted control changed.
+/// One Choreographer frame: GPUI lays out and paints and the render thread presents. The control
+/// layer's batch comes back to Kotlin once that frame's pixels are drawn, so it is applied on
+/// the vsync after them. Returns `null` when no hosted control changed or the batch is held.
 extern "system" fn native_frame<'local>(
     mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
@@ -529,6 +529,9 @@ extern "system" fn native_frame<'local>(
         let Some(layer) = window.control_layer() else {
             return std::ptr::null_mut();
         };
+        if !window.batch_may_go() {
+            return std::ptr::null_mut();
+        }
         let mut batch = std::ptr::null_mut();
         layer.take_batch(&mut |bytes, capacity| {
             batch = with_env(&mut env, "nativeFrame", |env| {
