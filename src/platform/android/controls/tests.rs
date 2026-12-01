@@ -749,36 +749,6 @@ fn labels_symbols_and_rules_send_scheme_roles() {
         ]
     );
 }
-
-#[test]
-fn a_context_menu_sends_its_rows_open_and_anchors_where_asked() {
-    use crate::core::menu::MenuOrigin;
-    let f = fixture();
-    let entries = [
-        MenuEntry::item("Copy").symbol("doc.on.doc"),
-        MenuEntry::item("Delete"),
-    ];
-    assert_eq!(
-        f.frame(Kind::ContextMenu, |props| context_menu::write(
-            &entries, props
-        )),
-        [
-            p(Prop::Menu, "[Copy(content_copy),Delete]"),
-            p(Prop::Expanded, "true"),
-        ]
-    );
-    let element = at();
-    let touch = point(px(50.), px(30.));
-    assert_eq!(
-        context_menu::anchor(MenuOrigin::Pointer, element, touch),
-        touch
-    );
-    assert_eq!(
-        context_menu::anchor(MenuOrigin::ElementTopLeft, element, touch),
-        element.origin
-    );
-}
-
 /// Kotlin mirrors the button kinds by value; a renumbering on one side fails here.
 #[test]
 fn kotlin_mirrors_the_button_kinds() {

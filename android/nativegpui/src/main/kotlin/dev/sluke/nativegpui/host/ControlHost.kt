@@ -87,11 +87,6 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
         flush()
     }
 
-    fun sendMenuClose(node: ControlNode, channel: Int) {
-        events.menuClose(node.id, node.instance, channel)
-        flush()
-    }
-
     fun sendTextEdit(node: ControlNode, generation: Long, start: Int, end: Int, text: CharSequence) {
         events.textEdit(node.id, node.instance, 0, generation, start, end, text)
         flush()

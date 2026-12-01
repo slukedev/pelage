@@ -12,7 +12,6 @@
 
 mod button;
 pub(crate) mod colors;
-mod context_menu;
 mod image;
 mod label;
 mod popup;

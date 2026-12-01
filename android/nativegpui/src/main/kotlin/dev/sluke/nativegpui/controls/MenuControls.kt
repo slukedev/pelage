@@ -28,7 +28,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -266,40 +265,4 @@ internal fun PathControl(node: ControlNode, host: ControlHost, modifier: Modifie
             }
         }
     }
-}
-
-/**
- * `native_context_menu`'s menu: a zero-sized node at the long press (or click) point, its menu
- * shown at once with the long-press haptic. A pick reports its index; any dismissal reports
- * closing, after which Rust drops the node.
- */
-@Composable
-internal fun ContextMenuControl(node: ControlNode, host: ControlHost, modifier: Modifier) {
-    @Suppress("UNCHECKED_CAST")
-    val entries = node.props[Prop.MENU] as? List<BatchMenuEntry> ?: emptyList()
-    val rows = remember(entries) { MenuRows.of(entries) }
-    var path by remember { mutableStateOf(emptyList<MenuRow>()) }
-    var open by remember { mutableStateOf(true) }
-    val view = LocalView.current
-    LaunchedEffect(Unit) { Haptics.longPress(view) }
-    val close = {
-        if (open) {
-            open = false
-            host.sendMenuClose(node, ContextChannel.CLOSE)
-        }
-    }
-    Box(modifier) {
-        DropdownMenu(expanded = open && node.bool(Prop.EXPANDED, false), onDismissRequest = close) {
-            MenuItems(rows, -1, path, { path = it }) { index ->
-                Haptics.tick(view)
-                open = false
-                host.sendMenuPick(node, index)
-            }
-        }
-    }
-}
-
-/** Rust's context menu channels (`context_menu.rs`). */
-internal object ContextChannel {
-    const val CLOSE = 1
 }

@@ -19,7 +19,6 @@ import dev.sluke.nativegpui.bridge.Kind
 import dev.sluke.nativegpui.controls.ButtonControl
 import dev.sluke.nativegpui.controls.CheckboxControl
 import dev.sluke.nativegpui.controls.ColorWellControl
-import dev.sluke.nativegpui.controls.ContextMenuControl
 import dev.sluke.nativegpui.controls.DatePickerControl
 import dev.sluke.nativegpui.controls.LabelControl
 import dev.sluke.nativegpui.controls.LevelControl
@@ -106,7 +105,6 @@ private fun NodeContent(node: ControlNode, host: ControlHost) {
         Kind.LEVEL -> LevelControl(node, host, modifier)
         Kind.TEXT_FIELD, Kind.SECURE_FIELD, Kind.SEARCH_FIELD, Kind.COMBO_BOX -> TextFieldControl(node, host, modifier)
         Kind.POPUP -> PopupControl(node, host, modifier)
-        Kind.CONTEXT_MENU -> ContextMenuControl(node, host, modifier)
         Kind.PATH_CONTROL -> PathControl(node, host, modifier)
         Kind.DATE_PICKER -> DatePickerControl(node, host, modifier)
         Kind.COLOR_WELL -> ColorWellControl(node, host, modifier)
