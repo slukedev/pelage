@@ -137,7 +137,8 @@ printf 'cpu ticks over 5 s at rest: %s\n' "$((after - before))" | tee "$idle"
 logged() {
   local _
   for _ in $(seq 1 20); do
-    if "${adb[@]}" logcat -d -v brief | grep -vE ' expect |smoke: step ' | grep -qF "$1"; then
+    # Not grep -q: it stops reading early, and pipefail counts the writer's SIGPIPE as a miss.
+    if "${adb[@]}" logcat -d -v brief | grep -vE ' expect |smoke: step ' | grep -F -- "$1" >/dev/null; then
       return 0
     fi
     sleep 0.25

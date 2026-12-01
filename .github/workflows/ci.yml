@@ -341,7 +341,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: |
             scripts/android/smoke.sh "$SMOKE_EXAMPLE" emulator-5554 shots "$SMOKE_SECONDS"
-            NG_SMOKE_PAGE=controls SMOKE_FLINGS=4 scripts/android/smoke.sh "$SMOKE_EXAMPLE" emulator-5554 shots "$SMOKE_SECONDS"
+            NG_SMOKE_PAGE=controls SMOKE_FLINGS=6 scripts/android/smoke.sh "$SMOKE_EXAMPLE" emulator-5554 shots "$SMOKE_SECONDS"
       - name: Upload the Android smoke
         if: always() && hashFiles('shots/**') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
