@@ -111,6 +111,11 @@ gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "90d85140
 [target.'cfg(target_os = "ios")'.dev-dependencies]
 gpui_ios = { path = "crates/gpui-ios", features = ["font-kit"] }
 
+# Pure GPUI, built as a cdylib for Android by scripts/android/build.sh; a window elsewhere.
+[[example]]
+name = "android_smoke"
+path = "examples/android_smoke.rs"
+
 [[example]]
 name = "ios_smoke"
 path = "examples/ios_smoke.rs"

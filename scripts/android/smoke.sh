@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# Launches an example on a device or emulator, screenshots it in light and dark and after a
+# fling, measures its CPU at rest, and fails if the app died, crashed or panicked.
+#
+#   scripts/android/smoke.sh <example> <serial> <out-dir> [seconds]
+#
+# Writes <out-dir>/android-<example>-{light,dark,scrolled}.png, <out-dir>/android-<example>.log
+# (logcat for the whole run) and <out-dir>/android-<example>-idle.txt. Builds an optimized
+# library for the emulator ABI through build.sh; set SMOKE_APK to install an APK built already.
+# Restores the device's night mode afterwards.
+set -euo pipefail
+
+(( $# >= 3 )) || { printf 'usage: %s <example> <serial> <out-dir> [seconds]\n' "$0" >&2; exit 2; }
+example=$1
+serial=$2
+out=$3
+seconds=${4:-6}
+[[ $example =~ ^[a-z0-9_]+$ ]] || { printf 'smoke: bad example name %s\n' "$example" >&2; exit 2; }
+[[ $seconds =~ ^[0-9]+$ ]] || { printf 'smoke: bad seconds %s\n' "$seconds" >&2; exit 2; }
+
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=env.sh
+source "$here/env.sh"
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+adb=(adb -s "$serial")
+package="${ANDROID_APP_ID_PREFIX:-dev.sluke.nativegpui}.$example"
+activity="$package/dev.sluke.nativegpui.NativeGpuiActivity"
+log="$out/android-$example.log"
+idle="$out/android-$example-idle.txt"
+
+apk=${SMOKE_APK:-}
+if [[ -z $apk ]]; then
+  apk=$("$here/build.sh" "$example" --release --abi x86_64)
+fi
+
+"${adb[@]}" wait-for-device
+until [[ $("${adb[@]}" shell getprop sys.boot_completed | tr -d '\r') == 1 ]]; do sleep 1; done
+
+night_before=$("${adb[@]}" shell cmd uimode night | tr -d '\r' | sed -n 's/^Night mode: //p')
+restore() {
+  case $night_before in
+    yes|no|auto) "${adb[@]}" shell cmd uimode night "$night_before" >/dev/null || true ;;
+  esac
+}
+trap restore EXIT
+
+shot() {
+  "${adb[@]}" exec-out screencap -p >"$1"
+  # A uniform frame compresses to a few kilobytes; drawn content does not.
+  local size
+  size=$(wc -c <"$1")
+  (( size > 40000 )) || { printf 'smoke: %s looks blank (%s bytes)\n' "$1" "$size" >&2; return 1; }
+}
+
+alive() {
+  local now
+  now=$("${adb[@]}" shell pidof "$package" | tr -d '\r' || true)
+  [[ -n $now && $now == "$pid" ]]
+}
+
+# Process CPU in clock ticks (utime + stime) from /proc/<pid>/stat.
+ticks() {
+  "${adb[@]}" shell cat "/proc/$pid/stat" | tr -d '\r' | sed 's/^.*) //' | awk '{ print $12 + $13 }'
+}
+
+"${adb[@]}" install -r -t "$apk" >/dev/null
+"${adb[@]}" shell cmd uimode night no >/dev/null
+"${adb[@]}" logcat -c
+"${adb[@]}" shell am start -W -S -n "$activity" >/dev/null
+pid=$("${adb[@]}" shell pidof "$package" | tr -d '\r')
+[[ $pid =~ ^[0-9]+$ ]] || { printf 'smoke: %s did not start\n' "$package" >&2; exit 1; }
+printf 'smoke: %s is pid %s\n' "$package" "$pid"
+
+fail=0
+sleep "$seconds"
+shot "$out/android-$example-light.png" || fail=1
+
+# At rest nothing should tick: no frames, no timers.
+before=$(ticks)
+sleep 5
+after=$(ticks)
+printf 'cpu ticks over 5 s at rest: %s\n' "$((after - before))" | tee "$idle"
+"${adb[@]}" shell dumpsys gfxinfo "$package" | sed -n '/Total frames rendered/,/Number Frame deadline missed/p' >>"$idle" || true
+
+size=$("${adb[@]}" shell wm size | tr -d '\r' | sed -n 's/^Physical size: //p')
+width=${size%x*}
+height=${size#*x}
+if [[ $width =~ ^[0-9]+$ && $height =~ ^[0-9]+$ ]]; then
+  x=$((width / 2))
+  "${adb[@]}" shell input swipe "$x" "$((height * 3 / 4))" "$x" "$((height / 4))" 120
+  sleep 2
+  shot "$out/android-$example-scrolled.png" || fail=1
+fi
+
+"${adb[@]}" shell cmd uimode night yes >/dev/null
+sleep 3
+shot "$out/android-$example-dark.png" || fail=1
+
+if cmp -s "$out/android-$example-light.png" "$out/android-$example-dark.png"; then
+  printf 'smoke: light and dark screenshots are identical\n' >&2
+  fail=1
+fi
+
+"${adb[@]}" logcat -d -v threadtime >"$log"
+if ! alive; then
+  printf 'smoke: %s is no longer running\n' "$package" >&2
+  fail=1
+fi
+app_lines=$(awk -v pid="$pid" '$3 == pid' "$log")
+if grep -qE 'panicked|FATAL EXCEPTION' <<<"$app_lines"; then
+  printf 'smoke: %s panicked or threw\n' "$package" >&2
+  fail=1
+fi
+if grep -E ' F DEBUG ' "$log" | grep -qF ">>> $package <<<"; then
+  printf 'smoke: a native crash report names %s\n' "$package" >&2
+  fail=1
+fi
+if (( fail )); then
+  tail -n 60 <<<"$app_lines" >&2
+  exit 1
+fi
+printf 'smoke: %s ran %s seconds and drew light, scrolled and dark frames\n' "$example" "$seconds"

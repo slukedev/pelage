@@ -1,0 +1,182 @@
+//! Pure GPUI on gpui_android: a large title and a long list drawn edge to edge, kept clear of the
+//! status bar, the display cutout and the navigation bar, in Material 3's baseline light and dark
+//! colours. Rows highlight on touch and the list flings with Android's own friction.
+//!
+//! Build and run on a device or emulator with `scripts/android/run.sh android_smoke`. It runs on
+//! the desktop too (`cargo run --example android_smoke`).
+
+use gpui::{
+    App, AppContext, Context, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, StatefulInteractiveElement, Styled, Window, WindowAppearance,
+    WindowOptions, accesskit::Role, div, prelude::FluentBuilder, px, rgb,
+};
+
+const ROWS: usize = 80;
+
+/// Material 3 baseline roles.
+struct Palette {
+    surface: Hsla,
+    container: Hsla,
+    pressed: Hsla,
+    outline: Hsla,
+    on_surface: Hsla,
+    on_surface_variant: Hsla,
+    primary: Hsla,
+    on_primary: Hsla,
+}
+
+impl Palette {
+    fn new(appearance: WindowAppearance) -> Self {
+        let dark = matches!(
+            appearance,
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        );
+        let pick = |light: u32, dark_value: u32| -> Hsla {
+            rgb(if dark { dark_value } else { light }).into()
+        };
+        Self {
+            surface: pick(0xfef7ff, 0x141218),
+            container: pick(0xf3edf7, 0x211f26),
+            pressed: pick(0xe6e0e9, 0x36343b),
+            outline: pick(0xcac4d0, 0x49454f),
+            on_surface: pick(0x1d1b20, 0xe6e0e9),
+            on_surface_variant: pick(0x49454f, 0xcac4d0),
+            primary: pick(0x6750a4, 0xd0bcff),
+            on_primary: pick(0xffffff, 0x381e72),
+        }
+    }
+}
+
+struct Smoke {
+    selected: Option<usize>,
+}
+
+const TOPICS: [&str; 8] = [
+    "Inbox",
+    "Photos",
+    "Travel",
+    "Recipes",
+    "Music",
+    "Reading list",
+    "Fitness",
+    "Receipts",
+];
+
+impl Smoke {
+    fn row(&self, index: usize, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let title: SharedString = format!("{} {}", TOPICS[index % TOPICS.len()], index + 1).into();
+        let detail: SharedString =
+            format!("{} items, updated {} min ago", index * 3 + 2, index + 1).into();
+        let selected = self.selected == Some(index);
+        let initial: SharedString = title.chars().take(1).collect::<String>().into();
+        div()
+            .id(("row", index))
+            .role(Role::Button)
+            .aria_label(title.clone())
+            .h(px(72.))
+            .px(px(16.))
+            .flex()
+            .items_center()
+            .gap(px(16.))
+            .when(selected, |row| row.bg(palette.pressed))
+            .active(|style| style.bg(palette.pressed))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.selected = Some(index);
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .size(px(40.))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(palette.primary)
+                    .text_color(palette.on_primary)
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(initial),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .text_size(px(16.))
+                            .text_color(palette.on_surface)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .text_color(palette.on_surface_variant)
+                            .child(detail),
+                    ),
+            )
+    }
+}
+
+impl Render for Smoke {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = Palette::new(window.appearance());
+        let viewport = window.viewport_size();
+        let visible = window.fully_visible_bounds();
+        let top = visible.top();
+        let left = visible.left();
+        let right = viewport.width - visible.right();
+        let bottom = viewport.height - visible.bottom();
+        div()
+            .id("smoke")
+            .size_full()
+            .bg(palette.surface)
+            .text_color(palette.on_surface)
+            .flex()
+            .flex_col()
+            .pt(top)
+            .pl(left)
+            .pr(right)
+            .child(
+                div()
+                    .id("title")
+                    .role(Role::Heading)
+                    .px(px(16.))
+                    .pt(px(24.))
+                    .pb(px(16.))
+                    .text_size(px(32.))
+                    .line_height(px(40.))
+                    .child("Smoke"),
+            )
+            .child(
+                div().id("rows").flex_1().overflow_y_scroll().child(
+                    div()
+                        .mx(px(16.))
+                        .mb(bottom + px(16.))
+                        .rounded(px(16.))
+                        .overflow_hidden()
+                        .bg(palette.container)
+                        .border_1()
+                        .border_color(palette.outline)
+                        .children((0..ROWS).map(|index| self.row(index, &palette, cx))),
+                ),
+            )
+    }
+}
+
+fn launch(cx: &mut App) {
+    cx.open_window(WindowOptions::default(), |window, cx| {
+        cx.new(|cx| {
+            cx.observe_window_appearance(window, |_, _, cx| cx.notify())
+                .detach();
+            Smoke { selected: None }
+        })
+    })
+    .expect("open the smoke window");
+    cx.activate(true);
+}
+
+native_gpui::android_main!(launch);
+
+fn main() {
+    gpui_platform::application().run(launch);
+}
