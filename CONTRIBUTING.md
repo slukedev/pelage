@@ -97,6 +97,15 @@ Each vendored crate is zed's code at that revision plus a small patch series in 
 
 `cargo deny check` must pass: no known advisories, licenses from the allowlist in `deny.toml`, crates only from crates.io and the allowed git organizations. A new duplicate major version is a warning; say why it is needed in the commit message.
 
+Gradle checks every artifact it resolves, plugins included, against the sha256 sums in `android/gradle/verification-metadata.xml`, and fails the build on a missing or wrong one. After changing a version in `android/gradle/libs.versions.toml` or adding a dependency, regenerate it with the tasks CI and the build script run, so every configuration they resolve is covered:
+
+```sh
+cd android
+./gradlew --no-configuration-cache --write-verification-metadata sha256 lint test assembleDebug assembleRelease
+```
+
+Gradle only adds entries; delete the ones for versions you removed. AAPT2 is resolved per host OS, so for a new AGP version also add the sums of `aapt2-<version>-osx.jar` and `aapt2-<version>-windows.jar` from Google's Maven repository next to the Linux one Gradle wrote. Review the diff before committing: every new sum should belong to a dependency you meant to add. Sources and javadoc jars, which IDEs download, are trusted without sums.
+
 ## Commits
 
 * Conventional Commits with a lowercase imperative subject: `fix(sidebar): keep the selection after a collapse`.
