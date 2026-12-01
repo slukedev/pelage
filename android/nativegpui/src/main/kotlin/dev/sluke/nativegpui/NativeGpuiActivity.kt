@@ -120,6 +120,9 @@ open class NativeGpuiActivity : ComponentActivity() {
         super.onConfigurationChanged(newConfig)
         if (handle == 0L) return
         followAppearance()
+        // The framework re-applies the theme's bar appearance while it dispatches this change
+        // to the view tree, after this callback: set it again once that is done.
+        window.decorView.post(::followAppearance)
         pushConfig()
         themeFeed.push()
     }
@@ -178,6 +181,7 @@ open class NativeGpuiActivity : ComponentActivity() {
     private fun followAppearance() {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         val light = !isNight()
+        if (controller.isAppearanceLightStatusBars != light) Log.d(TAG, "system bars: light icons ${!light}")
         controller.isAppearanceLightStatusBars = light
         controller.isAppearanceLightNavigationBars = light
     }
