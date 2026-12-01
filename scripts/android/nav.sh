@@ -306,6 +306,14 @@ shot tablet-light
 now=$("${adb[@]}" shell pidof "$package" | tr -d '\r' || true)
 [[ $now == "$pid" ]] || miss "$package is no longer running"
 app_lines=$(awk -v pid="$pid" '$3 == pid' "$log")
+# InputDispatcher reports a window that took long over an input event; past 500 ms (Android's
+# ANR is 5 s) the UI thread was blocked, which is a bug whatever the emulator's speed.
+stalls=$(grep -E "InputDispatcher: .*$package/[^ ]+ spent [0-9]+ms processing" "$log" \
+  | sed -E 's/.* spent ([0-9]+)ms processing.*/\1/' | awk -v limit="${SMOKE_MAX_INPUT_MS:-500}" '$1 > limit' | paste -sd, - || true)
+if [[ -n $stalls ]]; then
+  printf 'smoke: the UI thread took %s ms over input events (limit %s ms)\n' "$stalls" "${SMOKE_MAX_INPUT_MS:-500}" >&2
+  fail=1
+fi
 if grep -qE 'panicked|FATAL EXCEPTION' <<<"$app_lines"; then
   miss "$package panicked or threw"
 fi
