@@ -205,7 +205,10 @@ uploads the captures and logs as `android-smoke`.
 | `haptic` | `View.performHapticFeedback`, played only when touch feedback is on; selection and light ticks use the segment ticks on API 34 and later |
 | `Theme`, `tokens` | See Theme and motion |
 | `dialogs::open_url` | See Manifest and security |
-| `native_context_menu`, `NativeSidebar`, menus, file pickers | Not yet; see Navigation, menus, accessibility, text input and dialogs |
+| `NativeSidebar` | Material list and detail: push navigation with predictive back under 600 dp, the list beside the page from 600 dp; see Sidebar |
+| `native_context_menu` | A Material `DropdownMenu` at the touch point on long press |
+| `install_menus` and the menu API | Hardware keyboard shortcuts, listed by Meta+/ |
+| `dialogs::open_files`, `save_file`, `pick_color` | Storage Access Framework pickers and a Material colour sheet; see Dialogs |
 
 Props that do not apply are ignored: `control_size` on checkboxes, radios, segments and sliders
 (Material has one size), `style` and `selected_bezel_color` on segmented controls, `bordered` on
@@ -256,9 +259,15 @@ in the library, with no icon font or icon library.
   interleave with them.
 - Background tasks run on `max(2, cores - 1)` worker threads. The first renderer is made on a
   worker, and the system fonts are memory-mapped off the UI thread.
+- Each window draws on its own render thread. GPUI lays out and paints on the UI thread and hands
+  the render thread a copy of the scene; that thread acquires the swapchain image, encodes and
+  presents. One frame draws and one waits at most, a newer frame replacing the waiting one, so
+  the UI thread never waits on the GPU or SurfaceFlinger and input is handled within a frame
+  however slow presenting is. `surfaceDestroyed` waits until the render thread has dropped the
+  swapchain; a lost device is recovered there; with nothing to draw it sleeps.
 - Frames come from Choreographer on request only, inside Compose's frame clock: GPUI lays out and
-  draws, writes the frame's batch, and Kotlin applies it before Compose places the controls, all
-  in the same vsync. A touch that asks for a frame gets it in that vsync. A frame that draws
+  paints and writes the frame's batch. Kotlin applies the batch on the first vsync after the
+  render thread has drawn that frame, so controls follow the pixels around them. A touch that asks for a frame gets it in that vsync. A frame that draws
   nothing stops the loop, so an idle window costs no CPU.
 - Only the controls whose props changed recompose. A control that only moved is placed again
   without recomposing or measuring.
@@ -269,32 +278,73 @@ in the library, with no icon font or icon library.
 
 ## Navigation, menus, accessibility, text input and dialogs
 
-> **Placeholder.** The navigation slice fills this section when it merges.
+### Sidebar
 
-It will describe:
+`NativeSidebar` is Material list and detail. On a window under 600 dp wide the list fills the
+screen under a `LargeFlexibleTopAppBar` titled by `native_root(..).title(..)`, its rows
+`SegmentedListItem`s with Material Symbols, badges and expandable groups. Tapping a row pushes
+the page with the shared axis transition; back pops it, and the predictive back gesture slides
+the page with the swipe and shows the list behind it, committing or cancelling as the system
+decides. From 600 dp the list sits beside the page, the selected row highlighted, at the width
+the app asked for, clamped to 320 to 412 dp. Only rows whose content changed are sent again.
 
-- `NativeSidebar` as Material list and detail: push navigation with predictive back on a phone,
-  the list beside the page from 600 dp;
-- menus: `install_menus` and the rest of the menu API, menu commands as hardware keyboard
-  shortcuts listed by Meta+/, and `native_context_menu` as a Material menu at the touch point on
-  long press;
-- accessibility: GPUI's tree mirrored into Compose semantics, so TalkBack reads GPUI content and
-  hosted controls in one order;
-- text input for GPUI-drawn editors through an `InputConnection` and the soft keyboard;
-- dialogs: the Storage Access Framework pickers for `open_files` and `save_file`, links in a
-  Custom Tab, and `pick_color` as a Material colour sheet;
-- the gallery example on Android.
+The page's own bar is the page's title: the selected row's title in a `LargeFlexibleTopAppBar`,
+with the back arrow on a phone. It starts expanded, collapses to the small bar as the page's
+GPUI scrolling moves, and takes the scrolled colour once content passes under it. Pages start
+their content below it (`SidebarMetrics::top`) and must not repeat the title as a heading.
+A row's `on_menu` opens a Material menu on long press.
+
+### Menus and keyboard shortcuts
+
+`install_menus` and the rest of the menu API build the app's menus as on the desktop. Android
+has no menu bar, so the commands become hardware keyboard shortcuts: every chorded command
+runs from its chord when it is enabled, and Meta+/ lists them grouped by menu
+(`onProvideKeyboardShortcuts`). `cmd` is Ctrl. A command without a chord has nowhere to show.
+
+`native_context_menu` opens a Material `DropdownMenu` at the touch point on long press (or a
+secondary click), with a haptic tick. Its rows are the same composables as `native_popup`'s,
+submenus in place, destructive rows in the error colour.
+
+### Accessibility
+
+GPUI's accesskit tree is mirrored into Compose semantics in the control layer, one node per
+GPUI node with its role, label, value, state and actions, and interleaved with the hosted
+controls by position, so TalkBack reads GPUI content and controls in one order. The mirror is
+written only while an accessibility service is on (and for 15 s after it goes). TalkBack's
+actions on a GPUI node (click, focus, scroll, set value) go back to GPUI as accesskit actions.
+
+### Text input
+
+A GPUI-drawn editor that implements `EntityInputHandler` gets the soft keyboard through
+`GpuiInputConnection`: composing text, selection, deletes around the cursor and the IME action
+go to GPUI's input handler, and the keyboard shows when such an editor is focused by a tap and
+hides when it loses focus. Hardware keys go through GPUI's key events as before.
+
+### Dialogs
+
+`open_files` and `save_file` use the Storage Access Framework (`OpenDocument`,
+`OpenMultipleDocuments`, `CreateDocument`). The app gets a readable or writable file
+descriptor from the `ContentResolver` as a `/proc/self/fd` path, kept open for the newest 32
+picks; a provider that cannot give one is copied into the app's cache first. Picking folders
+answers `DialogError::Unavailable`. `open_url` opens http and https links in a Custom Tab, and
+any other scheme the app allowed through a browsable `ACTION_VIEW` intent, the scheme checked
+again in Kotlin. `pick_color` shows a Material colour sheet.
+
+### The gallery
+
+`examples/gallery.rs` runs on Android unchanged: `scripts/android/run.sh gallery`.
+`NG_GALLERY_PAGE=<page>` opens a page at launch. What has no Android counterpart is ignored, as
+listed under What is native.
 
 ## Known limits
 
-- Until the navigation slice merges: no sidebar, menus, context menus or keyboard shortcuts on
-  Android, so app code that calls them needs `cfg` for now; `open_files` and `save_file` answer
-  `DialogError::Unavailable` and `pick_color` answers `None`; GPUI-drawn text editors get no soft
-  keyboard; TalkBack does not see the control layer, and a snackbar's title is announced instead.
+- Picking folders answers `DialogError::Unavailable`; menu commands without a chord do not
+  show anywhere, as there is no menu bar.
 - One process, one task, one activity, one visible window. No multiple windows or desktop
   windowing.
-- GPUI's pixels and the controls reach the screen through two buffer queues. Under heavy GPU
-  load a moved control can land one refresh before or after the content around it.
+- GPUI's pixels and the controls reach the screen through two buffer queues. A frame's control
+  batch is applied once the render thread has drawn that frame, so a moved control lands up to
+  one refresh after the content around it, never before it.
 - Content GPUI draws inside a form row, rather than a hosted control, does not show there.
 - Material's date and time pickers have no seconds.
 - Fixed hues (`SystemColor::SystemBlue` and the rest) are not yet harmonized toward the dynamic

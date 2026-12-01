@@ -176,7 +176,7 @@ fn main() {
 }
 ```
 
-Run the gallery with `cargo run --release --example gallery` (on iOS, `scripts/ios/run.sh gallery`; on Android, `scripts/android/run.sh android_smoke` for now). On macOS, `custom_glass` and `glass_variants` also need `--features private-api` (undocumented material values and private AppKit selectors, off by default). Without it, `set_corner_radius` does nothing and windows keep the system's corners.
+Run the gallery with `cargo run --release --example gallery` (on iOS, `scripts/ios/run.sh gallery`; on Android, `scripts/android/run.sh gallery`). On macOS, `custom_glass` and `glass_variants` also need `--features private-api` (undocumented material values and private AppKit selectors, off by default). Without it, `set_corner_radius` does nothing and windows keep the system's corners.
 
 ## Features
 

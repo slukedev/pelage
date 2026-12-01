@@ -97,7 +97,7 @@ A fourth realizer in `src/platform/ios`, hosting UIKit views over the GPUI view 
 
 A fifth realizer in `src/platform/android`, hosting Material 3 Expressive Compose controls over GPUI's surface, on a new GPUI platform crate, `crates/gpui-android`, and a Kotlin library, `android/nativegpui`. The vendored `crates/gpui-platform` returns it on Android. Phones, foldables and tablets; minSdk 31, targetSdk 36, compileSdk 37.2.
 
-One `ComponentActivity` holds GPUI's `SurfaceView` and a single `ComposeView` above it. That one composition draws every hosted control at the frame GPUI laid it out. Rust sends a frame's changes as one batch through one JNI call, and Kotlin sends control events back the same way. GPUI's frame runs inside Compose's frame clock (`withFrameNanos`), so controls are placed in the same Choreographer frame in which GPUI draws the content around them.
+One `ComponentActivity` holds GPUI's `SurfaceView` and a single `ComposeView` above it. That one composition draws every hosted control at the frame GPUI laid it out. Rust sends a frame's changes as one batch through one JNI call, and Kotlin sends control events back the same way. GPUI's frame runs inside Compose's frame clock (`withFrameNanos`). GPUI lays out and paints on the UI thread and hands a copy of the scene to the window's render thread, which acquires, encodes and presents, at most one frame drawing and one waiting, the newest winning; the UI thread never blocks on the GPU, so input is handled within a frame however slow presenting is. A frame's control batch is applied on the vsync after its pixels are drawn, so controls follow the content around them.
 
 | Concern | Android |
 |---|---|
@@ -109,8 +109,11 @@ One `ComponentActivity` holds GPUI's `SurfaceView` and a single `ComposeView` ab
 | Theme | `MaterialExpressiveTheme`: night mode, dynamic colour (`dynamicLightColorScheme`, `dynamicDarkColorScheme`), contrast, font scale, the animator duration scale and the accessibility timeouts, fed to `core::theme::feed` on change only. GPUI content and hosted controls read the same scheme |
 | Motion | `MotionScheme.expressive()` springs in Compose; `Motion::MATERIAL` gives GPUI content the same springs, both scaled by the animator duration scale |
 | Frames | Choreographer frames on request only; a vote for the display's top refresh rate while a finger is down or GPUI animates, withdrawn at rest |
-| Sidebar | Push navigation on a phone, list and detail side by side from 600 dp |
-| Dialogs | Storage Access Framework only; links through a browsable `ACTION_VIEW` intent |
+| Sidebar | Push navigation with predictive back on a phone, list and detail side by side from 600 dp; the page's large flexible top app bar is its title |
+| Dialogs | Storage Access Framework pickers through `ContentResolver` file descriptors (folders unavailable); a Material colour sheet; http and https links in a Custom Tab, other allowed schemes through a browsable `ACTION_VIEW` intent |
+| Menus | Menu commands as hardware keyboard shortcuts, listed by Meta+/; context menus as a Material `DropdownMenu` at the touch point |
+| Accessibility | GPUI's accesskit tree mirrored into Compose semantics, interleaved with the hosted controls |
+| Text input | GPUI-drawn editors get the soft keyboard through an `InputConnection` |
 
 ### Options considered
 
@@ -128,9 +131,9 @@ One `ComponentActivity` holds GPUI's `SurfaceView` and a single `ComposeView` ab
 - `crates/gpui-android` joins the crates that move to a new zed rev together.
 - The Kotlin library is part of the framework: a Gradle wrapper, AGP, Kotlin and a pinned Compose BOM (material3 1.5.0). The batch and event formats carry a protocol version, and golden files shared by the Rust and Kotlin tests keep both sides in step.
 - Material 3 Expressive APIs that material3 1.5.0 marks experimental are opted into per file inside the library. App code never sees the opt-in.
-- GPUI's pixels and the controls are produced in the same frame but presented by two buffer queues, so under GPU load one can reach the screen a refresh after the other. Synchronized presentation (GPUI rendering into `AHardwareBuffer`s merged with the view hierarchy's draw through `applyTransactionOnDraw`, API 34) is deferred; it may need a patched `gpui_wgpu`.
+- GPUI's pixels and the controls are presented by two buffer queues. Holding a frame's batch until the render thread has drawn it keeps controls from leading the pixels; they can trail them by a refresh. Synchronized presentation (GPUI rendering into `AHardwareBuffer`s merged with the view hierarchy's draw through `applyTransactionOnDraw`, API 34) is deferred; it may need a patched `gpui_wgpu`.
 - One process, one task, one activity. Multiple windows and desktop windowing are new work in `crates/gpui-android`, not an API change.
-- The sidebar, menus, file pickers, the accessibility mirror and the soft keyboard for GPUI-drawn text land with the navigation work; until then [docs/android.md](docs/android.md) lists what is missing.
+- The sidebar, menus, context menus, file pickers, the accessibility mirror and the soft keyboard for GPUI-drawn text are realized on Android; picking folders answers `DialogError::Unavailable`, and [docs/android.md](docs/android.md) lists the rest of the limits.
 
 ## Layout
 
@@ -170,19 +173,24 @@ src/
                       frame, sidebar), tokens/ (Adwaita, Breeze), portals; see docs/linux.md
     android/          ComposeSurface and the frame batch (host.rs, batch.rs), controls/ (Material
                       nodes; rules.rs picks the button), feedback/ (alert, snackbar, form), root
-                      (top app bar, insets), system/ (theme record, tokens), haptics, dialogs;
+                      (top app bar, insets), system/ (theme record, tokens), haptics, sidebar
+                      (list and detail), menus (keyboard shortcuts), context_menu, a11y (the
+                      semantics mirror), dialogs and picks (SAF answers), scroll;
                       rules.rs, batch.rs and the controls' props are pure, tested on any host;
                       see docs/android.md
 crates/winui          WinUI 3 bindings, the island host and the Windows App SDK bootstrap
 crates/gpui-macos     vendored zed gpui_macos + patches
 crates/gpui-ios       GPUI's iOS platform: UIScene lifecycle, CAMetalLayer view, display link, touch,
                       keys, UITextInput, insets, VoiceOver; NativeWindow hooks for the realizer
-crates/gpui-android  GPUI's Android platform: JNI entry, ALooper dispatcher, SurfaceView swapchain,
-                      Choreographer frames, touch, keys, insets, system fonts; hooks for the realizer
+crates/gpui-android  GPUI's Android platform: JNI entry, ALooper dispatcher, SurfaceView swapchain
+                      drawn on a per-window render thread (render.rs), Choreographer frames, touch,
+                      keys, the InputConnection (ime.rs), the accessibility tree, insets, system
+                      fonts; hooks for the realizer
 crates/gpui-platform  vendored zed gpui_platform with iOS and Android branches
 crates/gpui-windows   vendored zed gpui_windows + patches (island z-order, message filter)
 android/              the Gradle project: nativegpui (the Kotlin library: NativeGpuiActivity, the
-                      ComposeView control layer, Material 3 Expressive composables, theme feed)
+                      ComposeView control layer, Material 3 Expressive composables, navigation/,
+                      menus/, dialogs/, links/, the InputConnection, theme feed)
                       and sample (the APK that packages an example's library)
 ```
 
