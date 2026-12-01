@@ -689,17 +689,38 @@ extern "system" fn native_events<'local>(
     })
 }
 
-/// GPUI-drawn editors' input connection; it arrives with M4.
+/// One `GpuiInputConnection` call on GPUI's focused text input ([`crate::ime`]). Returns the
+/// op's string result, or `null` when no input is focused or GPUI is busy drawing.
 extern "system" fn native_ime<'local>(
-    _env: EnvUnowned<'local>,
+    mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
-    _handle: jlong,
-    _op: jint,
-    _a: jint,
-    _b: jint,
-    _text: JString<'local>,
+    handle: jlong,
+    op: jint,
+    a: jint,
+    b: jint,
+    text: JString<'local>,
 ) -> jobject {
-    std::ptr::null_mut()
+    guard(|| {
+        if !on_ui_thread("nativeIme") {
+            return std::ptr::null_mut();
+        }
+        let Some(window) = host::lookup(handle)
+            .and_then(|host| platform_state().and_then(|state| front_window(&state, &host)))
+        else {
+            return std::ptr::null_mut();
+        };
+        with_env(&mut env, "nativeIme", |env| {
+            let text = if text.is_null() {
+                None
+            } else {
+                Some(text.try_to_string(env)?)
+            };
+            let Some(result) = window.ime(op, a, b, text.as_deref()) else {
+                return Ok(std::ptr::null_mut());
+            };
+            Ok(env.new_string(result)?.into_raw())
+        })
+    })
 }
 
 extern "system" fn native_back<'local>(

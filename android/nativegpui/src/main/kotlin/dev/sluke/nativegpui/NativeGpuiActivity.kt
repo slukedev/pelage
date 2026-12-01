@@ -292,6 +292,12 @@ open class NativeGpuiActivity : ComponentActivity() {
         data.addAll(KeyShortcuts.groups(entries))
     }
 
+    /** GPUI's soft keyboard requests and text input focus ([GpuiSurfaceView.textInput]). */
+    @Keep
+    fun textInput(op: Int) {
+        if (handle != 0L) surfaceView.textInput(op)
+    }
+
     @Keep
     fun requestFrame() {
         if (handle != 0L) frameDriver.request()

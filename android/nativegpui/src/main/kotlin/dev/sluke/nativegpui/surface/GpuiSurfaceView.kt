@@ -10,6 +10,9 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
 import dev.sluke.nativegpui.bridge.NativeBridge
 
 /**
@@ -21,6 +24,13 @@ import dev.sluke.nativegpui.bridge.NativeBridge
 class GpuiSurfaceView(context: Context, private val handle: () -> Long) :
     SurfaceView(context), SurfaceHolder.Callback {
     private val pointers = PointerWriter()
+
+    /** GPUI has a focused text input, so the input method may connect. */
+    private var textInput = false
+    private var connection: GpuiInputConnection? = null
+    private var showWanted = false
+    private var lastTouchUp = 0L
+    private val inputMethods get() = context.getSystemService(InputMethodManager::class.java)
 
     init {
         holder.addCallback(this)
@@ -43,7 +53,66 @@ class GpuiSurfaceView(context: Context, private val handle: () -> Long) :
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) requestFocus()
+        if (event.actionMasked == MotionEvent.ACTION_UP) {
+            lastTouchUp = event.eventTime
+            // A tap may have moved GPUI's caret; the input method hears of it after GPUI runs.
+            if (connection != null) post { connection?.reportSelection() }
+        }
         return send(event)
+    }
+
+    override fun onCheckIsTextEditor(): Boolean = textInput
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        if (!textInput) return null
+        val created = GpuiInputConnection(this, ::ime)
+        if (!created.describe(outAttrs)) return null
+        connection = created
+        return created
+    }
+
+    private fun ime(op: Int, a: Int, b: Int, text: String?): String? {
+        val handle = handle()
+        return if (handle == 0L) null else NativeBridge.nativeIme(handle, op, a, b, text)
+    }
+
+    /**
+     * GPUI's soft keyboard requests and focus changes, acted on after the Rust call that made
+     * them returns: the input method calls back into GPUI as it connects.
+     */
+    fun textInput(op: Int) {
+        post {
+            when (op) {
+                TEXT_INPUT_SHOW -> {
+                    showWanted = true
+                    if (textInput) showKeyboard()
+                }
+                TEXT_INPUT_HIDE -> {
+                    showWanted = false
+                    inputMethods?.hideSoftInputFromWindow(windowToken, 0)
+                }
+                TEXT_INPUT_FOCUSED -> {
+                    textInput = true
+                    inputMethods?.restartInput(this)
+                    val tapped = android.os.SystemClock.uptimeMillis() - lastTouchUp < TAP_TO_FOCUS_MS
+                    if (showWanted || tapped) showKeyboard()
+                }
+                TEXT_INPUT_BLURRED -> {
+                    textInput = false
+                    showWanted = false
+                    connection = null
+                    inputMethods?.restartInput(this)
+                    inputMethods?.hideSoftInputFromWindow(windowToken, 0)
+                }
+                TEXT_INPUT_CHANGED -> connection?.reportSelection()
+            }
+        }
+    }
+
+    private fun showKeyboard() {
+        showWanted = false
+        if (!hasFocus()) requestFocus()
+        inputMethods?.showSoftInput(this, 0)
     }
 
     /** A stream the root layout took from a hosted control; it continues in GPUI. */
@@ -98,8 +167,18 @@ class GpuiSurfaceView(context: Context, private val handle: () -> Long) :
         }
     }
 
-    private companion object {
+    companion object {
         /** What a key types depends on shift and caps lock only; Ctrl and Alt are GPUI's. */
-        const val TYPING_META = KeyEvent.META_SHIFT_MASK or KeyEvent.META_CAPS_LOCK_ON
+        private const val TYPING_META = KeyEvent.META_SHIFT_MASK or KeyEvent.META_CAPS_LOCK_ON
+
+        /** A text input focused this soon after a tap was focused by it, so the keyboard shows. */
+        private const val TAP_TO_FOCUS_MS = 600L
+
+        // `crates/gpui-android/src/android/window.rs`'s text input ops.
+        const val TEXT_INPUT_SHOW = 0
+        const val TEXT_INPUT_HIDE = 1
+        const val TEXT_INPUT_FOCUSED = 2
+        const val TEXT_INPUT_BLURRED = 3
+        const val TEXT_INPUT_CHANGED = 4
     }
 }

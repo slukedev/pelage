@@ -13,6 +13,7 @@
 
 mod config;
 mod handles;
+mod ime;
 mod keys;
 mod queue;
 mod touch;

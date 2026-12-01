@@ -10,8 +10,8 @@ use gpui::{
     AnyWindowHandle, Bounds, Capslock, DevicePixels, DispatchEventResult, Edges, GpuSpecs,
     Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler,
     PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions, Scene, Size,
-    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowInsets,
-    WindowParams, WindowVisibility, px, size,
+    TextInputStateChange, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
+    WindowControlArea, WindowInsets, WindowParams, WindowVisibility, px, size,
 };
 use gpui_wgpu::{WgpuRenderer, WgpuSurfaceConfig, wgpu};
 use raw_window_handle as rwh;
@@ -21,6 +21,13 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+
+/// `NativeGpuiActivity.textInput` ops: the soft keyboard, and GPUI's focused input changing.
+const TEXT_INPUT_SHOW: i32 = 0;
+const TEXT_INPUT_HIDE: i32 = 1;
+const TEXT_INPUT_FOCUSED: i32 = 2;
+const TEXT_INPUT_BLURRED: i32 = 3;
+const TEXT_INPUT_CHANGED: i32 = 4;
 
 /// Consecutive presented frames after which content counts as animating, so the display is
 /// asked for its top refresh rate. A single redraw (a tap's highlight) does not ask.
@@ -432,10 +439,66 @@ impl WindowState {
         }
     }
 
+    /// Runs one input method op on the focused text input ([`crate::ime::run`]). `None` when
+    /// there is none, or GPUI is drawing and must not be re-entered.
+    pub(crate) fn ime(&self, op: i32, a: i32, b: i32, text: Option<&str>) -> Option<String> {
+        if self.closed.get() || self.is_in_gpui() {
+            return None;
+        }
+        let mut handler = self.input_handler.borrow_mut().take()?;
+        let result = self.in_gpui(|| crate::ime::run(&mut Editor(&mut handler), op, a, b, text));
+        let mut slot = self.input_handler.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(handler);
+        }
+        drop(slot);
+        if op >= crate::ime::COMMIT {
+            self.request_frame();
+        }
+        result
+    }
+
     /// The system back gesture or key, when the app enabled its handler.
     pub(crate) fn back(&self) {
         with_callback!(self, back, |callback| callback());
         self.request_frame();
+    }
+}
+
+/// GPUI's input handler as the input method ops see it.
+struct Editor<'a>(&'a mut PlatformInputHandler);
+
+impl crate::ime::Editor for Editor<'_> {
+    fn selection(&mut self) -> Option<std::ops::Range<usize>> {
+        self.0
+            .selected_text_range(false)
+            .map(|selection| selection.range)
+    }
+
+    fn marked(&mut self) -> Option<std::ops::Range<usize>> {
+        self.0.marked_text_range()
+    }
+
+    fn text(&mut self, range: std::ops::Range<usize>) -> Option<String> {
+        let mut adjusted = None;
+        self.0.text_for_range(range, &mut adjusted)
+    }
+
+    fn replace(&mut self, range: Option<std::ops::Range<usize>>, text: &str) {
+        self.0.replace_text_in_range(range, text);
+    }
+
+    fn replace_and_mark(
+        &mut self,
+        range: Option<std::ops::Range<usize>>,
+        text: &str,
+        selected: Option<std::ops::Range<usize>>,
+    ) {
+        self.0.replace_and_mark_text_in_range(range, text, selected);
+    }
+
+    fn unmark(&mut self) {
+        self.0.unmark_text();
     }
 }
 
@@ -778,10 +841,32 @@ impl PlatformWindow for AndroidWindow {
         }
     }
 
-    // TODO(android-m4): GPUI-drawn editors through GpuiInputConnection and InputMethodManager.
-    fn show_soft_keyboard(&self) {}
+    fn show_soft_keyboard(&self) {
+        if let Some(host) = self.0.host() {
+            host.activity.text_input(TEXT_INPUT_SHOW);
+        }
+    }
 
-    fn hide_soft_keyboard(&self) {}
+    fn hide_soft_keyboard(&self) {
+        if let Some(host) = self.0.host() {
+            host.activity.text_input(TEXT_INPUT_HIDE);
+        }
+    }
+
+    /// Focus moving into or out of a GPUI text input restarts the input method's connection;
+    /// the keyboard shows and hides with it.
+    fn text_input_state_changed(&self, change: TextInputStateChange) {
+        let op = match change {
+            TextInputStateChange::FocusGained => TEXT_INPUT_FOCUSED,
+            TextInputStateChange::FocusLost => TEXT_INPUT_BLURRED,
+            TextInputStateChange::SelectionChanged | TextInputStateChange::ContentChanged => {
+                TEXT_INPUT_CHANGED
+            }
+        };
+        if let Some(host) = self.0.host() {
+            host.activity.text_input(op);
+        }
+    }
 
     // TODO(android-m4): accesskit on the surface view (design 3.6, stage 1), then the mirror.
     // Until then GPUI's tree is never activated, so it costs nothing.

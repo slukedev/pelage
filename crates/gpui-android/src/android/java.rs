@@ -25,6 +25,7 @@ pub(crate) struct ActivityRef {
     open_url: JMethodID,
     finish_task: JMethodID,
     measure_control: JMethodID,
+    text_input: JMethodID,
 }
 
 const VOID: JavaType = JavaType::Primitive(Primitive::Void);
@@ -52,7 +53,9 @@ impl ActivityRef {
             jni_str!("measureControl"),
             jni_sig!("(ILjava/nio/ByteBuffer;)J"),
         )?;
+        let text_input = method(jni_str!("textInput"), jni_sig!("(I)V"))?;
         Ok(Self {
+            text_input,
             _class: env.new_global_ref(&class)?,
             activity: env.new_global_ref(activity)?,
             request_frame,
@@ -76,6 +79,11 @@ impl ActivityRef {
 
     pub(crate) fn set_back_enabled(&self, enabled: bool) {
         self.call_void(self.set_back_enabled, &[JValue::Bool(enabled).as_jni()]);
+    }
+
+    /// The soft keyboard and GPUI's focused text input; Kotlin acts after this call returns.
+    pub(crate) fn text_input(&self, op: i32) {
+        self.call_void(self.text_input, &[JValue::Int(op).as_jni()]);
     }
 
     pub(crate) fn finish_task(&self) {
