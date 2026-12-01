@@ -778,3 +778,29 @@ fn a_context_menu_sends_its_rows_open_and_anchors_where_asked() {
         element.origin
     );
 }
+
+/// Kotlin mirrors the button kinds by value; a renumbering on one side fails here.
+#[test]
+fn kotlin_mirrors_the_button_kinds() {
+    use rules::ButtonKind::*;
+    let kotlin = include_str!(
+        "../../../../android/nativegpui/src/main/kotlin/dev/sluke/nativegpui/controls/Support.kt"
+    );
+    for (name, kind) in [
+        ("FILLED", Filled),
+        ("TONAL", Tonal),
+        ("OUTLINED", Outlined),
+        ("TEXT", Text),
+        ("ICON", Icon),
+        ("FILLED_ICON", FilledIcon),
+        ("TONAL_ICON", TonalIcon),
+        ("OUTLINED_ICON", OutlinedIcon),
+        ("CHIP", Chip),
+        ("DISCLOSURE", Disclosure),
+        ("PUSH_DISCLOSURE", PushDisclosure),
+        ("HELP", Help),
+    ] {
+        let line = format!("const val {name} = {}\n", kind as i32);
+        assert!(kotlin.contains(&line), "Support.kt lacks `{}`", line.trim());
+    }
+}
