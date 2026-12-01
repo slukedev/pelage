@@ -24,10 +24,13 @@ import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import dev.sluke.nativegpui.bridge.ConfigWriter
 import dev.sluke.nativegpui.bridge.NativeBridge
+import dev.sluke.nativegpui.host.ControlHost
 import dev.sluke.nativegpui.host.ControlLayer
 import dev.sluke.nativegpui.host.FrameDriver
+import dev.sluke.nativegpui.host.Metrics
 import dev.sluke.nativegpui.links.Links
 import dev.sluke.nativegpui.surface.GpuiSurfaceView
+import java.nio.ByteBuffer
 
 /**
  * The one activity a NativeGPUI app runs in. It loads the app's library (named by the
@@ -66,12 +69,16 @@ open class NativeGpuiActivity : ComponentActivity() {
         }
 
         frameDriver = FrameDriver { frameNanos ->
-            if (handle != 0L) NativeBridge.nativeFrame(handle, frameNanos)
+            if (handle != 0L) NativeBridge.nativeFrame(handle, frameNanos) else null
         }
-        root = NativeGpuiLayout(this)
+        val controlHost = ControlHost { events, length ->
+            if (handle != 0L) NativeBridge.nativeEvents(handle, events, length)
+        }
         surfaceView = GpuiSurfaceView(this) { handle }
+        val controls = ControlLayer(this, controlHost, frameDriver)
+        root = NativeGpuiLayout(this, surfaceView, controls, controlHost)
         root.addView(surfaceView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        root.addView(ControlLayer(this), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        root.addView(controls, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         setContentView(root)
         surfaceView.requestFocus()
 
@@ -278,6 +285,9 @@ open class NativeGpuiActivity : ComponentActivity() {
 
     @Keep
     fun openUrl(url: String, scheme: String): Boolean = Links.open(this, url, scheme)
+
+    @Keep
+    fun measureControl(kind: Int, props: ByteBuffer?): Long = Metrics.measure(kind, props)
 
     @Keep
     fun finishTask() {

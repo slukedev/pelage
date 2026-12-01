@@ -16,8 +16,7 @@ use gpui::{App, AppLifecyclePhase, Application, ApplicationHandle};
 use jni::{
     Env, EnvUnowned, JavaVM, NativeMethod,
     errors::Result as JniResult,
-    jni_str,
-    jni_sig,
+    jni_sig, jni_str,
     objects::{JByteBuffer, JClass, JFloatArray, JLongArray, JMethodID, JObject, JString, JValue},
     refs::Global,
     signature::JavaType,
@@ -500,7 +499,10 @@ fn batch_buffer(
 ) -> JniResult<jobject> {
     let storage = (bytes.as_ptr() as usize, capacity);
     let mut cached = window.batch_buffer().borrow_mut();
-    if cached.as_ref().is_none_or(|cached| cached.storage != storage) {
+    if cached
+        .as_ref()
+        .is_none_or(|cached| cached.storage != storage)
+    {
         // SAFETY: the control layer keeps this storage alive and unmoved until it reports a new
         // one, and the cached buffer is replaced then; Kotlin keeps no reference past `apply`,
         // which returns before Rust writes the storage again. Kotlin never reads past the limit,
@@ -517,11 +519,13 @@ fn batch_buffer(
             return Ok(*limit);
         }
         let class = env.find_class(jni_str!("java/nio/Buffer"))?;
-        let limit = env.get_method_id(&class, jni_str!("limit"), jni_sig!("(I)Ljava/nio/Buffer;"))?;
+        let limit =
+            env.get_method_id(&class, jni_str!("limit"), jni_sig!("(I)Ljava/nio/Buffer;"))?;
         let _ = cell.set((env.new_global_ref(&class)?, limit));
         Ok(limit)
     })?;
-    let length = jint::try_from(bytes.len()).map_err(|_| jni::errors::Error::JniCall(jni::errors::JniError::InvalidArguments))?;
+    let length = jint::try_from(bytes.len())
+        .map_err(|_| jni::errors::Error::JniCall(jni::errors::JniError::InvalidArguments))?;
     // SAFETY: `limit` is `Buffer.limit(int)` and `buffer` is a ByteBuffer; the returned buffer
     // is the same object, dropped as a local reference.
     unsafe {

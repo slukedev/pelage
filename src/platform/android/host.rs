@@ -306,7 +306,11 @@ impl Tree {
     }
 
     fn detach(&mut self, child: u64) {
-        let Some(parent) = self.nodes.get_mut(&child).and_then(|node| node.parent.take()) else {
+        let Some(parent) = self
+            .nodes
+            .get_mut(&child)
+            .and_then(|node| node.parent.take())
+        else {
             return;
         };
         if let Some(children) = self.children_mut(parent) {
@@ -342,7 +346,13 @@ impl Tree {
         let (instance, kind, frame) = (node.instance, node.kind, node.frame);
         if !announced {
             let writer = self.writer();
-            writer.node(child, instance, kind, layer, Some(wire_parent).filter(|p| *p != 0));
+            writer.node(
+                child,
+                instance,
+                kind,
+                layer,
+                Some(wire_parent).filter(|p| *p != 0),
+            );
             if let Some(frame) = frame {
                 writer.frame(child, frame);
             }
@@ -659,6 +669,8 @@ impl ComposeSurface {
             above: NodeRef(ROOT_ABOVE),
             below: NodeRef(ROOT_BELOW),
             terminus: NodeRef(TERMINUS),
+            #[cfg(target_os = "android")]
+            native: None,
         }
     }
 
@@ -883,12 +895,7 @@ thread_local! {
 /// A control's fitting size in dp from Kotlin's `Metrics`, cached per kind, props, density and
 /// font scale. `props` are the encoded inputs its size depends on (empty for fixed-size
 /// controls). Until an activity can answer, `fallback` stands in and nothing is cached.
-pub(crate) fn measured(
-    window: &Window,
-    kind: Kind,
-    props: &[u8],
-    fallback: (f32, f32),
-) -> Style {
+pub(crate) fn measured(window: &Window, kind: Kind, props: &[u8], fallback: (f32, f32)) -> Style {
     let (width, height) = measure(window, kind, props).unwrap_or(fallback);
     Style {
         size: size(px(width).into(), px(height).into()),

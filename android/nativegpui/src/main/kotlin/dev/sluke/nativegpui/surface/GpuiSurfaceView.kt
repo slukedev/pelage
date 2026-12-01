@@ -46,6 +46,11 @@ class GpuiSurfaceView(context: Context, private val handle: () -> Long) :
         return send(event)
     }
 
+    /** A stream the root layout took from a hosted control; it continues in GPUI. */
+    fun forward(event: MotionEvent) {
+        send(event)
+    }
+
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (event.isFromSource(InputDevice.SOURCE_CLASS_POINTER) && send(event)) return true
         return super.onGenericMotionEvent(event)

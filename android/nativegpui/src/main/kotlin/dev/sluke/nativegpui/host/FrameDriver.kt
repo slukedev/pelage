@@ -1,30 +1,31 @@
 package dev.sluke.nativegpui.host
 
-import android.view.Choreographer
+import java.nio.ByteBuffer
+import kotlinx.coroutines.channels.Channel
 
 /**
- * Frames on request only: one Choreographer callback per [request], none while GPUI is idle.
- * A request made during input dispatch runs in the same vsync's animation phase, so touch to
- * pixels is one frame. The control layer moves this into Compose's frame clock.
+ * Frames on request only, inside Compose's frame clock: the [ControlLayer] awaits a [request],
+ * then runs [frame] in `withFrameNanos`, before recomposition and layout of the same vsync. GPUI
+ * draws there and its control batch is applied there, so Compose places this frame's controls at
+ * this frame's content. Nothing is scheduled while GPUI is idle. A request made during input
+ * dispatch runs in the same vsync, so touch to pixels is one frame.
  */
-class FrameDriver(private val onFrame: (frameNanos: Long) -> Unit) : Choreographer.FrameCallback {
-    private var posted = false
+class FrameDriver(private val onFrame: (frameNanos: Long) -> ByteBuffer?) {
+    private val requests = Channel<Unit>(Channel.CONFLATED)
     private var released = false
 
     fun request() {
-        if (posted || released) return
-        posted = true
-        Choreographer.getInstance().postFrameCallback(this)
+        if (!released) requests.trySend(Unit)
     }
 
-    override fun doFrame(frameTimeNanos: Long) {
-        posted = false
-        if (!released) onFrame(frameTimeNanos)
+    suspend fun awaitRequest() {
+        requests.receive()
     }
+
+    /** GPUI's frame; returns the control batch to apply, or null. */
+    fun frame(frameNanos: Long): ByteBuffer? = if (released) null else onFrame(frameNanos)
 
     fun release() {
         released = true
-        if (posted) Choreographer.getInstance().removeFrameCallback(this)
-        posted = false
     }
 }

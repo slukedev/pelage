@@ -1,17 +1,19 @@
-//! Pure GPUI on gpui_android: a large title and a long list drawn edge to edge, kept clear of the
-//! status bar, the display cutout and the navigation bar, in Material 3's baseline light and dark
-//! colours. Rows highlight on touch and the list flings with Android's own friction.
+//! GPUI on gpui_android with hosted Material controls: a large title and a list of 40 rows drawn
+//! edge to edge, kept clear of the status bar, the display cutout and the navigation bar, each row
+//! ending in a `native_switch` (Material 3 Expressive's `Switch` on Android). Rows highlight on
+//! touch, the list flings with Android's own friction, and the switches move with their rows.
 //!
 //! Build and run on a device or emulator with `scripts/android/run.sh android_smoke`. It runs on
 //! the desktop too (`cargo run --example android_smoke`).
 
 use gpui::{
     App, AppContext, Context, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Window, WindowAppearance,
-    WindowOptions, accesskit::Role, div, prelude::FluentBuilder, px, rgb,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
+    WindowAppearance, WindowOptions, accesskit::Role, div, prelude::FluentBuilder, px, rgb,
 };
+use native_gpui::{native_root, native_scroll, native_switch};
 
-const ROWS: usize = 80;
+const ROWS: usize = 40;
 
 /// Material 3 baseline roles.
 struct Palette {
@@ -49,6 +51,8 @@ impl Palette {
 
 struct Smoke {
     selected: Option<usize>,
+    on: [bool; ROWS],
+    scroll: ScrollHandle,
 }
 
 const TOPICS: [&str; 8] = [
@@ -105,7 +109,7 @@ impl Smoke {
                         div()
                             .text_size(px(16.))
                             .text_color(palette.on_surface)
-                            .child(title),
+                            .child(title.clone()),
                     )
                     .child(
                         div()
@@ -113,6 +117,19 @@ impl Smoke {
                             .text_color(palette.on_surface_variant)
                             .child(detail),
                     ),
+            )
+            .child(
+                native_switch(("switch", index), self.on[index])
+                    .accessible_label(title)
+                    .on_change(cx.listener(move |this, on: &bool, _, cx| {
+                        this.on[index] = *on;
+                        log::info!(
+                            "smoke: switch {} is {}",
+                            index + 1,
+                            if *on { "on" } else { "off" }
+                        );
+                        cx.notify();
+                    })),
             )
     }
 }
@@ -126,42 +143,46 @@ impl Render for Smoke {
         let left = visible.left();
         let right = viewport.width - visible.right();
         let bottom = viewport.height - visible.bottom();
-        div()
-            .id("smoke")
-            .size_full()
-            .bg(palette.surface)
-            .text_color(palette.on_surface)
-            .flex()
-            .flex_col()
-            .pt(top)
-            .pl(left)
-            .pr(right)
-            .child(
-                div()
-                    .id("title")
-                    .role(Role::Heading)
-                    .px(px(16.))
-                    .pt(px(24.))
-                    .pb(px(16.))
-                    .text_size(px(32.))
-                    .line_height(px(40.))
-                    .child("Smoke"),
-            )
-            .child(
-                div().id("rows").flex_1().overflow_y_scroll().child(
-                    // Padding, not a margin: the scroll extent counts it, so the last row stops
-                    // clear of the navigation bar.
-                    div().px(px(16.)).pb(bottom + px(16.)).child(
-                        div()
-                            .rounded(px(16.))
-                            .overflow_hidden()
-                            .bg(palette.container)
-                            .border_1()
-                            .border_color(palette.outline)
-                            .children((0..ROWS).map(|index| self.row(index, &palette, cx))),
+        native_root(
+            div()
+                .id("smoke")
+                .size_full()
+                .bg(palette.surface)
+                .text_color(palette.on_surface)
+                .flex()
+                .flex_col()
+                .pt(top)
+                .pl(left)
+                .pr(right)
+                .child(
+                    div()
+                        .id("title")
+                        .role(Role::Heading)
+                        .px(px(16.))
+                        .pt(px(24.))
+                        .pb(px(16.))
+                        .text_size(px(32.))
+                        .line_height(px(40.))
+                        .child("Smoke"),
+                )
+                .child(
+                    div().flex_1().min_h_0().child(
+                        native_scroll("rows", &self.scroll).child(
+                            // Padding, not a margin: the scroll extent counts it, so the last row
+                            // stops clear of the navigation bar.
+                            div().px(px(16.)).pb(bottom + px(16.)).child(
+                                div()
+                                    .rounded(px(16.))
+                                    .overflow_hidden()
+                                    .bg(palette.container)
+                                    .border_1()
+                                    .border_color(palette.outline)
+                                    .children((0..ROWS).map(|index| self.row(index, &palette, cx))),
+                            ),
+                        ),
                     ),
                 ),
-            )
+        )
     }
 }
 
@@ -170,7 +191,11 @@ fn launch(cx: &mut App) {
         cx.new(|cx| {
             cx.observe_window_appearance(window, |_, _, cx| cx.notify())
                 .detach();
-            Smoke { selected: None }
+            Smoke {
+                selected: None,
+                on: std::array::from_fn(|index| index % 3 == 0),
+                scroll: ScrollHandle::new(),
+            }
         })
     })
     .expect("open the smoke window");
