@@ -350,7 +350,12 @@ extern "system" fn native_start<'local>(
         };
         let platform = AndroidPlatform::new(false);
         platform.0.attach_host(host);
-        let app = Application::with_platform(Rc::new(platform)).run_embedded(launch);
+        let application = Application::with_platform(Rc::new(platform));
+        // Back on the task's root finishes the activity and closes its windows while the process
+        // lives on; launching the app again runs the launch function again, which opens its
+        // window as at first launch. Apps cannot register their own reopen handler on Android.
+        application.on_reopen(launch);
+        let app = application.run_embedded(launch);
         APP.with(|slot| *slot.borrow_mut() = Some(app));
     })
 }

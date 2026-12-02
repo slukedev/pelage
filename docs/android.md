@@ -343,6 +343,8 @@ listed under What is native.
 
 - Picking folders answers `DialogError::Unavailable`; menu commands without a chord do not
   show anywhere, as there is no menu bar.
+- Back on the task's root finishes the activity and closes its windows; the process may live
+  on, and launching the app again runs the launch function again to open its window.
 - One process, one task, one activity, one visible window. No multiple windows or desktop
   windowing.
 - GPUI's pixels and the controls reach the screen through two buffer queues. A frame's control
