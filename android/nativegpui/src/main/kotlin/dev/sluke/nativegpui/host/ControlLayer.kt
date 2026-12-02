@@ -122,13 +122,19 @@ class ControlLayer(
                 driver.awaitRequest()
                 withFrameNanos { frameNanos ->
                     val started = SystemClock.uptimeMillis()
-                    val batch = driver.frame(frameNanos)
+                    val batch = DebugLog.trace("ng:gpui") { driver.frame(frameNanos) }
                     val drawn = SystemClock.uptimeMillis()
                     batch?.let(host::apply)
                     val applied = SystemClock.uptimeMillis()
                     if (applied - started >= SLOW_FRAME_MS) {
                         DebugLog.d(TAG) {
-                            "frame clock: GPUI ${drawn - started} ms, control batch ${applied - drawn} ms"
+                            val split = if (batch == null) {
+                                ""
+                            } else {
+                                " (decode ${host.decodeNanos / 1_000_000} ms, writes " +
+                                    "${host.writeNanos / 1_000_000} ms, ${host.ops} ops)"
+                            }
+                            "frame clock: GPUI ${drawn - started} ms, control batch ${applied - drawn} ms$split"
                         }
                     }
                 }

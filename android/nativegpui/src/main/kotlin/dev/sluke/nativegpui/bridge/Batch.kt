@@ -136,14 +136,23 @@ class BatchDecoder {
      * buffer's order to little endian and leaves its position and limit unchanged.
      */
     fun apply(buffer: ByteBuffer, sink: BatchSink) {
-        walk(buffer, null)
-        walk(buffer, sink)
+        validate(buffer)
+        applyValidated(buffer, sink)
     }
 
     /** Throws [BatchFormatException] if [buffer] is not a well-formed batch. */
     fun validate(buffer: ByteBuffer) {
         walk(buffer, null)
     }
+
+    /** Hands every op of [buffer], which [validate] accepted and is unchanged since, to [sink]. */
+    fun applyValidated(buffer: ByteBuffer, sink: BatchSink) {
+        walk(buffer, sink)
+    }
+
+    /** The op count of the last batch walked. */
+    var ops = 0
+        private set
 
     private fun walk(buffer: ByteBuffer, target: BatchSink?) {
         buffer.order(ByteOrder.LITTLE_ENDIAN)
@@ -170,6 +179,7 @@ class BatchDecoder {
         val window = buf.getInt(at + 8)
         val ops = buf.getInt(at + 12)
         if (ops < 0) fail("op count too large", base + 12)
+        this.ops = ops
         val sequence = buf.getLong(at + 16)
         at += Wire.BATCH_HEADER_LEN
         sink?.begin(window, sequence, flags)

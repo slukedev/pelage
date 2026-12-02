@@ -6,6 +6,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -35,6 +36,18 @@ class ControlHostTest {
         assertEquals("Save", button.string(Prop.TITLE))
         assertEquals(true, button.bool(Prop.ENABLED, false))
         assertTrue(host.roots[0].children.isEmpty())
+    }
+
+    @Test
+    fun aMalformedBatchLeavesTheTreeAsItWas() {
+        host.apply(golden("frame-basic.bin"))
+        val before = host.roots.toList()
+        val truncated = golden("frame-basic.bin")
+        truncated.limit(truncated.limit() - 1)
+        host.apply(truncated)
+        assertEquals(before.size, host.roots.size)
+        before.zip(host.roots).forEach { (was, now) -> assertSame(was, now) }
+        assertEquals("Save", host.roots[1].string(Prop.TITLE))
     }
 
     @Test

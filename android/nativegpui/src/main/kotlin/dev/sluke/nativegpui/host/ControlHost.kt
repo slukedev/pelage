@@ -6,7 +6,6 @@ import dev.sluke.nativegpui.DebugLog
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.focus.FocusRequester
 import dev.sluke.nativegpui.bridge.BatchDecoder
 import dev.sluke.nativegpui.bridge.BatchFormatException
@@ -88,14 +87,37 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
     private var regionAxes = IntArray(0)
     private var regionCount = 0
 
-    /** Applies one frame batch atomically. A malformed batch is logged and applies nothing. */
+    /** How long the last [apply] took to check its batch, ns. */
+    var decodeNanos = 0L
+        private set
+
+    /** How long the last [apply] took to write its batch to the node tree, ns. */
+    var writeNanos = 0L
+        private set
+
+    /** The last batch's op count. */
+    val ops: Int get() = decoder.ops
+
+    /**
+     * Applies one frame batch whole: a malformed batch is logged and applies nothing. Runs in
+     * Compose's frame clock, before this frame's recomposition and layout.
+     */
     fun apply(batch: ByteBuffer) {
+        val started = System.nanoTime()
         try {
-            // The decoder validates the whole batch before the first sink call.
-            Snapshot.withMutableSnapshot { decoder.apply(batch, this) }
+            DebugLog.trace("ng:decode") { decoder.validate(batch) }
         } catch (error: BatchFormatException) {
             Log.e(TAG, "frame batch refused", error)
+            return
         }
+        val decoded = System.nanoTime()
+        // Written straight to the global snapshot: nothing reads the tree between two of these
+        // writes on the main thread, and the Recomposer sends the changes on right after the
+        // frame clock's callbacks. A nested mutable snapshot cost a new record per written state
+        // and a merge per state on apply, several times the writes themselves.
+        DebugLog.trace("ng:writes") { decoder.applyValidated(batch, this) }
+        decodeNanos = decoded - started
+        writeNanos = System.nanoTime() - decoded
     }
 
     /** The scroll axes ([ScrollAxis] bits) of every GPUI scroll area holding the point, in dp. */

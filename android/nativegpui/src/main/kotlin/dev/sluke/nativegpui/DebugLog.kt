@@ -1,5 +1,6 @@
 package dev.sluke.nativegpui
 
+import android.os.Trace
 import android.util.Log
 
 /**
@@ -14,5 +15,16 @@ internal object DebugLog {
 
     inline fun d(tag: String, message: () -> String) {
         if (enabled) Log.d(tag, message())
+    }
+
+    /** Runs [block] as a named section of a system trace (Perfetto, systrace). */
+    inline fun <T> trace(section: String, block: () -> T): T {
+        if (!enabled) return block()
+        Trace.beginSection(section)
+        try {
+            return block()
+        } finally {
+            Trace.endSection()
+        }
     }
 }
