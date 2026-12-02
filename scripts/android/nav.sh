@@ -273,6 +273,7 @@ if [[ -n $at ]]; then
   read -r x y <<<"$at"
   "${adb[@]}" shell input tap "$x" "$y"
   sleep 1.5
+  ime_idle
   "${adb[@]}" shell input text hello
   expect 'smoke: nav text hello'
   "${adb[@]}" shell input keyevent KEYCODE_DEL

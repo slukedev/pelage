@@ -182,29 +182,6 @@ keyboard_up() {
   return 1
 }
 
-# Returns once the input method's main thread has stayed free for about 3 s, or after 40 tries. A key
-# event reaches the app's window but is finished only after the input method has seen it, so
-# keys typed while it draws its first keyboard, or does the work it defers until after that,
-# count its time against the 500 ms input guard. Dumping the service runs on its main thread,
-# so a dump that comes back quickly means nothing was ahead of it.
-ime_idle() {
-  local ime quiet=0 started took _
-  ime=$("${adb[@]}" shell settings get secure default_input_method | tr -d '\r')
-  [[ $ime == */* ]] || return 0
-  for _ in $(seq 1 40); do
-    started=$(date +%s%N)
-    "${adb[@]}" shell dumpsys activity service "$ime" >/dev/null 2>&1 || true
-    took=$(( ($(date +%s%N) - started) / 1000000 ))
-    if (( took < 400 )); then
-      quiet=$((quiet + 1))
-      if (( quiet >= 6 )); then return 0; fi
-    else
-      quiet=0
-    fi
-    sleep 0.5
-  done
-}
-
 # The y the app last reported for step <n>, in pixels; negative once scrolled above the top.
 step_y() {
   "${adb[@]}" logcat -d -v brief | grep -oE "smoke: step $1 [^ ]+ -?[0-9]+ -?[0-9]+ expect" \
