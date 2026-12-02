@@ -201,17 +201,21 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
     }
 
     /** Whether focus moves on from `id` to another hosted field rather than back to GPUI. */
-    fun hasNext(id: Long): Boolean = nextFocus[id]?.let { it in focusable } == true
+    fun hasNext(id: Long): Boolean = nextField(id) != null
 
     /**
      * Moves focus to the field after `id`. Returns false at the end of the chain, where focus
      * goes back to GPUI's surface: the caller clears Compose focus and the keyboard.
      */
     fun focusAfter(id: Long): Boolean {
-        val next = nextFocus[id]?.let(focusable::get) ?: return false
+        val next = nextField(id)?.let(focusable::get) ?: return false
         next.requestFocus()
         return true
     }
+
+    /** A hidden field stays composed but cannot take focus, so the chain passes over it. */
+    private fun nextField(id: Long): Long? =
+        FocusChain.next(id, nextFocus) { it in focusable && nodes[it]?.hidden == false }
 
     /**
      * The axes the hosted control under a point drags along itself, in dp. A drag along one of

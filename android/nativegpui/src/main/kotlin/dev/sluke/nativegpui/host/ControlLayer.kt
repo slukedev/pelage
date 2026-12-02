@@ -58,6 +58,8 @@ private const val MIRROR_LINGER_MS = 15_000L
 private const val SLOW_FRAME_MS = 100L
 private const val TAG = "nativegpui"
 
+private val LEAVES_WHEN_HIDDEN = setOf(Kind.ALERT, Kind.PROGRESS, Kind.SPINNER)
+
 /**
  * The one composition that draws every hosted Material control over GPUI's surface. It also runs
  * GPUI's frames ([FrameDriver]) inside Compose's frame clock, so each frame's batch is applied
@@ -152,7 +154,12 @@ private fun Nodes(nodes: List<ControlNode>, host: ControlHost) {
 
 @Composable
 internal fun NodeContent(node: ControlNode, host: ControlHost, atOrigin: Boolean = false) {
-    if (node.hidden) return
+    // A hidden node stays composed, so scrolling does not rebuild it on the UI thread and a
+    // focused field keeps focus and its input connection; [frame] neither measures nor places
+    // it, which also keeps it out of drawing, touch, semantics and focus search. These kinds
+    // leave instead: an alert shows as a dialog whatever its frame, and indicators animate
+    // for as long as they are composed.
+    if (node.kind in LEAVES_WHEN_HIDDEN && node.hidden) return
     val order = host.mirrorOrder[node.id]
     val modifier = Modifier
         .frame(node, atOrigin)
@@ -194,6 +201,12 @@ internal fun NodeContent(node: ControlNode, host: ControlHost, atOrigin: Boolean
  * parent that places the node itself.
  */
 private fun Modifier.frame(node: ControlNode, atOrigin: Boolean = false): Modifier = layout { measurable, constraints ->
+    if (node.hidden) {
+        return@layout layout(
+            if (constraints.hasBoundedWidth) constraints.maxWidth else 0,
+            if (constraints.hasBoundedHeight) constraints.maxHeight else 0,
+        ) {}
+    }
     val width = (node.width * density).roundToInt().coerceAtLeast(0)
     val height = (node.height * density).roundToInt().coerceAtLeast(0)
     val placeable = measurable.measure(Constraints.fixed(width, height))
