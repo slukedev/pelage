@@ -487,9 +487,7 @@ fn rect_bytes(rect: Bounds<Pixels>) -> [u8; 16] {
         finite(f32::from(rect.size.height)).max(0.),
     ];
     let mut bytes = [0; 16];
-    for (chunk, value) in bytes.chunks_exact_mut(4).zip(values) {
-        chunk.copy_from_slice(&value.to_le_bytes());
-    }
+    bytes.copy_from_slice(values.map(f32::to_le_bytes).as_flattened());
     bytes
 }
 
