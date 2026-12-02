@@ -339,8 +339,9 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      # The emulator writes its output into shots/ from boot, for the smoke and the upload.
-      - run: mkdir -p shots
+      # The emulator writes its output into shots/ from boot, for the smoke and the upload. It
+      # exits at once unless the file is there already.
+      - run: mkdir -p shots && touch shots/emulator.txt
       - name: Smoke on the emulator
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
