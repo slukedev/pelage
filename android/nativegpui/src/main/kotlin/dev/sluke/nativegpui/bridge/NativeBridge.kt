@@ -62,6 +62,9 @@ object NativeBridge {
 
     @JvmStatic external fun nativeBack(handle: Long)
 
+    /** Draws the window again in full and logs once that frame is presented (debuggable apps). */
+    @JvmStatic external fun nativeRedraw(handle: Long)
+
     @JvmStatic external fun nativeLifecycle(handle: Long, phase: Int)
 
     @JvmStatic external fun nativeRelease(handle: Long)

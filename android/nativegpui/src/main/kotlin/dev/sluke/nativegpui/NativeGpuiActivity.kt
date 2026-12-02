@@ -3,6 +3,7 @@ package dev.sluke.nativegpui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentCallbacks2
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -148,6 +149,16 @@ open class NativeGpuiActivity : ComponentActivity() {
         }
         pushConfig()
         themeFeed.push()
+    }
+
+    /**
+     * Debuggable builds only: an intent with [REDRAW_EXTRA] draws GPUI again in full and logs once
+     * that frame is presented, so the smoke can tell a frame the emulator lost from one never drawn.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (handle == 0L || applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return
+        if (intent.getBooleanExtra(REDRAW_EXTRA, false)) NativeBridge.nativeRedraw(handle)
     }
 
     override fun onStart() {
@@ -411,5 +422,6 @@ open class NativeGpuiActivity : ComponentActivity() {
         const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
         val LIBRARY_NAME = Regex("[A-Za-z0-9_]{1,64}")
         val ENV_NAME = Regex("NG_[A-Z0-9_]{1,64}")
+        const val REDRAW_EXTRA = "NG_SMOKE_REDRAW"
     }
 }

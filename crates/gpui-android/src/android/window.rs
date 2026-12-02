@@ -197,6 +197,12 @@ impl WindowState {
         self.request_frame();
     }
 
+    /// Draws everything again and logs once a frame produced from here on is presented.
+    pub(crate) fn redraw_on_request(&self) {
+        self.renderer.borrow().announce_next_present();
+        self.force_full_frame();
+    }
+
     /// One Choreographer frame. Returns whether another one is wanted: GPUI presented (the
     /// next frame tells whether it is still animating) or asked for one while drawing.
     pub(crate) fn frame(&self) -> bool {

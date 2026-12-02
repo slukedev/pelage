@@ -91,7 +91,7 @@ macro_rules! native {
     };
 }
 
-fn natives() -> [NativeMethod<'static>; 15] {
+fn natives() -> [NativeMethod<'static>; 16] {
     [
         native!(
             "nativeInit",
@@ -241,6 +241,11 @@ fn natives() -> [NativeMethod<'static>; 15] {
             "nativeBack",
             "(J)V",
             native_back as extern "system" fn(EnvUnowned<'static>, JClass<'static>, jlong)
+        ),
+        native!(
+            "nativeRedraw",
+            "(J)V",
+            native_redraw as extern "system" fn(EnvUnowned<'static>, JClass<'static>, jlong)
         ),
         native!(
             "nativeLifecycle",
@@ -783,6 +788,25 @@ extern "system" fn native_back<'local>(
             .and_then(|host| platform_state().and_then(|state| front_window(&state, &host)))
         {
             window.back();
+        }
+    })
+}
+
+/// Debuggable apps only, which the Kotlin side checks: the smoke asks for the front window to be
+/// drawn again in full, and for a log line once that frame is presented.
+extern "system" fn native_redraw<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+) {
+    guard(|| {
+        if !on_ui_thread("nativeRedraw") {
+            return;
+        }
+        if let Some(window) = host::lookup(handle)
+            .and_then(|host| platform_state().and_then(|state| front_window(&state, &host)))
+        {
+            window.redraw_on_request();
         }
     })
 }

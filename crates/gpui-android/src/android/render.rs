@@ -99,6 +99,8 @@ struct Slot {
     spare: Vec<Copied>,
     /// The newest frame drawn or dropped.
     done: u64,
+    /// The first frame whose present is logged, once.
+    announce_from: Option<u64>,
     report: Report,
 }
 
@@ -239,6 +241,11 @@ impl RenderThread {
     /// by a newer one counts once the newer one is drawn.
     pub(crate) fn done(&self) -> u64 {
         self.shared.slot.lock().done
+    }
+
+    /// Logs the first present of a frame submitted after this call.
+    pub(crate) fn announce_next_present(&self) {
+        self.shared.slot.lock().announce_from = Some(self.seq + 1);
     }
 
     /// Whether the last report asks for another frame.
@@ -398,9 +405,16 @@ fn run(mut owned: Owned, surface: Surface, mut size: (i32, i32), shared: &Shared
         needs_redraw |= owned.renderer.needs_redraw();
         let mut slot = shared.slot.lock();
         slot.done = slot.done.max(frame.seq);
+        let announce = presented && slot.announce_from.is_some_and(|from| frame.seq >= from);
+        if announce {
+            slot.announce_from = None;
+        }
         recycle(&mut slot.spare, frame.scene);
         slot.report.drew(presented, needs_redraw, took);
         drop(slot);
+        if announce {
+            log::info!("render: frame {} presented on request", frame.seq);
+        }
         (shared.wake)();
     }
 }
