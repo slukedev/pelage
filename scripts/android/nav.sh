@@ -195,7 +195,13 @@ sleep 1
 
 step 'the document picker, the colour sheet and a Custom Tab'
 "${adb[@]}" shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_O
-sleep 3
+# A fixed wait raced the picker's open transition on a starved emulator, and the capture taken
+# as it ended was all black. Wait for the picker to take focus, then for its transition.
+for _ in $(seq 1 30); do
+  "${adb[@]}" shell dumpsys window | tr -d '\r' | grep -E 'mCurrentFocus=.*documentsui' >/dev/null && break
+  sleep 0.5
+done
+sleep 2
 # The system's picker with no recent files is mostly white, so its floor is lower.
 shot picker-light 20000
 ours || "${adb[@]}" shell input keyevent KEYCODE_BACK

@@ -19,6 +19,7 @@
 # (logcat for the whole run), <out-dir>/android-<example>-idle.txt and
 # <out-dir>/android-<example>-fling.txt (the window's frame stats over the fling). Builds an optimized
 # library for the emulator ABI through build.sh; set SMOKE_APK to install an APK built already.
+# SMOKE_EMULATOR_LOG names the emulator's output file, which a black capture is checked against.
 # Restores the device's night mode afterwards.
 set -euo pipefail
 
@@ -84,9 +85,7 @@ err=0
 set -E
 trap 'err=$?; stopped_at="line $LINENO${FUNCNAME[0]:+ in ${FUNCNAME[0]}}: $BASH_COMMAND exited $err"' ERR
 
-# Whether the top of a capture (status bar over GPUI's surface) is all black: the emulator's
-# SurfaceFlinger sometimes captures without the surface view and the status bar while it is
-# starved. Such a capture is kept as <name>-black-<n>.png and retaken.
+# Whether the top of a capture (status bar over GPUI's surface) is all black.
 black_top() {
   python3 -I -c 'import sys
 from PIL import Image
@@ -94,26 +93,74 @@ im = Image.open(sys.argv[1]).convert("RGB").crop((0, 0, 400, 120))
 sys.exit(0 if im.getextrema() == ((0, 0), (0, 0), (0, 0)) else 1)' "$1"
 }
 
+# The emulator's own output (SMOKE_EMULATOR_LOG, from its -stdouterr-file). When a guest's
+# Vulkan present takes longer than the host waits for its fence, the host logs this timeout and
+# shows the buffer without the frame: GPUI's surface stays black until it presents again.
+emulator_log=${SMOKE_EMULATOR_LOG:-}
+fence_timeouts() {
+  if [[ -n $emulator_log && -r $emulator_log ]]; then
+    grep -c 'Timeout when waiting for the Qsri fence' "$emulator_log" || true
+  else
+    echo 0
+  fi
+}
+# Timeouts that no longer explain a black capture: those before the last capture that was not.
+fences_seen=$(fence_timeouts)
+
+# Waits up to 8 s (the host logs a timeout about 4 s after the present) for a fence timeout
+# after $fences_seen.
+fence_timed_out() {
+  local _
+  [[ -n $emulator_log ]] || return 1
+  for _ in $(seq 1 16); do
+    (( $(fence_timeouts) > fences_seen )) && return 0
+    sleep 0.5
+  done
+  return 1
+}
+
+# Asks the app to draw its window again and waits up to 15 s for it to log that a frame
+# produced after the request was presented.
+redraw() {
+  local since _
+  since=$(device_now)
+  "${adb[@]}" shell am start -n "$activity" -f 0x20000000 --ez NG_SMOKE_REDRAW true >/dev/null
+  for _ in $(seq 1 30); do
+    "${adb[@]}" logcat -d -T "$since" --pid="$pid" -s gpui:I | tr -d '\r' \
+      | grep -E 'render: frame [0-9]+ presented on request' >/dev/null && return 0
+    sleep 0.5
+  done
+  return 1
+}
+
+# Captures <png>. A capture black where GPUI draws fails, unless the emulator logged a fence
+# timeout since the last good capture: then the app must present a newer frame, which is
+# captured again (black ones are kept as <name>-black-<n>.png), up to three times.
 shot() {
-  local attempt
-  for attempt in 1 2 3; do
+  local attempt fences size
+  for attempt in 1 2 3 4; do
+    fences=$(fence_timeouts)
     "${adb[@]}" exec-out screencap -p >"$1"
-    if python3 -c 'import PIL' 2>/dev/null && black_top "$1"; then
-      cp "$1" "${1%.png}-black-$attempt.png"
-      printf 'smoke: %s captured black at the top (attempt %s); retaking\n' "$1" "$attempt" >&2
-      sleep 1
-      continue
+    if ! python3 -c 'import PIL' 2>/dev/null || ! black_top "$1"; then
+      fences_seen=$fences
+      break
     fi
-    break
+    cp "$1" "${1%.png}-black-$attempt.png"
+    if (( attempt == 4 )) || ! fence_timed_out; then
+      printf 'smoke: %s stays black where GPUI draws\n' "$1" >&2
+      return 1
+    fi
+    fences_seen=$(fence_timeouts)
+    printf 'smoke: %s captured black after the emulator timed out on a present fence (attempt %s); asking for a newer frame\n' "$1" "$attempt" >&2
+    if ! redraw; then
+      printf 'smoke: the app presented no frame when asked to draw again\n' >&2
+      return 1
+    fi
+    sleep 1
   done
   # A uniform frame compresses to a few kilobytes; drawn content does not.
-  local size
   size=$(wc -c <"$1")
   (( size > 40000 )) || { printf 'smoke: %s looks blank (%s bytes)\n' "$1" "$size" >&2; return 1; }
-  if python3 -c 'import PIL' 2>/dev/null && black_top "$1"; then
-    printf 'smoke: %s stays black where GPUI draws\n' "$1" >&2
-    return 1
-  fi
 }
 
 # The device's clock, in the form logcat -T takes.
