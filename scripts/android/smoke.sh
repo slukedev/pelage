@@ -127,6 +127,16 @@ keyboard_up() {
   return 1
 }
 
+# Returns once the input method's main thread is free. A key event reaches the app's window
+# but is finished only after the input method has seen it, so keys typed while it still draws
+# its first keyboard count that drawing against the 500 ms input guard. Dumping the service
+# runs on its main thread, so the dump returns after the work ahead of it.
+ime_idle() {
+  local ime
+  ime=$("${adb[@]}" shell settings get secure default_input_method | tr -d '\r')
+  [[ $ime == */* ]] && "${adb[@]}" shell dumpsys activity service "$ime" >/dev/null 2>&1 || true
+}
+
 alive() {
   local now
   now=$("${adb[@]}" shell pidof "$package" | tr -d '\r' || true)
@@ -280,6 +290,7 @@ for step in "${steps[@]}"; do
     # A starved emulator can cancel the first show, so the field is tapped once more if the
     # keyboard has not come up.
     keyboard_up "$since" || { sleep 1; "${adb[@]}" shell input tap "$x" "$y"; keyboard_up "$since" || true; }
+    ime_idle
     "${adb[@]}" shell input text "${action#type:}"
   fi
   if [[ $expect == - ]]; then
