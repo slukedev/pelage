@@ -108,11 +108,20 @@ shot() {
   fi
 }
 
-# Waits up to 6 s for the soft keyboard to be shown.
+# The device's clock, in the form logcat -T takes.
+device_now() {
+  "${adb[@]}" shell date +'%m-%d\ %H:%M:%S.000' | tr -d '\r'
+}
+
+# Waits up to 10 s for the app to log that the soft keyboard finished showing over it since
+# <time>. The input method service's mInputShown is not enough: it turns true on the first
+# start of input, and a hosted Compose field restarts input a frame later, so keys typed in
+# between go to the connection the restart retired and are dropped.
 keyboard_up() {
-  local _
-  for _ in $(seq 1 12); do
-    "${adb[@]}" shell dumpsys input_method | tr -d '\r' | grep -E 'mInputShown=true|isInputShown=true' >/dev/null && return 0
+  local since=$1 _
+  for _ in $(seq 1 20); do
+    "${adb[@]}" logcat -d -T "$since" --pid="$pid" -s ImeTracker:I | tr -d '\r' \
+      | grep -E "$package:[0-9a-f]+: onShown" >/dev/null && return 0
     sleep 0.5
   done
   return 1
@@ -264,12 +273,13 @@ for step in "${steps[@]}"; do
     read -r x y _ <<<"$rest"
   fi
   printf 'smoke: step %s: %s at %s,%s, expecting "%s"\n' "$n" "$action" "$x" "$y" "$expect"
+  [[ $action == type:* ]] && since=$(device_now)
   "${adb[@]}" shell input tap "$x" "$y"
   if [[ $action == type:* ]]; then
     typed=1
-    # Text typed before the keyboard is up goes nowhere; a starved emulator can cancel the
-    # first show, so the field is tapped once more if the keyboard has not come up.
-    keyboard_up || { sleep 1; "${adb[@]}" shell input tap "$x" "$y"; keyboard_up || true; }
+    # A starved emulator can cancel the first show, so the field is tapped once more if the
+    # keyboard has not come up.
+    keyboard_up "$since" || { sleep 1; "${adb[@]}" shell input tap "$x" "$y"; keyboard_up "$since" || true; }
     "${adb[@]}" shell input text "${action#type:}"
   fi
   if [[ $expect == - ]]; then
