@@ -84,6 +84,33 @@ impl PlatformState {
             .find(|window| !window.is_closed())
     }
 
+    /// `host`'s surface is going away: every window shown in it lets go of it, not only the
+    /// front one.
+    pub(crate) fn release_surface_of(&self, host: &Rc<Host>) {
+        for window in self.live_windows() {
+            if window.host().is_some_and(|shown| Rc::ptr_eq(&shown, host)) {
+                window.surface_destroyed();
+            }
+        }
+    }
+
+    /// Shows the front window in the current activity on a later turn, after the window in
+    /// front of it closed or failed to open. Later, because GPUI is mid-update then and the
+    /// window's callbacks re-enter it.
+    pub(crate) fn show_front_later(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.foreground_executor
+            .spawn(async move {
+                let Some(state) = weak.upgrade() else {
+                    return;
+                };
+                if let (Some(host), Some(window)) = (state.host(), state.front_window()) {
+                    window.attach(&host);
+                }
+            })
+            .detach();
+    }
+
     /// Runs `f` with a callback taken out of its slot, so the callback may register another.
     fn with_callback<T: ?Sized>(slot: &Callback<T>, f: impl FnOnce(&mut T)) {
         let Some(mut callback) = slot.borrow_mut().take() else {
@@ -385,7 +412,18 @@ impl Platform for AndroidPlatform {
         handle: AnyWindowHandle,
         options: WindowParams,
     ) -> Result<Box<dyn PlatformWindow>> {
-        let window = AndroidWindow::new(&self.0, handle, options)?;
+        // A native window takes one swapchain at a time, and a window behind gets no frames:
+        // the window going behind lets go of the surface the new one is about to configure.
+        for window in self.0.live_windows() {
+            window.surface_destroyed();
+        }
+        let window = match AndroidWindow::new(&self.0, handle, options) {
+            Ok(window) => window,
+            Err(error) => {
+                self.0.show_front_later();
+                return Err(error);
+            }
+        };
         self.0.windows.borrow_mut().push(Rc::downgrade(&window.0));
         if let Some(host) = self.0.host() {
             window.0.attach(&host);

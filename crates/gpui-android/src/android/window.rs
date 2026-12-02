@@ -639,6 +639,9 @@ impl Drop for AndroidWindow {
         self.0.control_layer.borrow_mut().take();
         self.0.batch_buffer.borrow_mut().take();
         self.0.surface_destroyed();
+        if let Some(platform) = super::platform::platform_state() {
+            platform.show_front_later();
+        }
     }
 }
 

@@ -375,7 +375,6 @@ extern "system" fn native_surface<'local>(
         let (Some(host), Some(state)) = (host::lookup(handle), platform_state()) else {
             return;
         };
-        let window = front_window(&state, &host);
         let current = host
             .surface
             .borrow()
@@ -383,9 +382,7 @@ extern "system" fn native_surface<'local>(
             .map(|current| current.0.ptr().as_ptr() as usize);
         if surface.is_null() {
             log::info!("surface destroyed");
-            if let Some(window) = &window {
-                window.surface_destroyed();
-            }
+            state.release_surface_of(&host);
             if let Some(current) = current {
                 state.surface_lost(current);
             }
@@ -413,9 +410,7 @@ extern "system" fn native_surface<'local>(
             .is_some_and(|current| current.0.ptr() == native.ptr());
         if !same {
             log::info!("surface created, {width} x {height} px");
-            if let Some(window) = &window {
-                window.surface_destroyed();
-            }
+            state.release_surface_of(&host);
             if let Some(current) = current {
                 state.surface_lost(current);
             }
