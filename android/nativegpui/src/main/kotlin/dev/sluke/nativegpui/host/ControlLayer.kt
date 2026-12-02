@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.unit.Constraints
+import dev.sluke.nativegpui.DebugLog
 import dev.sluke.nativegpui.bridge.Kind
 import dev.sluke.nativegpui.controls.ButtonControl
 import dev.sluke.nativegpui.controls.CheckboxControl
@@ -51,6 +53,10 @@ import kotlin.math.roundToInt
 
 /** How long GPUI's tree stays mirrored after the last accessibility service went away. */
 private const val MIRROR_LINGER_MS = 15_000L
+
+/** A frame clock callback this long is logged, so a stall names its side. */
+private const val SLOW_FRAME_MS = 100L
+private const val TAG = "nativegpui"
 
 /**
  * The one composition that draws every hosted Material control over GPUI's surface. It also runs
@@ -112,7 +118,18 @@ class ControlLayer(
         LaunchedEffect(driver) {
             while (true) {
                 driver.awaitRequest()
-                withFrameNanos { frameNanos -> driver.frame(frameNanos)?.let(host::apply) }
+                withFrameNanos { frameNanos ->
+                    val started = SystemClock.uptimeMillis()
+                    val batch = driver.frame(frameNanos)
+                    val drawn = SystemClock.uptimeMillis()
+                    batch?.let(host::apply)
+                    val applied = SystemClock.uptimeMillis()
+                    if (applied - started >= SLOW_FRAME_MS) {
+                        DebugLog.d(TAG) {
+                            "frame clock: GPUI ${drawn - started} ms, control batch ${applied - drawn} ms"
+                        }
+                    }
+                }
             }
         }
         NativeGpuiTheme {

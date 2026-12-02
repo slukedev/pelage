@@ -9,6 +9,7 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.os.PersistableBundle
+import android.os.SystemClock
 import android.system.Os
 import android.util.Log
 import android.view.KeyEvent
@@ -119,7 +120,10 @@ open class NativeGpuiActivity : ComponentActivity() {
                     running: List<WindowInsetsAnimationCompat>,
                 ): WindowInsetsCompat {
                     insets = windowInsets
+                    val started = SystemClock.uptimeMillis()
                     pushConfig()
+                    val took = SystemClock.uptimeMillis() - started
+                    if (took >= SLOW_INSETS_MS) DebugLog.d(TAG) { "insets animation step: $took ms" }
                     return windowInsets
                 }
             },
@@ -401,6 +405,7 @@ open class NativeGpuiActivity : ComponentActivity() {
 
     private companion object {
         const val TAG = "nativegpui"
+        const val SLOW_INSETS_MS = 100L
         const val LIB_NAME_META = "dev.sluke.nativegpui.lib_name"
         // ClipDescription.EXTRA_IS_SENSITIVE (API 33); earlier releases ignore the key.
         const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
