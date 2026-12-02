@@ -88,7 +88,7 @@ expect() {
 }
 
 # Whether the app's activity has focus (and not a picker, a browser or a system sheet).
-ours() { "${adb[@]}" shell dumpsys window | tr -d '\r' | grep -E 'mCurrentFocus=' | grep -qF "$package"; }
+ours() { "${adb[@]}" shell dumpsys window | tr -d '\r' | grep -E 'mCurrentFocus=' | grep -F "$package" >/dev/null; }
 
 # The last "smoke: nav <what> at X Y" the app logged, as "X Y".
 where() { lines | grep -oE "smoke: nav $1 at [0-9]+ [0-9]+" | tail -n 1 | awk '{ print $5, $6 }'; }
@@ -273,7 +273,7 @@ if [[ -n $at ]]; then
   expect 'smoke: nav text hell'
   sleep 1
   shot ime-light
-  if lines | grep -qE "ImeTracker.*$package:[0-9a-f]+: onShown"; then
+  if lines | grep -E "ImeTracker.*$package:[0-9a-f]+: onShown" >/dev/null; then
     step 'the soft keyboard is up'
   else
     miss 'the soft keyboard did not show for the GPUI field'

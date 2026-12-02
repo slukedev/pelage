@@ -112,7 +112,7 @@ shot() {
 keyboard_up() {
   local _
   for _ in $(seq 1 12); do
-    "${adb[@]}" shell dumpsys input_method | tr -d '\r' | grep -qE 'mInputShown=true|isInputShown=true' && return 0
+    "${adb[@]}" shell dumpsys input_method | tr -d '\r' | grep -E 'mInputShown=true|isInputShown=true' >/dev/null && return 0
     sleep 0.5
   done
   return 1
@@ -304,7 +304,9 @@ if [[ -n $target ]]; then
   "${adb[@]}" shell input tap "$tap_x" "$tap_y"
   seen=0
   for _ in $(seq 1 60); do
-    if "${adb[@]}" logcat -d -v brief | grep -vF ' expect ' | grep -qF "$expect"; then
+    # Not grep -q: the first launch's log is long enough for the writer's SIGPIPE to count as
+    # a miss under pipefail.
+    if "${adb[@]}" logcat -d -v brief | grep -vF ' expect ' | grep -F -- "$expect" >/dev/null; then
       seen=1
       break
     fi
@@ -411,7 +413,7 @@ if unpresented=$(grep -oE 'render: frame [0-9]+ not presented after [0-9]+ ms.*'
   printf 'smoke: GPUI produced a frame the render thread did not present: %s\n' "$(head -n 1 <<<"$unpresented")" >&2
   fail=1
 fi
-if grep -E ' F DEBUG ' "$log" | grep -qF ">>> $package <<<"; then
+if grep -E ' F DEBUG ' "$log" | grep -F ">>> $package <<<" >/dev/null; then
   printf 'smoke: a native crash report names %s\n' "$package" >&2
   fail=1
 fi
