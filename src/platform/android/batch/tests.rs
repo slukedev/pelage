@@ -287,8 +287,8 @@ fn alpha_is_clamped_and_nan_is_opaque() {
     let mut batch = BatchWriter::new(1);
     batch.begin(1);
     batch.alpha(1, 3.);
-    batch.alpha(1, f32::NAN);
-    batch.alpha(1, -1.);
+    batch.alpha(2, f32::NAN);
+    batch.alpha(3, -1.);
     let bytes = batch.finish().unwrap();
     let alpha = |at: usize| f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
     let stride = 1 + 8 + 4;
@@ -726,4 +726,41 @@ fn mangled_event_buffers_never_panic() {
 fn every_truncation_of_an_event_buffer_is_refused() {
     let original = encode_events(&expected_all_kinds(), 1);
     assert!((0..original.len()).all(|len| decode_events(&original[..len]).is_err()));
+}
+
+#[test]
+fn a_held_batch_keeps_each_nodes_latest_geometry_once() {
+    let mut batch = BatchWriter::new(1);
+    batch.begin(1);
+    batch.node(1, 1, Kind::Button, Layer::Above, None);
+    for y in 0..5 {
+        batch.frame(1, rect(0., y as f32, 10., 10.));
+        batch.hidden(1, y % 2 == 0);
+        batch.alpha(1, y as f32 / 10.);
+    }
+    let mut expected = BatchWriter::new(1);
+    expected.begin(1);
+    expected.node(1, 1, Kind::Button, Layer::Above, None);
+    expected.frame(1, rect(0., 4., 10., 10.));
+    expected.hidden(1, true);
+    expected.alpha(1, 0.4);
+    assert_eq!(batch.finish().unwrap(), expected.finish().unwrap());
+}
+
+#[test]
+fn a_node_announced_again_takes_the_values_written_after_it() {
+    let mut batch = BatchWriter::new(1);
+    batch.begin(1);
+    batch.frame(1, rect(0., 0., 10., 10.));
+    batch.node(1, 1, Kind::Button, Layer::Above, None);
+    batch.frame(1, rect(0., 5., 10., 10.));
+    assert_eq!(u32_at(batch.finish().unwrap(), 12), 3);
+
+    batch.begin(2);
+    batch.frame(1, rect(0., 7., 10., 10.));
+    assert_eq!(
+        u32_at(batch.finish().unwrap(), 12),
+        1,
+        "a new batch starts over"
+    );
 }

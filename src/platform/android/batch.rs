@@ -96,6 +96,7 @@
     reason = "the realizer adopts the protocol a control at a time"
 )]
 
+use std::collections::HashMap;
 use std::fmt;
 
 use gpui::{Bounds, Hsla, Modifiers, Pixels, Rgba};
@@ -477,6 +478,21 @@ wire_enum! {
     }
 }
 
+/// A `rect` as the wire writes it.
+fn rect_bytes(rect: Bounds<Pixels>) -> [u8; 16] {
+    let values = [
+        finite(f32::from(rect.origin.x)),
+        finite(f32::from(rect.origin.y)),
+        finite(f32::from(rect.size.width)).max(0.),
+        finite(f32::from(rect.size.height)).max(0.),
+    ];
+    let mut bytes = [0; 16];
+    for (chunk, value) in bytes.chunks_exact_mut(4).zip(values) {
+        chunk.copy_from_slice(&value.to_le_bytes());
+    }
+    bytes
+}
+
 /// Packs bits from flag variants.
 pub(crate) fn bits<T: Into<u32>>(flags: impl IntoIterator<Item = T>) -> u32 {
     flags.into_iter().fold(0, |all, flag| all | flag.into())
@@ -527,6 +543,10 @@ pub(crate) struct BatchWriter {
     window: u32,
     ops: u32,
     flags: u16,
+    /// Where this batch already holds a node's `FRAME`, `HIDDEN` or `ALPHA` value. A batch held
+    /// back for several frames (until the render thread draws the first of them) then carries
+    /// each node's latest geometry once instead of once per frame.
+    latest: HashMap<(u64, Op), usize>,
 }
 
 impl BatchWriter {
@@ -536,6 +556,7 @@ impl BatchWriter {
             window,
             ops: 0,
             flags: 0,
+            latest: HashMap::new(),
         };
         writer.begin(0);
         writer
@@ -546,6 +567,7 @@ impl BatchWriter {
         self.buf.clear();
         self.ops = 0;
         self.flags = 0;
+        self.latest.clear();
         self.put_u32(BATCH_MAGIC);
         self.put_u16(PROTOCOL_VERSION);
         self.put_u16(0);
@@ -583,6 +605,9 @@ impl BatchWriter {
         layer: Layer,
         parent: Option<u64>,
     ) {
+        // A node announced again starts from Kotlin's defaults, so values written before it
+        // must not take its later ones.
+        self.forget(id);
         self.op(Op::Node, id);
         self.put_u32(instance);
         self.put_u16(kind as u16);
@@ -595,6 +620,7 @@ impl BatchWriter {
     }
 
     pub(crate) fn remove(&mut self, id: u64) {
+        self.forget(id);
         self.op(Op::Remove, id);
         self.flags |= Flag::Geometry as u16;
     }
@@ -607,24 +633,43 @@ impl BatchWriter {
     }
 
     pub(crate) fn frame(&mut self, id: u64, frame: Bounds<Pixels>) {
-        self.op(Op::Frame, id);
-        self.put_rect(frame);
+        self.latest_value(id, Op::Frame, &rect_bytes(frame));
         self.flags |= Flag::Geometry as u16;
     }
 
     pub(crate) fn hidden(&mut self, id: u64, hidden: bool) {
-        self.op(Op::Hidden, id);
-        self.put_bool(hidden);
+        self.latest_value(id, Op::Hidden, &[u8::from(hidden)]);
         self.flags |= Flag::Geometry as u16;
     }
 
     pub(crate) fn alpha(&mut self, id: u64, alpha: f32) {
-        self.op(Op::Alpha, id);
-        self.put_f32(if alpha.is_nan() {
+        let alpha = if alpha.is_nan() {
             1.
         } else {
             alpha.clamp(0., 1.)
-        });
+        };
+        self.latest_value(id, Op::Alpha, &alpha.to_le_bytes());
+    }
+
+    /// Writes `op` for `id`, or overwrites the value an earlier one in this batch holds: only
+    /// the last value of these ops matters, and none depends on the ops between.
+    fn latest_value(&mut self, id: u64, op: Op, value: &[u8]) {
+        if let Some(&at) = self.latest.get(&(id, op)) {
+            self.buf[at..at + value.len()].copy_from_slice(value);
+            return;
+        }
+        self.op(op, id);
+        self.latest.insert((id, op), self.buf.len());
+        self.buf.extend_from_slice(value);
+    }
+
+    fn forget(&mut self, id: u64) {
+        if self.latest.is_empty() {
+            return;
+        }
+        for op in [Op::Frame, Op::Hidden, Op::Alpha] {
+            self.latest.remove(&(id, op));
+        }
     }
 
     /// Props for `id`; written when the returned writer drops, and only if it wrote any.
@@ -754,10 +799,7 @@ impl BatchWriter {
     }
 
     fn put_rect(&mut self, rect: Bounds<Pixels>) {
-        self.put_f32(finite(f32::from(rect.origin.x)));
-        self.put_f32(finite(f32::from(rect.origin.y)));
-        self.put_f32(finite(f32::from(rect.size.width)).max(0.));
-        self.put_f32(finite(f32::from(rect.size.height)).max(0.));
+        self.buf.extend_from_slice(&rect_bytes(rect));
     }
 
     fn put_str(&mut self, text: &str) {
