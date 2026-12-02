@@ -343,7 +343,12 @@ private fun FormRow(row: ControlNode, index: Int, count: Int, host: ControlHost)
             val trailing: (@Composable () -> Unit)? = when {
                 control != null -> {
                     {
-                        Box(Modifier.size(control.width.dp, control.height.dp)) { NodeContent(control, host) }
+                        // The control's position is where GPUI put it inside the row's content,
+                        // after anything GPUI drew before it, which never shows here: the slot
+                        // holds the control alone.
+                        Box(Modifier.size(control.width.dp, control.height.dp)) {
+                            NodeContent(control, host, atOrigin = true)
+                        }
                     }
                 }
                 activatable -> {

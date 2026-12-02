@@ -134,11 +134,11 @@ private fun Nodes(nodes: List<ControlNode>, host: ControlHost) {
 }
 
 @Composable
-internal fun NodeContent(node: ControlNode, host: ControlHost) {
+internal fun NodeContent(node: ControlNode, host: ControlHost, atOrigin: Boolean = false) {
     if (node.hidden) return
     val order = host.mirrorOrder[node.id]
     val modifier = Modifier
-        .frame(node)
+        .frame(node, atOrigin)
         .graphicsLayer { alpha = node.alpha }
         .then(if (order != null) Modifier.semantics { traversalIndex = order.toFloat() } else Modifier)
     when (node.kind) {
@@ -173,15 +173,20 @@ internal fun NodeContent(node: ControlNode, host: ControlHost) {
 /**
  * Takes the parent's whole area and puts the content at the node's frame: size read while
  * measuring, position and z only while placing, so a node that only moved is placed again
- * without remeasuring or recomposing.
+ * without remeasuring or recomposing. [atOrigin] keeps the size and drops the position, for a
+ * parent that places the node itself.
  */
-private fun Modifier.frame(node: ControlNode): Modifier = layout { measurable, constraints ->
+private fun Modifier.frame(node: ControlNode, atOrigin: Boolean = false): Modifier = layout { measurable, constraints ->
     val width = (node.width * density).roundToInt().coerceAtLeast(0)
     val height = (node.height * density).roundToInt().coerceAtLeast(0)
     val placeable = measurable.measure(Constraints.fixed(width, height))
     val outerWidth = if (constraints.hasBoundedWidth) constraints.maxWidth else width
     val outerHeight = if (constraints.hasBoundedHeight) constraints.maxHeight else height
     layout(outerWidth, outerHeight) {
-        placeable.place((node.x * density).roundToInt(), (node.y * density).roundToInt(), node.z)
+        if (atOrigin) {
+            placeable.place(0, 0, node.z)
+        } else {
+            placeable.place((node.x * density).roundToInt(), (node.y * density).roundToInt(), node.z)
+        }
     }
 }
