@@ -108,6 +108,16 @@ shot() {
   fi
 }
 
+# Waits up to 6 s for the soft keyboard to be shown.
+keyboard_up() {
+  local _
+  for _ in $(seq 1 12); do
+    "${adb[@]}" shell dumpsys input_method | tr -d '\r' | grep -qE 'mInputShown=true|isInputShown=true' && return 0
+    sleep 0.5
+  done
+  return 1
+}
+
 alive() {
   local now
   now=$("${adb[@]}" shell pidof "$package" | tr -d '\r' || true)
@@ -257,7 +267,9 @@ for step in "${steps[@]}"; do
   "${adb[@]}" shell input tap "$x" "$y"
   if [[ $action == type:* ]]; then
     typed=1
-    sleep 1
+    # Text typed before the keyboard is up goes nowhere; a starved emulator can cancel the
+    # first show, so the field is tapped once more if the keyboard has not come up.
+    keyboard_up || { sleep 1; "${adb[@]}" shell input tap "$x" "$y"; keyboard_up || true; }
     "${adb[@]}" shell input text "${action#type:}"
   fi
   if [[ $expect == - ]]; then
