@@ -2,8 +2,10 @@ name: ci
 
 on:
   push:
-    branches: [main, "feat/**", "fix/**"]
+    branches: [main]
+    paths-ignore: ["**/*.md", "docs/**", "LICENSE*"]
   pull_request:
+    paths-ignore: ["**/*.md", "docs/**", "LICENSE*"]
   workflow_dispatch:
 
 permissions:
@@ -223,6 +225,7 @@ jobs:
           name: windows-smoke
           path: shots/
           if-no-files-found: warn
+          retention-days: 14
           retention-days: 14
 
   linux:
