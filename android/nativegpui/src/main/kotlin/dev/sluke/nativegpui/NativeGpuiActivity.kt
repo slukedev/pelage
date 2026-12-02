@@ -95,6 +95,7 @@ open class NativeGpuiActivity : ComponentActivity() {
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, windowInsets ->
             insets = windowInsets
             pushConfig()
+            followAppearance()
             windowInsets
         }
         ViewCompat.setWindowInsetsAnimationCallback(
@@ -141,7 +142,14 @@ open class NativeGpuiActivity : ComponentActivity() {
         super.onResume()
         // Accessibility timeouts and contrast may have changed while another app was in front.
         if (themeStarted) themeFeed.push()
+        followAppearance()
         lifecycle(NativeBridge.RESUMED)
+    }
+
+    /** Focus comes back after a dialog, the shade or a SystemUI restart, any of which can reset the bars. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) followAppearance()
     }
 
     override fun onPause() {
@@ -181,14 +189,18 @@ open class NativeGpuiActivity : ComponentActivity() {
     /**
      * Status and navigation bar icons follow the appearance GPUI draws in: dark icons over a
      * light surface, light icons over a dark one. Read from the activity's own configuration,
-     * which is current inside onConfigurationChanged.
+     * which is current inside onConfigurationChanged. Theme.NativeGpui declares the same per
+     * mode (`windowLightStatusBar`), so a platform reset to the theme's value agrees with this;
+     * it is also asserted again on resume, focus and every insets dispatch.
      */
     private fun followAppearance() {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         val light = !isNight()
-        if (controller.isAppearanceLightStatusBars != light) DebugLog.d(TAG) { "system bars: light icons ${!light}" }
-        controller.isAppearanceLightStatusBars = light
-        controller.isAppearanceLightNavigationBars = light
+        if (controller.isAppearanceLightStatusBars != light || controller.isAppearanceLightNavigationBars != light) {
+            DebugLog.d(TAG) { "system bars: light icons ${!light}" }
+            controller.isAppearanceLightStatusBars = light
+            controller.isAppearanceLightNavigationBars = light
+        }
     }
 
     private fun isNight(): Boolean = ThemeFeed.isNight(resources.configuration)

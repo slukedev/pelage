@@ -3,5 +3,8 @@
     <style name="Theme.NativeGpui" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/ng_surface</item>
         <item name="android:windowSplashScreenBackground">@color/ng_surface</item>
+        <!-- Bar icons for this mode's surface, matching NativeGpuiActivity.followAppearance. -->
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>
