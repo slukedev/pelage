@@ -317,7 +317,9 @@ shot second-launch
 "${adb[@]}" shell input keyevent KEYCODE_BACK
 sleep 3
 # Back on the task's root moves it behind the launcher; bring the app forward again.
-"${adb[@]}" shell am start -W -n "$activity" >/dev/null || true
+# The manifest enforces its intent filter, so the intent names MAIN and LAUNCHER.
+"${adb[@]}" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
+  -n "$activity" >/dev/null || true
 sleep 2
 shot after-second
 ui after-second
