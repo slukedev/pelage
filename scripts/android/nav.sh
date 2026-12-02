@@ -316,7 +316,8 @@ step "activity instances after the second launch: $instances"
 shot second-launch
 "${adb[@]}" shell input keyevent KEYCODE_BACK
 sleep 3
-ours || "${adb[@]}" shell am start -W -n "$activity" >/dev/null || true
+# Back on the task's root moves it behind the launcher; bring the app forward again.
+"${adb[@]}" shell am start -W -n "$activity" >/dev/null || true
 sleep 2
 shot after-second
 ui after-second
