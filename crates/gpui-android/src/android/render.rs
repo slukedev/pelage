@@ -169,7 +169,10 @@ impl RenderThread {
                 if sender.send(Ok(info)).is_err() {
                     return;
                 }
-                run(owned, surface, size, &thread_shared);
+                // A panic here would leave the window frozen and its control batch held for a
+                // frame that never draws, while the app still took input. Abort as every other
+                // callback does.
+                super::guard(|| run(owned, surface, size, &thread_shared));
             })?;
         let (atlas, specs, context) = receiver
             .recv()
