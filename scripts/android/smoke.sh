@@ -61,6 +61,9 @@ finish() {
   local status=$?
   "${adb[@]}" logcat -d -v threadtime >"$log" 2>/dev/null || true
   if (( status != 0 )); then
+    if [[ -n ${stopped_at:-} ]]; then
+      printf 'smoke: stopped at %s\n' "$stopped_at" >&2
+    fi
     printf 'smoke: failed; the last lines from the app and the runtime:\n' >&2
     grep -E "gpui|nativegpui|AndroidRuntime|DEBUG|libc|linker|$package" "$log" | tail -n 80 >&2 || true
     # An ANR's stacks, readable on the emulator's debuggable image once adbd runs as root.
@@ -75,9 +78,11 @@ finish() {
   return "$status"
 }
 trap finish EXIT
-# A command that stops the run under set -e names itself, so no failure is silent.
+# The command that stopped the run under set -e, which finish names, so no failure is silent.
+stopped_at=""
+err=0
 set -E
-trap 'status=$?; printf "smoke: stopped at line %s%s: %s exited %s\n" "$LINENO" "${FUNCNAME[0]:+ in ${FUNCNAME[0]}}" "$BASH_COMMAND" "$status" >&2' ERR
+trap 'err=$?; stopped_at="line $LINENO${FUNCNAME[0]:+ in ${FUNCNAME[0]}}: $BASH_COMMAND exited $err"' ERR
 
 # Whether the top of a capture (status bar over GPUI's surface) is all black: the emulator's
 # SurfaceFlinger sometimes captures without the surface view and the status bar while it is
@@ -140,31 +145,47 @@ ime_idle() {
   [[ $ime == */* ]] && "${adb[@]}" shell dumpsys activity service "$ime" >/dev/null 2>&1 || true
 }
 
-# Scrolls the page until the field just typed into is out of view, keyboard still up, types one
-# more letter, and checks the field reported it (its line is <expect> plus the letter): a field
-# scrolled away keeps focus and its input connection. Scrolls back afterwards.
+# The y the app last reported for step <n>, in pixels; negative once scrolled above the top.
+step_y() {
+  "${adb[@]}" logcat -d -v brief | grep -oE "smoke: step $1 [^ ]+ -?[0-9]+ -?[0-9]+ expect" \
+    | tail -n 1 | awk '{ print $6 }' || true
+}
+
+# Scrolls the page until the field step <n> typed into is above the top, keyboard still up,
+# types one more letter, and checks the field reported it (its line is <expect> plus the
+# letter): a field scrolled away keeps focus and its input connection. Scrolls back after.
 scrolled_type() {
-  local expect=$1 size width height
+  local n=$1 expect=$2 size width height y=""
   size=$("${adb[@]}" shell wm size | tr -d '\r' | sed -n 's/^Physical size: //p')
   width=${size%x*}
   height=${size#*x}
   [[ $width =~ ^[0-9]+$ && $height =~ ^[0-9]+$ ]] || return 0
-  local x=$((width / 2)) from=$((height * 45 / 100)) to=$((height * 12 / 100)) ok=0 _
-  for _ in 1 2; do
-    "${adb[@]}" shell input swipe "$x" "$from" "$x" "$to" 400
-    sleep 1
+  # Slow drags above the keyboard, so the page moves by about their length.
+  local x=$((width / 2)) from=$((height * 45 / 100)) to=$((height * 15 / 100)) ok=0 _
+  for _ in 1 2 3 4; do
+    y=$(step_y "$n")
+    [[ $y =~ ^-?[0-9]+$ ]] && (( y < 0 )) && break
+    "${adb[@]}" shell input swipe "$x" "$from" "$x" "$to" 1000
+    sleep 1.5
   done
+  y=$(step_y "$n")
+  if ! [[ $y =~ ^-?[0-9]+$ ]] || (( y >= 0 )); then
+    printf 'smoke: step %s: the field never scrolled out of view (y %s)\n' "$n" "${y:-unknown}" >&2
+    return 1
+  fi
   ime_idle
   "${adb[@]}" shell input text s
   if logged "${expect}s"; then
-    printf 'smoke: the field kept the keyboard once scrolled out of view\n'
+    printf 'smoke: step %s: the field kept the keyboard once scrolled out of view\n' "$n"
     ok=1
   else
-    printf 'smoke: the field scrolled out of view never logged "%ss"\n' "$expect" >&2
+    printf 'smoke: step %s: the field scrolled out of view never logged "%ss"\n' "$n" "$expect" >&2
   fi
-  for _ in 1 2; do
-    "${adb[@]}" shell input swipe "$x" "$to" "$x" "$from" 400
-    sleep 1
+  for _ in 1 2 3 4 5 6; do
+    y=$(step_y "$n")
+    [[ $y =~ ^-?[0-9]+$ ]] && (( y >= 0 )) && break
+    "${adb[@]}" shell input swipe "$x" "$to" "$x" "$from" 1000
+    sleep 1.5
   done
   (( ok ))
 }
@@ -329,7 +350,7 @@ for step in "${steps[@]}"; do
     sleep 1
   elif logged "$expect"; then
     printf 'smoke: step %s logged "%s"\n' "$n" "$expect"
-    if [[ $action == type:* ]] && ! scrolled_type "$expect"; then
+    if [[ $action == type:* ]] && ! scrolled_type "$n" "$expect"; then
       fail=1
     fi
   else
