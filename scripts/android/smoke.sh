@@ -75,6 +75,9 @@ finish() {
   return "$status"
 }
 trap finish EXIT
+# A command that stops the run under set -e names itself, so no failure is silent.
+set -E
+trap 'status=$?; printf "smoke: stopped at line %s%s: %s exited %s\n" "$LINENO" "${FUNCNAME[0]:+ in ${FUNCNAME[0]}}" "$BASH_COMMAND" "$status" >&2' ERR
 
 # Whether the top of a capture (status bar over GPUI's surface) is all black: the emulator's
 # SurfaceFlinger sometimes captures without the surface view and the status bar while it is
@@ -135,6 +138,35 @@ ime_idle() {
   local ime
   ime=$("${adb[@]}" shell settings get secure default_input_method | tr -d '\r')
   [[ $ime == */* ]] && "${adb[@]}" shell dumpsys activity service "$ime" >/dev/null 2>&1 || true
+}
+
+# Scrolls the page until the field just typed into is out of view, keyboard still up, types one
+# more letter, and checks the field reported it (its line is <expect> plus the letter): a field
+# scrolled away keeps focus and its input connection. Scrolls back afterwards.
+scrolled_type() {
+  local expect=$1 size width height
+  size=$("${adb[@]}" shell wm size | tr -d '\r' | sed -n 's/^Physical size: //p')
+  width=${size%x*}
+  height=${size#*x}
+  [[ $width =~ ^[0-9]+$ && $height =~ ^[0-9]+$ ]] || return 0
+  local x=$((width / 2)) from=$((height * 45 / 100)) to=$((height * 12 / 100)) ok=0 _
+  for _ in 1 2; do
+    "${adb[@]}" shell input swipe "$x" "$from" "$x" "$to" 400
+    sleep 1
+  done
+  ime_idle
+  "${adb[@]}" shell input text s
+  if logged "${expect}s"; then
+    printf 'smoke: the field kept the keyboard once scrolled out of view\n'
+    ok=1
+  else
+    printf 'smoke: the field scrolled out of view never logged "%ss"\n' "$expect" >&2
+  fi
+  for _ in 1 2; do
+    "${adb[@]}" shell input swipe "$x" "$to" "$x" "$from" 400
+    sleep 1
+  done
+  (( ok ))
 }
 
 alive() {
@@ -297,6 +329,9 @@ for step in "${steps[@]}"; do
     sleep 1
   elif logged "$expect"; then
     printf 'smoke: step %s logged "%s"\n' "$n" "$expect"
+    if [[ $action == type:* ]] && ! scrolled_type "$expect"; then
+      fail=1
+    fi
   else
     printf 'smoke: step %s never logged "%s"\n' "$n" "$expect" >&2
     fail=1
