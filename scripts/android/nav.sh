@@ -132,6 +132,35 @@ pushed() {
   return 1
 }
 
+# Whether capture $1 is all black below the status bar, where GPUI draws edge to edge.
+black() {
+  python3 -I -c 'import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+w, h = im.size
+sys.exit(0 if im.crop((0, 200, w, h - 200)).getextrema() == ((0, 0), (0, 0), (0, 0)) else 1)' "$1"
+}
+
+# Waits up to $1 seconds for GPUI's pixels to reach the display. On the emulator the host draws
+# a frame well after the app's present returns, seconds later on a fresh surface while the
+# window's own first frames draw too, and the display stays black until it has.
+on_screen() {
+  local probe=$out/android-nav-probe.png started _
+  python3 -c 'import PIL' 2>/dev/null || return 0
+  started=$(date +%s%N)
+  for _ in $(seq 1 $(( $1 * 2 ))); do
+    "${adb[@]}" exec-out screencap -p >"$probe"
+    if ! black "$probe"; then
+      rm -f "$probe"
+      step "GPUI's pixels on screen after $(( ($(date +%s%N) - started) / 1000000 )) ms"
+      return 0
+    fi
+    sleep 0.5
+  done
+  rm -f "$probe"
+  return 1
+}
+
 tap_label() {
   local at
   at=$(centre "$1" "$2")
@@ -323,11 +352,12 @@ step "activity instances after the second launch: $instances"
 shot second-launch
 "${adb[@]}" shell input keyevent KEYCODE_BACK
 sleep 3
-# Back on the task's root moves it behind the launcher; bring the app forward again.
-# The manifest enforces its intent filter, so the intent names MAIN and LAUNCHER.
+# Back on the task's root takes the app away (on API 36 it finishes the activity); bring the
+# app forward again. The manifest enforces its intent filter, so the intent names MAIN and
+# LAUNCHER.
 "${adb[@]}" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
   -n "$activity" >/dev/null || true
-sleep 2
+on_screen 15 || miss 'GPUI never reached the display after the app came back'
 shot after-second
 ui after-second
 tap_label after-second Inbox && expect 'smoke: nav page inbox'
