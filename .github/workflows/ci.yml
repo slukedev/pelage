@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**", "fix/**"]
     paths-ignore: ["**/*.md", "docs/**", "LICENSE*"]
   pull_request:
     paths-ignore: ["**/*.md", "docs/**", "LICENSE*"]
