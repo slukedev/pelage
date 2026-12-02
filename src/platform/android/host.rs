@@ -200,14 +200,21 @@ fn reported_prop(kind: Kind, channel: u16) -> Option<Prop> {
 
 /// A form row's own value as Kotlin now shows it: a switch row's state, a pop-up row's pick or
 /// an entry row's text, so an app that refuses the change gets it turned back.
-fn form_row_reported(shadow: &mut PropShadow, payload: &Payload<'_>) {
+fn form_row_reported(shadow: &mut PropShadow, payload: &Payload<'_>) -> Option<Prop> {
     match *payload {
         Payload::Bool(on) => {
             shadow.0.insert(Prop::On, Shadow::Bool(on));
+            Some(Prop::On)
         }
-        Payload::Int(index) => shadow.reported_int(Prop::SelectedIndex, index),
-        Payload::Text(text) => shadow.reported_text(Prop::Text, text),
-        _ => {}
+        Payload::Int(index) => {
+            shadow.reported_int(Prop::SelectedIndex, index);
+            Some(Prop::SelectedIndex)
+        }
+        Payload::Text(text) => {
+            shadow.reported_text(Prop::Text, text);
+            Some(Prop::Text)
+        }
+        _ => None,
     }
 }
 
@@ -224,10 +231,37 @@ enum Shadow {
     Hash(u64),
 }
 
+/// The last value written per prop, and the props a reported change holds: Kotlin already shows
+/// the change while the app's handler for it has yet to run, so a frame painted in between
+/// would send the app's older value back over it.
 #[derive(Default)]
-pub(crate) struct PropShadow(HashMap<Prop, Shadow>);
+pub(crate) struct PropShadow(HashMap<Prop, Shadow>, HashMap<Prop, u32>);
+
+/// A prop held by a delivered change until its handler has run ([`Shared::release`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Held {
+    node: u64,
+    prop: Prop,
+}
 
 impl PropShadow {
+    fn hold(&mut self, prop: Prop) {
+        *self.1.entry(prop).or_default() += 1;
+    }
+
+    fn release(&mut self, prop: Prop) {
+        if let Some(count) = self.1.get_mut(&prop) {
+            *count -= 1;
+            if *count == 0 {
+                self.1.remove(&prop);
+            }
+        }
+    }
+
+    fn held(&self, prop: Prop) -> bool {
+        self.1.contains_key(&prop)
+    }
+
     /// Records a value Kotlin now shows on its own, so the app's answer is diffed against it.
     pub(crate) fn reported_int(&mut self, prop: Prop, value: i64) {
         self.0.insert(prop, Shadow::Int(value));
@@ -687,7 +721,7 @@ pub(crate) struct Props<'a> {
 #[allow(dead_code, reason = "controls adopt the prop types one at a time")]
 impl Props<'_> {
     fn changed(&mut self, prop: Prop, value: Shadow) -> bool {
-        if self.shadow.0.get(&prop) == Some(&value) {
+        if self.shadow.held(prop) || self.shadow.0.get(&prop) == Some(&value) {
             return false;
         }
         self.shadow.0.insert(prop, value);
@@ -730,7 +764,8 @@ impl Props<'_> {
     }
 
     pub(crate) fn str(&mut self, prop: Prop, value: &str) -> &mut Self {
-        if self.shadow.0.get(&prop) != Some(&Shadow::Text(value.into())) {
+        if !self.shadow.held(prop) && self.shadow.0.get(&prop) != Some(&Shadow::Text(value.into()))
+        {
             self.shadow.0.insert(prop, Shadow::Text(value.into()));
             self.writer.str(prop, value);
         }
@@ -802,7 +837,9 @@ impl Props<'_> {
     /// generation of the last edit Kotlin reported, so Kotlin drops it while newer typing is in
     /// flight and the app's answer to that typing comes next (design 5.3).
     pub(crate) fn text(&mut self, value: &str) -> &mut Self {
-        if self.shadow.0.get(&Prop::Text) == Some(&Shadow::Text(value.into())) {
+        if self.shadow.held(Prop::Text)
+            || self.shadow.0.get(&Prop::Text) == Some(&Shadow::Text(value.into()))
+        {
             return self;
         }
         let generation = match self.shadow.0.get(&Prop::TextGeneration) {
@@ -852,8 +889,14 @@ impl Shared {
     }
 
     /// Decodes Kotlin's events and hands each live one's handler and value to `run`, which must
-    /// defer it: this runs inside a JNI call. A malformed buffer delivers nothing.
-    pub(crate) fn deliver(&self, bytes: &[u8], run: &mut dyn FnMut(NativeDispatch, Box<dyn Any>)) {
+    /// defer it: this runs inside a JNI call. A malformed buffer delivers nothing. A change Kotlin
+    /// already shows holds its prop, and `run` gets the hold to [`release`](Self::release) once
+    /// the handler has run.
+    pub(crate) fn deliver(
+        &self,
+        bytes: &[u8],
+        run: &mut dyn FnMut(NativeDispatch, Box<dyn Any>, Option<Held>),
+    ) {
         let events = match decode_events(bytes) {
             Ok(events) => events,
             Err(error) => {
@@ -869,33 +912,53 @@ impl Shared {
             return;
         };
         let live: Vec<_> = events.live(|id| tree.instance_of(id)).collect();
-        let routed: Vec<(u64, NativeEvent)> = live
-            .into_iter()
-            .filter_map(|event| {
-                let node = tree.nodes.get_mut(&event.node)?;
-                if let Some(prop) = reported_prop(node.kind, event.channel) {
-                    node.shadow.report(prop, &event.payload);
-                }
-                if node.kind == Kind::FormRow && event.channel == 0 {
-                    form_row_reported(&mut node.shadow, &event.payload);
-                }
-                let tag = node.key ^ u64::from(event.channel);
-                Some((
-                    tag,
-                    NativeEvent {
-                        node: event.node,
-                        channel: event.channel,
-                        payload: EventPayload::from(&event.payload),
-                    },
-                ))
-            })
-            .collect();
-        drop(tree);
-        for (tag, event) in routed {
-            if let Some((read, handler)) = dispatch.route(tag) {
-                run(handler, read(&event));
+        let mut runs = Vec::new();
+        for event in live {
+            let Some(node) = tree.nodes.get_mut(&event.node) else {
+                continue;
+            };
+            let mut reported = reported_prop(node.kind, event.channel);
+            if let Some(prop) = reported {
+                node.shadow.report(prop, &event.payload);
             }
+            if node.kind == Kind::FormRow && event.channel == 0 {
+                reported = form_row_reported(&mut node.shadow, &event.payload);
+            }
+            let tag = node.key ^ u64::from(event.channel);
+            let Some((read, handler)) = dispatch.route(tag) else {
+                continue;
+            };
+            let held = reported.map(|prop| {
+                node.shadow.hold(prop);
+                Held {
+                    node: event.node,
+                    prop,
+                }
+            });
+            let value = read(&NativeEvent {
+                node: event.node,
+                channel: event.channel,
+                payload: EventPayload::from(&event.payload),
+            });
+            runs.push((handler, value, held));
         }
+        drop(tree);
+        for (handler, value, held) in runs {
+            run(handler, value, held);
+        }
+    }
+
+    /// Ends a hold [`deliver`](Self::deliver) took: the change's handler has run, so the next
+    /// frame diffs the app's value against what Kotlin shows again.
+    /// Returns false when the tree is in use, so the caller tries again a turn later.
+    pub(crate) fn release(&self, held: Held) -> bool {
+        let Ok(mut tree) = self.tree.try_borrow_mut() else {
+            return false;
+        };
+        if let Some(node) = tree.nodes.get_mut(&held.node) {
+            node.shadow.release(held.prop);
+        }
+        true
     }
 }
 
@@ -987,9 +1050,25 @@ impl gpui_android::ControlLayer for ControlLayer {
     }
 
     fn deliver(&self, events: &[u8]) {
-        self.shared.deliver(events, &mut |handler, value| {
-            defer(&self.cx, move |window, cx| handler(value, window, cx));
+        self.shared.deliver(events, &mut |handler, value, held| {
+            let shared = self.shared.clone();
+            let async_cx = self.cx.clone();
+            defer(&self.cx, move |window, cx| {
+                handler(value, window, cx);
+                if let Some(held) = held {
+                    release_soon(shared, async_cx, held);
+                }
+            });
         });
+    }
+}
+
+/// Releases `held` now, or a turn later if the tree is in use.
+#[cfg(target_os = "android")]
+fn release_soon(shared: Rc<Shared>, cx: gpui::AsyncWindowContext, held: Held) {
+    if !shared.release(held) {
+        let again = cx.clone();
+        defer(&cx, move |_, _| release_soon(shared, again, held));
     }
 }
 

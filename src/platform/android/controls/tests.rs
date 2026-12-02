@@ -70,10 +70,18 @@ impl Fixture {
             (id, tree.instance_of(id).unwrap())
         };
         let mut out = Vec::new();
+        let mut holds = Vec::new();
         self.shared.deliver(
             &event_bytes(id, instance, channel, event, payload),
-            &mut |_, value| out.push(value),
+            &mut |_, value, held| {
+                out.push(value);
+                holds.extend(held);
+            },
         );
+        // The handler counts as run before the next frame.
+        for held in holds {
+            assert!(self.shared.release(held));
+        }
         out
     }
 }
@@ -531,6 +539,53 @@ fn a_field_sends_its_text_with_the_generation_it_last_saw() {
             &rewritten, None, props
         )),
         [p(Prop::TextGeneration, "5"), p(Prop::Text, "\"HITT\"")]
+    );
+}
+
+#[test]
+fn a_frame_painted_before_the_edit_handler_ran_does_not_send_the_older_text() {
+    let f = fixture();
+    let field = |text: &str| native_text_field("t", text);
+    f.frame(Kind::TextField, |props| {
+        text_field::write(&field("hel"), None, props)
+    });
+    f.host
+        .on_change(1, ValueKind::Text, Some(Rc::new(|_, _, _| {})));
+    let node = f.node(Kind::TextField);
+    f.host.commit();
+    let (id, instance) = {
+        let tree = f.shared.tree.borrow();
+        (node.id(), tree.instance_of(node.id()).unwrap())
+    };
+
+    // Kotlin shows "hell" and reported it; the app's deferred handler has not run yet.
+    let mut holds = Vec::new();
+    f.shared.deliver(
+        &event_bytes(id, instance, 0, EventKind::TextEdit, &text_edit(4, "hell")),
+        &mut |_, _, held| holds.extend(held),
+    );
+    // The app still says "hel": sent tagged 4, Kotlin would take it over "hell" and the next
+    // key would make "helo".
+    assert!(
+        f.frame(Kind::TextField, |props| text_field::write(
+            &field("hel"),
+            None,
+            props
+        ))
+        .is_empty()
+    );
+
+    // The handler ran and took "hell": still nothing to send.
+    for held in holds {
+        assert!(f.shared.release(held));
+    }
+    assert!(
+        f.frame(Kind::TextField, |props| text_field::write(
+            &field("hell"),
+            None,
+            props
+        ))
+        .is_empty()
     );
 }
 

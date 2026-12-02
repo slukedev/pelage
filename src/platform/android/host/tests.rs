@@ -292,13 +292,60 @@ fn a_toggle_reaches_the_handler_and_a_refused_one_is_turned_back() {
     f.end();
 
     let mut values = Vec::new();
+    let mut holds = Vec::new();
     f.shared.deliver(
         &bool_events(&[(switch.0, instance(&f, switch), true)]),
-        &mut |_, value| values.push(*value.downcast::<NativeValue>().unwrap()),
+        &mut |_, value, held| {
+            values.push(*value.downcast::<NativeValue>().unwrap());
+            holds.extend(held);
+        },
     );
     assert_eq!(values, [NativeValue::Bool(true)]);
+    for held in holds {
+        assert!(f.shared.release(held));
+    }
 
     // The app kept it off: Kotlin shows on, so the next frame sends off again.
+    f.switch(42, rect(0., 0., 52., 48.), false);
+    assert_eq!(f.end(), [format!("props {} 12=false", switch.0)]);
+}
+
+#[test]
+fn a_frame_before_the_handler_ran_leaves_the_change_kotlin_shows() {
+    let f = fixture();
+    let switch = f.switch(42, rect(0., 0., 52., 48.), false);
+    f.host
+        .on_change(42, ValueKind::Bool, Some(Rc::new(|_, _, _| {})));
+    f.end();
+
+    let mut holds = Vec::new();
+    f.shared.deliver(
+        &bool_events(&[(switch.0, instance(&f, switch), true)]),
+        &mut |_, _, held| holds.extend(held),
+    );
+    assert_eq!(holds.len(), 1);
+
+    // The deferred handler has not run, so the app still says off: nothing goes back.
+    f.switch(42, rect(0., 0., 52., 48.), false);
+    assert!(f.end().is_empty());
+
+    // Once it ran and took the change, the frame agrees with Kotlin and writes nothing.
+    assert!(f.shared.release(holds[0]));
+    f.switch(42, rect(0., 0., 52., 48.), true);
+    assert!(f.end().is_empty());
+}
+
+#[test]
+fn a_change_without_a_handler_holds_nothing() {
+    let f = fixture();
+    let switch = f.switch(42, rect(0., 0., 52., 48.), false);
+    f.end();
+    let mut holds = Vec::new();
+    f.shared.deliver(
+        &bool_events(&[(switch.0, instance(&f, switch), true)]),
+        &mut |_, _, held| holds.extend(held),
+    );
+    assert!(holds.is_empty());
     f.switch(42, rect(0., 0., 52., 48.), false);
     assert_eq!(f.end(), [format!("props {} 12=false", switch.0)]);
 }
@@ -310,7 +357,7 @@ fn an_accepted_toggle_writes_nothing_back() {
     f.end();
     f.shared.deliver(
         &bool_events(&[(switch.0, instance(&f, switch), true)]),
-        &mut |_, _| {},
+        &mut |_, _, _| {},
     );
     f.switch(42, rect(0., 0., 52., 48.), true);
     assert!(f.end().is_empty());
@@ -327,7 +374,7 @@ fn events_for_rebuilt_or_removed_controls_are_dropped() {
     let mut delivered = 0;
     f.shared.deliver(
         &bool_events(&[(switch.0, stale, true), (9999, 1, true)]),
-        &mut |_, _| delivered += 1,
+        &mut |_, _, _| delivered += 1,
     );
     assert_eq!(delivered, 0);
 }
@@ -342,7 +389,7 @@ fn a_malformed_event_buffer_delivers_nothing() {
     let mut bytes = bool_events(&[(switch.0, instance(&f, switch), true)]);
     bytes.push(0);
     let mut delivered = 0;
-    f.shared.deliver(&bytes, &mut |_, _| delivered += 1);
+    f.shared.deliver(&bytes, &mut |_, _, _| delivered += 1);
     assert_eq!(delivered, 0);
     assert!(f.dispatch.route(42).is_some());
 }
