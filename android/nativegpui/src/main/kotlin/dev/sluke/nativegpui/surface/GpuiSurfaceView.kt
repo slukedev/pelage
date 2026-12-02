@@ -10,6 +10,7 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
@@ -30,6 +31,9 @@ class GpuiSurfaceView(context: Context, private val handle: () -> Long) :
     private var connection: GpuiInputConnection? = null
     private var showWanted = false
     private var lastTouchUp = 0L
+    private var downX = 0f
+    private var downY = 0f
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val inputMethods get() = context.getSystemService(InputMethodManager::class.java)
 
     init {
@@ -52,8 +56,13 @@ class GpuiSurfaceView(context: Context, private val handle: () -> Long) :
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) requestFocus()
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            downX = event.x
+            downY = event.y
+        }
         if (event.actionMasked == MotionEvent.ACTION_UP) {
+            // A tap takes focus from a hosted field; a scroll leaves the field and its keyboard.
+            if (isTap(event.x - downX, event.y - downY, touchSlop)) requestFocus()
             lastTouchUp = event.eventTime
             // A tap may have moved GPUI's caret; the input method hears of it after GPUI runs.
             if (connection != null) post { connection?.reportSelection() }
@@ -170,6 +179,9 @@ class GpuiSurfaceView(context: Context, private val handle: () -> Long) :
     companion object {
         /** What a key types depends on shift and caps lock only; Ctrl and Alt are GPUI's. */
         private const val TYPING_META = KeyEvent.META_SHIFT_MASK or KeyEvent.META_CAPS_LOCK_ON
+
+        /** Whether a touch that moved by (`dx`, `dy`) px stayed within `slop` of its down: a tap. */
+        internal fun isTap(dx: Float, dy: Float, slop: Int): Boolean = dx * dx + dy * dy <= slop.toFloat() * slop
 
         /** A text input focused this soon after a tap was focused by it, so the keyboard shows. */
         private const val TAP_TO_FOCUS_MS = 600L
