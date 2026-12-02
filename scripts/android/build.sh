@@ -51,6 +51,9 @@ trap 'rm -rf "$work"' EXIT
 exports=$work/exports.map
 printf '{\n  global: JNI_OnLoad;\n  local: *;\n};\n' >"$exports"
 
+# An ABI left over from an earlier build would ship another example's library.
+rm -rf "$root/android/sample/build/rust"
+
 readelf=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf
 [[ -x $readelf ]] || readelf=$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -name llvm-readelf -type f | head -n 1)
 
@@ -84,7 +87,6 @@ for abi in "${abis[@]}"; do
 
   libs=$root/android/sample/build/rust/$abi
   mkdir -p "$libs"
-  find "$libs" -maxdepth 1 -name 'lib*.so' -delete
   cp "$built" "$libs/lib$example.so"
 done
 
