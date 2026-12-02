@@ -141,6 +141,33 @@ bright = sum(1 for p in strip.getdata() if p > 180)
 sys.exit(0 if bright > 150 else 1)' "$1"
 }
 
+# Whether the status bar in <png> has dark icons (SystemUI draws them mid grey, about 100) over
+# a light surface: the light mode counterpart of light_icons.
+dark_icons() {
+  python3 -I -c 'import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("L")
+strip = im.crop((0, 0, im.width, max(40, im.height // 30)))
+dark = sum(1 for p in strip.getdata() if p < 140)
+sys.exit(0 if dark > 150 else 1)' "$1"
+}
+
+# Checks that <png> shows <light|dark> status bar icons. SystemUI redraws the bar on its own
+# thread and on a freshly booted emulator can lag the app by seconds, so it captures again for
+# up to ten seconds before failing; the pixel check itself never changes.
+bar_icons() {
+  local png=$1 want=$2 _
+  for _ in $(seq 1 10); do
+    "${want}_icons" "$png" && return 0
+    sleep 1
+    "${adb[@]}" exec-out screencap -p >"$png"
+  done
+  "${want}_icons" "$png" && return 0
+  printf 'smoke: %s shows status bar icons that are not %s\n' "$png" "$want" >&2
+  "${adb[@]}" shell dumpsys window windows 2>/dev/null | grep -iE 'appearance|LIGHT_STATUS' >"${png%.png}-appearance.txt" || true
+  return 1
+}
+
 # The centre of the first view showing exactly <label>, from a UI Automator dump, as "x y".
 find_text() {
   local dump="$out/android-$name-ui.xml"
@@ -173,6 +200,12 @@ printf 'smoke: %s is pid %s\n' "$package" "$pid"
 fail=0
 sleep "$seconds"
 shot "$out/android-$name-light.png" || fail=1
+# The light capture stays as taken for the comparisons below; the icon check retakes a copy.
+cp "$out/android-$name-light.png" "$out/android-$name-light-bars.png"
+if python3 -c 'import PIL' 2>/dev/null && ! bar_icons "$out/android-$name-light-bars.png" dark; then
+  printf 'smoke: in light mode the status bar icons are not dark\n' >&2
+  fail=1
+fi
 
 # At rest nothing should tick: no frames, no timers.
 before=$(ticks)
@@ -308,6 +341,11 @@ if [[ ${SMOKE_FLING:-1} == 1 && $width =~ ^[0-9]+$ && $height =~ ^[0-9]+$ ]]; th
 fi
 
 "${adb[@]}" shell cmd uimode night yes >/dev/null
+# A debuggable app logs this once it has set the bar appearance for the new mode.
+if ! logged 'system bars: settled, night true'; then
+  printf 'smoke: the app never set the bar appearance for dark mode\n' >&2
+  fail=1
+fi
 sleep 3
 shot "$out/android-$name-dark.png" || fail=1
 
@@ -315,7 +353,7 @@ if cmp -s "$out/android-$name-light.png" "$out/android-$name-dark.png"; then
   printf 'smoke: light and dark screenshots are identical\n' >&2
   fail=1
 fi
-if python3 -c 'import PIL' 2>/dev/null && ! light_icons "$out/android-$name-dark.png"; then
+if python3 -c 'import PIL' 2>/dev/null && ! bar_icons "$out/android-$name-dark.png" light; then
   printf 'smoke: after switching to dark mode the status bar icons stayed dark\n' >&2
   fail=1
 fi
@@ -327,6 +365,11 @@ launch
 pid=$("${adb[@]}" shell pidof "$package" | tr -d '\r' || true)
 sleep "$seconds"
 shot "$out/android-$name-dark-launch.png" || fail=1
+cp "$out/android-$name-dark-launch.png" "$out/android-$name-dark-launch-bars.png"
+if python3 -c 'import PIL' 2>/dev/null && ! bar_icons "$out/android-$name-dark-launch-bars.png" light; then
+  printf 'smoke: launched in dark mode, the status bar icons are not light\n' >&2
+  fail=1
+fi
 
 "${adb[@]}" logcat -d -v threadtime >"$log"
 if ! alive; then

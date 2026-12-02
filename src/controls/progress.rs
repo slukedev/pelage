@@ -120,9 +120,10 @@ impl NativeLevel {
         self
     }
 
+    /// Inclusive; 0 to 5 by default. Bounds given the wrong way round are swapped, and a NaN
+    /// bound keeps that end's default.
     pub fn range(mut self, min: f64, max: f64) -> Self {
-        self.min = min;
-        self.max = max;
+        (self.min, self.max) = super::small::ordered_range(min, max, (0., 5.));
         self
     }
 
@@ -170,5 +171,13 @@ mod tests {
         assert_eq!(done(f32::NAN), Some(0.));
         assert_eq!(done(f32::INFINITY), Some(1.));
         assert_eq!(native_spinner("s").done(), None);
+    }
+
+    #[test]
+    fn an_inverted_level_range_is_swapped() {
+        let level = native_level("l", 1.).range(4., -2.);
+        assert_eq!((level.min, level.max), (-2., 4.));
+        let level = native_level("l", 1.).range(f64::NAN, 3.);
+        assert_eq!((level.min, level.max), (0., 3.));
     }
 }

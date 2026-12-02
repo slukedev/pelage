@@ -73,7 +73,7 @@ for abi in "${abis[@]}"; do
   [[ -f $built ]] || { printf 'build: no %s\n' "$built" >&2; exit 1; }
 
   # Android 15 devices with 16 KB pages, and Play, need every LOAD segment 16 KB aligned.
-  if "$readelf" -lW "$built" | awk '$1 == "LOAD" { print $NF }' | grep -qv '^0x4000$'; then
+  if ! "$readelf" -lW "$built" | awk '$1 == "LOAD" { print $NF }' | "$here/align16k.sh"; then
     printf 'build: %s has a LOAD segment not aligned to 16 KB\n' "$built" >&2
     exit 1
   fi

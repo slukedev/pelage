@@ -16,6 +16,8 @@ pub(crate) mod dialogs;
 pub(crate) mod feedback;
 pub(crate) mod haptics;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod measure_cache;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) mod rules;
 // Off Android only its tests use it.
 #[cfg_attr(not(target_os = "android"), allow(dead_code, unused_imports))]

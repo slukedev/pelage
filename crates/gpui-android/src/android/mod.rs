@@ -28,11 +28,7 @@ pub(crate) fn guard<R>(body: impl FnOnce() -> R) -> R {
     match catch_unwind(AssertUnwindSafe(body)) {
         Ok(value) => value,
         Err(payload) => {
-            let message = payload
-                .downcast_ref::<&str>()
-                .copied()
-                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-                .unwrap_or("non-string payload");
+            let message = crate::panic_text::logged(payload.as_ref());
             log::error!("panic in an Android callback: {message}; aborting");
             std::process::abort()
         }

@@ -40,9 +40,10 @@ impl NativeSlider {
         self
     }
 
+    /// Inclusive; 0 to 1 by default. Bounds given the wrong way round are swapped, and a NaN
+    /// bound keeps that end's default.
     pub fn range(mut self, min: f64, max: f64) -> Self {
-        self.min = min;
-        self.max = max;
+        (self.min, self.max) = super::small::ordered_range(min, max, (0., 1.));
         self
     }
 

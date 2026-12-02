@@ -48,13 +48,10 @@ pub unsafe fn on_load(vm: *mut jni::sys::JavaVM, launch: fn(&mut App)) -> jint {
                 .with_max_level(log::LevelFilter::Info)
                 .with_tag("gpui"),
         );
+        // A panic message can quote user text, even a secure field's; release builds log only
+        // where it panicked.
         std::panic::set_hook(Box::new(|info| {
-            let message = info
-                .payload()
-                .downcast_ref::<&str>()
-                .copied()
-                .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
-                .unwrap_or("non-string payload");
+            let message = crate::panic_text::logged(info.payload());
             match info.location() {
                 Some(at) => log::error!("panicked at {}:{}: {message}", at.file(), at.line()),
                 None => log::error!("panicked: {message}"),

@@ -17,6 +17,8 @@ data class SystemLook(
     val bodySizeDp: Float,
     val interactiveTimeoutMs: Int,
     val contentTimeoutMs: Int,
+    /** [ThemeFeed.textKey]: changes whenever text measures differently. */
+    val textKey: Int = 0,
 )
 
 /**
@@ -44,6 +46,7 @@ class ThemeWriter {
         buffer.putFloat(look.bodySizeDp)
         buffer.putInt(look.interactiveTimeoutMs)
         buffer.putInt(look.contentTimeoutMs)
+        buffer.putInt(look.textKey)
         val colors = roles(scheme)
         buffer.putInt(colors.size)
         for (color in colors) buffer.putInt(color.toArgb())
@@ -104,8 +107,8 @@ class ThemeWriter {
 
     companion object {
         const val MAGIC = 0x3154474e // "NGT1", little endian
-        const val VERSION = 1
-        const val HEADER_WORDS = 10
+        const val VERSION = 2
+        const val HEADER_WORDS = 11
         const val ROLES = 48
         const val DARK = 1
         const val HIGH_CONTRAST = 2

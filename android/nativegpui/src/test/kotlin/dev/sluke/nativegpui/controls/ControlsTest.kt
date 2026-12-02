@@ -151,6 +151,16 @@ class ControlsTest {
     }
 
     @Test
+    fun anInvertedOrNanRangeNeverThrows() {
+        assertEquals(-3.0 to 5.0, Ranges.ordered(5.0..-3.0, 0.0, 1.0))
+        assertEquals(0.0 to 4.0, Ranges.ordered(Double.NaN..4.0, 0.0, 1.0))
+        assertEquals(0.0 to 5.0, Ranges.ordered(null, 0.0, 5.0))
+        assertEquals(5.0, Ranges.clamp(9.0, 0.0, 5.0))
+        assertEquals(5.0, Ranges.clamp(1.0, 5.0, -3.0))
+        assertEquals(0.0, Ranges.clamp(Double.NaN, 0.0, 5.0))
+    }
+
+    @Test
     fun ratingsFillByHalfStarsAndMetersColourByThreshold() {
         assertEquals(5, Levels.stars(0.0, 5.0))
         assertEquals(listOf("star-fill", "star-fill", "star-fill", "star_half", "star"), (0 until 5).map { Levels.star(3.5, 0.0, it) })
@@ -189,6 +199,23 @@ class ControlsTest {
         assertEquals(date, Dates.fromPickerMillis(Dates.pickerMillis(date)))
         val seconds = Dates.seconds(date, LocalTime.of(23, 30), zone)
         assertEquals(date.atTime(23, 30), Dates.local(seconds, zone))
+    }
+
+    @Test
+    fun datesOutsideMaterialsDefaultYearsStaySelectable() {
+        assertEquals(1899..2100, Dates.pickerYears(1899))
+        assertEquals(1900..2304, Dates.pickerYears(2304))
+        assertEquals(1900..2100, Dates.pickerYears(2026))
+    }
+
+    @Test
+    fun anExtremeDateIsClampedInsteadOfOverflowing() {
+        val zone = ZoneId.of("Pacific/Kiritimati")
+        for (seconds in listOf(-1e20, 1e20, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY, Double.NaN)) {
+            val shown = Dates.local(seconds, zone)
+            assertTrue(shown.year in 1..9999, "$seconds shows ${shown.year}")
+            Dates.pickerMillis(shown.toLocalDate())
+        }
     }
 
     @Test

@@ -47,7 +47,7 @@ object Metrics {
     private const val TOUCH_TARGET = 48f
 
     private val typography = Typography()
-    private var measurer: Triple<Float, Float, TextMeasurer>? = null
+    private var measurer: Pair<List<Any>, TextMeasurer>? = null
 
     fun measure(kind: Int, props: ByteBuffer?): Long =
         when (kind) {
@@ -114,11 +114,12 @@ object Metrics {
             ceil(measurer.measure("Ag", style, maxLines = 1).size.height / density.density)
     }
 
+    /** The font resolver applies the context's bold text adjustment, so that keys it too. */
     private fun measurerFor(context: Context, density: Density): TextMeasurer {
-        val held = measurer
-        if (held != null && held.first == density.density && held.second == density.fontScale) return held.third
+        val key = listOf(density.density, density.fontScale, context.resources.configuration.fontWeightAdjustment)
+        measurer?.let { (heldKey, held) -> if (heldKey == key) return held }
         val made = TextMeasurer(createFontFamilyResolver(context), density, LayoutDirection.Ltr, cacheSize = 32)
-        measurer = Triple(density.density, density.fontScale, made)
+        measurer = key to made
         return made
     }
 

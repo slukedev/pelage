@@ -15,10 +15,12 @@ mod config;
 mod handles;
 mod ime;
 mod keys;
+mod panic_text;
 mod queue;
 mod touch;
 mod url;
 
+#[cfg(target_os = "android")]
 pub use url::{DEFAULT_SCHEMES, allowed_scheme};
 
 #[cfg(target_os = "android")]

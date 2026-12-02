@@ -6,6 +6,14 @@ use crate::core::value::{NativeHandler, number_handler};
 
 pub(crate) type Handler<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
 
+/// `min..=max` with a NaN bound replaced by `fallback`'s and inverted bounds swapped, so no
+/// platform control is handed a range it rejects (Kotlin's `coerceIn` throws on one).
+pub(crate) fn ordered_range(min: f64, max: f64, fallback: (f64, f64)) -> (f64, f64) {
+    let min = if min.is_nan() { fallback.0 } else { min };
+    let max = if max.is_nan() { fallback.1 } else { max };
+    if min <= max { (min, max) } else { (max, min) }
+}
+
 pub fn native_stepper(id: impl Into<ElementId>, value: f64) -> NativeStepper {
     NativeStepper {
         id: id.into(),
@@ -42,10 +50,10 @@ impl NativeStepper {
         self
     }
 
-    /// Inclusive; unbounded by default.
+    /// Inclusive; unbounded by default. Bounds given the wrong way round are swapped, and a NaN
+    /// bound leaves that end unbounded.
     pub fn range(mut self, min: f64, max: f64) -> Self {
-        self.min = min;
-        self.max = max;
+        (self.min, self.max) = ordered_range(min, max, (f64::MIN, f64::MAX));
         self
     }
 
@@ -274,5 +282,28 @@ impl NativePathControl {
     pub fn on_click(mut self, handler: impl Fn(&String, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(handler));
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_inverted_stepper_range_is_swapped() {
+        let stepper = native_stepper("s", 0.).range(5., -3.);
+        assert_eq!((stepper.min, stepper.max), (-3., 5.));
+    }
+
+    #[test]
+    fn a_nan_stepper_bound_leaves_that_end_unbounded() {
+        let stepper = native_stepper("s", 0.).range(f64::NAN, 4.);
+        assert_eq!((stepper.min, stepper.max), (f64::MIN, 4.));
+    }
+
+    #[test]
+    fn an_ordered_range_is_kept() {
+        assert_eq!(ordered_range(1., 2., (0., 0.)), (1., 2.));
+        assert_eq!(ordered_range(2., 2., (0., 0.)), (2., 2.));
     }
 }

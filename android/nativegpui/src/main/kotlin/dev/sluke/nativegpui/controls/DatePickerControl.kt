@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DisplayMode
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -61,8 +62,19 @@ internal object DateKind {
 
 /** Seconds since the epoch in the device's zone, kept pure for tests. */
 internal object Dates {
+    /** Years 1 to 9999 with a day to spare for any zone, so every date formats and round trips. */
+    private val MIN_MILLIS = LocalDate.of(1, 1, 2).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    private val MAX_MILLIS = LocalDate.of(9999, 12, 30).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+
     fun local(seconds: Double, zone: ZoneId): java.time.LocalDateTime =
-        Instant.ofEpochMilli((seconds * 1000).toLong()).atZone(zone).toLocalDateTime()
+        Instant.ofEpochMilli((seconds * 1000).toLong().coerceIn(MIN_MILLIS, MAX_MILLIS)).atZone(zone).toLocalDateTime()
+
+    /**
+     * The years Material's picker offers: its default 1900 to 2100, widened to hold [year]. Its
+     * state drops a selection outside them, so a date in 1899 would show as none picked.
+     */
+    fun pickerYears(year: Int): IntRange =
+        minOf(year, DatePickerDefaults.YearRange.first)..maxOf(year, DatePickerDefaults.YearRange.last)
 
     fun seconds(date: LocalDate, time: LocalTime, zone: ZoneId): Double =
         date.atTime(time).atZone(zone).toInstant().toEpochMilli() / 1000.0
@@ -106,7 +118,10 @@ internal fun DatePickerControl(node: ControlNode, host: ControlHost, modifier: M
         host.sendNumber(node, next)
     }
     if (node.int(Prop.STYLE, DateKind.COMPACT) == DateKind.GRAPHICAL) {
-        val state = rememberDatePickerState(initialSelectedDateMillis = Dates.pickerMillis(shown.toLocalDate()))
+        val state = rememberDatePickerState(
+            initialSelectedDateMillis = Dates.pickerMillis(shown.toLocalDate()),
+            yearRange = Dates.pickerYears(shown.year),
+        )
         LaunchedEffect(state.selectedDateMillis) {
             val millis = state.selectedDateMillis ?: return@LaunchedEffect
             val date = Dates.fromPickerMillis(millis)
@@ -142,6 +157,7 @@ internal fun DatePickerControl(node: ControlNode, host: ControlHost, modifier: M
         1 -> {
             val state = rememberDatePickerState(
                 initialSelectedDateMillis = Dates.pickerMillis(shown.toLocalDate()),
+                yearRange = Dates.pickerYears(shown.year),
                 initialDisplayMode = DisplayMode.Picker,
             )
             DatePickerDialog(

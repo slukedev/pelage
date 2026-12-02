@@ -30,6 +30,7 @@ import dev.sluke.nativegpui.bridge.BatchMenuEntry
 import dev.sluke.nativegpui.bridge.ConfigWriter
 import dev.sluke.nativegpui.bridge.Prop
 import dev.sluke.nativegpui.bridge.NativeBridge
+import dev.sluke.nativegpui.bridge.PasteText
 import dev.sluke.nativegpui.feedback.FeedbackMetrics
 import dev.sluke.nativegpui.host.ControlHost
 import dev.sluke.nativegpui.host.ControlLayer
@@ -74,6 +75,7 @@ open class NativeGpuiActivity : ComponentActivity() {
         // back to the old appearance after every runtime switch.
         WindowCompat.enableEdgeToEdge(window)
         window.isNavigationBarContrastEnforced = false
+        DebugLog.enabled = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         applyDebugEnvironment()
         if (!loadLibrary()) {
             finish()
@@ -106,6 +108,7 @@ open class NativeGpuiActivity : ComponentActivity() {
         ViewCompat.setOnApplyWindowInsetsListener(frame) { _, windowInsets ->
             insets = windowInsets
             pushConfig()
+            followAppearance()
             windowInsets
         }
         ViewCompat.setWindowInsetsAnimationCallback(
@@ -135,7 +138,10 @@ open class NativeGpuiActivity : ComponentActivity() {
         followAppearance()
         // The framework re-applies the theme's bar appearance while it dispatches this change
         // to the view tree, after this callback: set it again once that is done.
-        window.decorView.post(::followAppearance)
+        window.decorView.post {
+            followAppearance()
+            DebugLog.d(TAG) { "system bars: settled, night ${isNight()}" }
+        }
         pushConfig()
         themeFeed.push()
     }
@@ -149,7 +155,14 @@ open class NativeGpuiActivity : ComponentActivity() {
         super.onResume()
         // Accessibility timeouts and contrast may have changed while another app was in front.
         if (themeStarted) themeFeed.push()
+        followAppearance()
         lifecycle(NativeBridge.RESUMED)
+    }
+
+    /** Focus comes back after a dialog, the shade or a SystemUI restart, any of which can reset the bars. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) followAppearance()
     }
 
     override fun onPause() {
@@ -189,14 +202,18 @@ open class NativeGpuiActivity : ComponentActivity() {
     /**
      * Status and navigation bar icons follow the appearance GPUI draws in: dark icons over a
      * light surface, light icons over a dark one. Read from the activity's own configuration,
-     * which is current inside onConfigurationChanged.
+     * which is current inside onConfigurationChanged. Theme.NativeGpui declares the same per
+     * mode (`windowLightStatusBar`), so a platform reset to the theme's value agrees with this;
+     * it is also asserted again on resume, focus and every insets dispatch.
      */
     private fun followAppearance() {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         val light = !isNight()
-        if (controller.isAppearanceLightStatusBars != light) Log.d(TAG, "system bars: light icons ${!light}")
-        controller.isAppearanceLightStatusBars = light
-        controller.isAppearanceLightNavigationBars = light
+        if (controller.isAppearanceLightStatusBars != light || controller.isAppearanceLightNavigationBars != light) {
+            DebugLog.d(TAG) { "system bars: light icons ${!light}" }
+            controller.isAppearanceLightStatusBars = light
+            controller.isAppearanceLightNavigationBars = light
+        }
     }
 
     private fun isNight(): Boolean = ThemeFeed.isNight(resources.configuration)
@@ -343,7 +360,7 @@ open class NativeGpuiActivity : ComponentActivity() {
         val clipboard = getSystemService(ClipboardManager::class.java) ?: return null
         val clip = clipboard.primaryClip ?: return null
         if (clip.itemCount == 0) return null
-        return clip.getItemAt(0).coerceToText(this)?.toString()
+        return PasteText.of(clip.getItemAt(0).text)
     }
 
     @Keep

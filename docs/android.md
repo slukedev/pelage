@@ -157,7 +157,7 @@ uploads the captures and logs as `android-smoke`.
 | Only the launcher activity is exported | Nothing else can be started from outside: no services, receivers or providers |
 | `intentMatchingFlags="enforceIntentFilter"` | Android 16's safer intents: an intent reaches the activity only if it matches its filter |
 | `enableOnBackInvokedCallback="true"` | Predictive back. The app's back callback is enabled only while GPUI has a back handler, so otherwise the system's back-to-home preview plays |
-| `allowBackup="false"` in the sample | The app's choice; the sample backs nothing up |
+| `allowBackup="false"` and `dataExtractionRules` in the sample | Nothing the sample stores leaves the device: `allowBackup="false"` alone stops cloud backup only, and from Android 12 a device-to-device transfer still copies app data, so `res/xml/data_extraction_rules.xml` excludes every domain, credential and device protected, from both. Backup is the app's choice; copy the rules, or include what you want backed up. Not covered: files the user picks through the Storage Access Framework (theirs, not the app's), and a debuggable build, whose data `adb shell run-as` reads anyway |
 | No storage permission | Files come through the Storage Access Framework only, one grant per pick |
 | `NG_*` launch extras in debuggable builds only | A release build takes nothing from its launch intent |
 

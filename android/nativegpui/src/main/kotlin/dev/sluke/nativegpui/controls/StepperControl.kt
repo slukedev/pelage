@@ -54,10 +54,8 @@ internal object Stepping {
  */
 @Composable
 internal fun StepperControl(node: ControlNode, host: ControlHost, modifier: Modifier) {
-    val range = node.doubleRange(Prop.RANGE)
-    val min = range?.start ?: -Double.MAX_VALUE
-    val max = range?.endInclusive ?: Double.MAX_VALUE
-    val value = node.double(Prop.VALUE, 0.0)
+    val (min, max) = node.orderedRange(Prop.RANGE, -Double.MAX_VALUE, Double.MAX_VALUE)
+    val value = Ranges.clamp(node.double(Prop.VALUE, 0.0), min, max)
     val increment = node.double(Prop.INCREMENT, 1.0)
     val wraps = node.bool(Prop.WRAPS, false)
     val repeats = node.bool(Prop.AUTOREPEAT, true)
@@ -78,7 +76,7 @@ internal fun StepperControl(node: ControlNode, host: ControlHost, modifier: Modi
             if (label != null) contentDescription = label
             progressBarRangeInfo = ProgressBarRangeInfo(value.toFloat(), min.toFloat()..max.toFloat())
             setProgress { target ->
-                val next = target.toDouble().coerceIn(min, max)
+                val next = Ranges.clamp(target.toDouble(), min, max)
                 node.props[Prop.VALUE] = next
                 host.sendNumber(node, next)
                 true
