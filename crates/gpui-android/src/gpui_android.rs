@@ -17,6 +17,7 @@ mod ime;
 mod keys;
 mod panic_text;
 mod queue;
+mod report;
 mod touch;
 mod url;
 

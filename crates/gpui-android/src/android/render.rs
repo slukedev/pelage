@@ -13,6 +13,7 @@
 //! atlas, whose state is behind a mutex and whose uploads this thread flushes before drawing.
 
 use super::host::Surface;
+use crate::report::Report;
 use gpui::{DevicePixels, GpuSpecs, Scene, Size};
 use gpui_wgpu::{GpuContext, WgpuAtlas, WgpuContext, WgpuRenderer};
 use parking_lot::{Condvar, Mutex};
@@ -99,17 +100,6 @@ struct Slot {
     /// The newest frame drawn or dropped.
     done: u64,
     report: Report,
-}
-
-/// What the render thread learned since the UI thread last asked.
-#[derive(Default, Clone, Copy)]
-pub(crate) struct Report {
-    /// Frames the swapchain did not take, in a row.
-    pub(crate) unpresented: u32,
-    /// The renderer wants a full redraw (its atlas or surface was remade).
-    pub(crate) needs_redraw: bool,
-    /// The slowest present since the last report.
-    pub(crate) slowest: Duration,
 }
 
 struct Shared {
@@ -253,12 +243,11 @@ impl RenderThread {
 
     /// Whether the last report asks for another frame.
     pub(crate) fn wants_frame(&self) -> bool {
-        let slot = self.shared.slot.lock();
-        slot.report.needs_redraw || slot.report.unpresented > 0
+        self.shared.slot.lock().report.wants_frame()
     }
 
     pub(crate) fn take_report(&self) -> Report {
-        std::mem::take(&mut self.shared.slot.lock().report)
+        self.shared.slot.lock().report.take()
     }
 
     /// Configures the renderer on a new surface. Waits until the thread has.
@@ -384,9 +373,9 @@ fn run(mut owned: Owned, surface: Surface, mut size: (i32, i32), shared: &Shared
             continue;
         };
         drop(slot);
-        let mut report = Report::default();
+        let mut needs_redraw = false;
         if owned.renderer.device_lost() {
-            recover(&mut owned, surface.as_ref(), &mut report);
+            needs_redraw = recover(&mut owned, surface.as_ref());
         }
         if frame.size != size {
             size = frame.size;
@@ -406,18 +395,11 @@ fn run(mut owned: Owned, surface: Surface, mut size: (i32, i32), shared: &Shared
         if took >= SLOW_PRESENT {
             log::info!("slow present: {} ms on the render thread", took.as_millis());
         }
-        report.needs_redraw |= owned.renderer.needs_redraw();
+        needs_redraw |= owned.renderer.needs_redraw();
         let mut slot = shared.slot.lock();
         slot.done = slot.done.max(frame.seq);
         recycle(&mut slot.spare, frame.scene);
-        let merged = &mut slot.report;
-        merged.unpresented = if presented {
-            0
-        } else {
-            merged.unpresented.saturating_add(1)
-        };
-        merged.needs_redraw |= report.needs_redraw;
-        merged.slowest = merged.slowest.max(took);
+        slot.report.drew(presented, needs_redraw, took);
         drop(slot);
         (shared.wake)();
     }
@@ -437,16 +419,14 @@ fn replace(owned: &mut Owned, surface: &Surface, size: (i32, i32)) -> anyhow::Re
     )
 }
 
-fn recover(owned: &mut Owned, surface: Option<&Surface>, report: &mut Report) {
+/// Whether a frame should follow: always, as a recovered renderer draws everything again and
+/// one not yet recovered tries again on the next frame.
+fn recover(owned: &mut Owned, surface: Option<&Surface>) -> bool {
     let Some(surface) = surface else {
-        return;
+        return false;
     };
-    match owned.renderer.recover(surface) {
-        Ok(()) => report.needs_redraw = true,
-        Err(error) => {
-            // Asks for another frame, which tries again.
-            report.needs_redraw = true;
-            log::error!("GPU device lost and not recovered yet: {error:#}");
-        }
+    if let Err(error) = owned.renderer.recover(surface) {
+        log::error!("GPU device lost and not recovered yet: {error:#}");
     }
+    true
 }

@@ -41,9 +41,6 @@ const ANIMATING_STREAK: u32 = 2;
 /// A UI-thread frame this long drops several refreshes at any rate; it is logged.
 const SLOW_FRAME: Duration = Duration::from_millis(100);
 
-/// Redraws in a row after the swapchain refused a frame, before waiting for the next change.
-const MAX_REDRAWS: u32 = 4;
-
 #[derive(Default)]
 struct Callbacks {
     request_frame: Option<Box<dyn FnMut(RequestFrameOptions)>>,
@@ -102,8 +99,6 @@ pub(crate) struct WindowState {
     frame_requested: Cell<bool>,
     presented: Cell<bool>,
     presented_streak: Cell<u32>,
-    /// Frames in a row whose drawing the swapchain refused (out of date, suboptimal, timed out).
-    unpresented: Cell<u32>,
     force_render: Cell<bool>,
     /// How many GPUI callbacks this window is inside of. JNI entries that arrive while GPUI is
     /// on the stack (Kotlin calling back during a Rust-initiated call) are dropped or deferred
@@ -210,16 +205,15 @@ impl WindowState {
         }
         self.renderer.borrow_mut().check_stalled();
         let report = self.renderer.borrow().take_report();
-        self.unpresented.set(report.unpresented);
-        if report.unpresented > 0 {
-            log::info!(
-                "the swapchain did not take a frame ({} in a row); redrawing",
-                report.unpresented
-            );
-        }
         // A frame the swapchain did not take (out of date, suboptimal, timed out) left the old
         // buffer, or none, on screen: draw it again, a few times at most.
-        if report.needs_redraw || (1..=MAX_REDRAWS).contains(&report.unpresented) {
+        if report.forces_redraw() {
+            if report.unpresented > 0 {
+                log::info!(
+                    "the swapchain did not take a frame ({} in a row); redrawing",
+                    report.unpresented
+                );
+            }
             self.force_render.set(true);
         }
         let Some(mut callback) = self.callbacks.borrow_mut().request_frame.take() else {
@@ -607,7 +601,6 @@ impl AndroidWindow {
             frame_requested: Cell::new(false),
             presented: Cell::new(false),
             presented_streak: Cell::new(0),
-            unpresented: Cell::new(0),
             force_render: Cell::new(true),
             gpui_depth: Cell::new(0),
             input: Default::default(),
