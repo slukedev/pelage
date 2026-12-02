@@ -176,24 +176,23 @@ impl PlatformState {
         if width <= 0 || height <= 0 {
             return;
         }
-        let key = surface.0.ptr().as_ptr() as usize;
         let (sender, receiver) = oneshot::channel::<()>();
-        self.prewarm.borrow_mut().start(
+        let started = self.prewarm.borrow_mut().start(
             &surface,
             super::window::surface_config(width, height),
             move || {
                 let _ = sender.send(());
             },
         );
-        if !self.prewarm.borrow().is_running() {
+        let Some(run) = started else {
             return;
-        }
+        };
         let weak = Rc::downgrade(self);
         self.foreground_executor
             .spawn(async move {
                 let _ = receiver.await;
                 if let Some(state) = weak.upgrade() {
-                    state.prewarm.borrow_mut().finish_on(key);
+                    state.prewarm.borrow_mut().finish_run(run);
                     state.try_launch();
                 }
             })

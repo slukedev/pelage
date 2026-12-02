@@ -863,6 +863,9 @@ extern "system" fn native_release<'local>(
             return;
         };
         if let Some(state) = platform_state() {
+            if let Some(surface) = host.surface.borrow().as_ref() {
+                state.surface_lost(surface.0.ptr().as_ptr() as usize);
+            }
             state.detach_host(&host);
         }
         host.surface.borrow_mut().take();

@@ -7,6 +7,7 @@
 use super::{host::Surface, render::Owned};
 use gpui_wgpu::{WgpuContext, WgpuSurfaceConfig};
 use std::{
+    sync::atomic::{AtomicU64, Ordering},
     thread::JoinHandle,
     time::{Duration, Instant},
 };
@@ -33,6 +34,9 @@ pub(crate) enum Prewarm {
     Idle,
     Running {
         surface: usize,
+        /// Which start this is. A surface's address can be reused by the next one, so the
+        /// worker's wake names its run by this, never by the address.
+        run: u64,
         thread: JoinHandle<Handoff>,
     },
     Ready(Box<Prewarmed>),
@@ -45,17 +49,20 @@ impl Prewarm {
         matches!(self, Self::Running { .. })
     }
 
-    /// Starts the worker on `surface`. `done` runs on the worker when it finishes; it must only
-    /// wake the UI thread, which then calls [`Prewarm::finish`].
+    /// Starts the worker on `surface` and returns its run, or `None` when none started. `done`
+    /// runs on the worker when it finishes; it must only wake the UI thread, which then calls
+    /// [`Prewarm::finish_run`] with the run.
     pub(crate) fn start(
         &mut self,
         surface: &Surface,
         config: WgpuSurfaceConfig,
         done: impl FnOnce() + Send + 'static,
-    ) {
+    ) -> Option<u64> {
         if !matches!(self, Self::Idle) {
-            return;
+            return None;
         }
+        static RUNS: AtomicU64 = AtomicU64::new(1);
+        let run = RUNS.fetch_add(1, Ordering::Relaxed);
         let key = surface.0.ptr().as_ptr() as usize;
         let surface = surface.clone();
         let size = (config.size.width.0, config.size.height.0);
@@ -76,6 +83,7 @@ impl Prewarm {
         *self = match spawned {
             Ok(thread) => Self::Running {
                 surface: key,
+                run,
                 thread,
             },
             Err(error) => {
@@ -83,6 +91,7 @@ impl Prewarm {
                 Self::Failed
             }
         };
+        self.is_running().then_some(run)
     }
 
     /// Collects the worker's result. Blocks only if the worker is still running, which happens
@@ -123,19 +132,19 @@ impl Prewarm {
         }
     }
 
-    /// Collects the result of the worker started on `surface`, which has signalled it is done
-    /// and is only returning. A worker [`Prewarm::surface_lost`] let go may still signal; this
-    /// leaves its successor on another surface alone.
-    pub(crate) fn finish_on(&mut self, surface: usize) {
-        if matches!(self, Self::Running { surface: on, .. } if *on == surface) {
+    /// Collects the result of `run`, whose worker has signalled it is done and is only
+    /// returning. A wake from a run [`Prewarm::surface_lost`] already collected leaves its
+    /// successor alone, even one on a surface at the same address.
+    pub(crate) fn finish_run(&mut self, run: u64) {
+        if matches!(self, Self::Running { run: on, .. } if *on == run) {
             self.finish();
         }
     }
 
-    /// The surface is being destroyed. A renderer made on it is dropped; a worker still making
-    /// one is let go rather than joined, so `surfaceDestroyed` does not wait for pipeline
-    /// compilation. The worker holds its own reference on the native window, never presents,
-    /// and drops what it made on its own thread.
+    /// The surface is being destroyed. A worker still making a renderer on it is waited for,
+    /// and what it made is dropped with what was already made, all before `surfaceDestroyed`
+    /// returns: Android forbids touching the native window after that, and the worker connects
+    /// a swapchain to it.
     pub(crate) fn surface_lost(&mut self, surface: usize) {
         let on_surface = match self {
             Self::Running { surface: on, .. } => *on == surface,
@@ -143,6 +152,8 @@ impl Prewarm {
             _ => false,
         };
         if on_surface {
+            // A failure here may be the surface's going; the next surface tries again.
+            self.finish();
             *self = Self::Idle;
         }
     }
