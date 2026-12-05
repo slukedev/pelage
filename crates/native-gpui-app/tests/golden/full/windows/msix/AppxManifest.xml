@@ -3,8 +3,9 @@
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap rescap">
+  IgnorableNamespaces="uap uap5 rescap">
   <Identity Name="com.example.field-notes" Publisher="CN=Example Ltd, O=Example Ltd, C=GB" Version="1.4.2.0" ProcessorArchitecture="neutral" />
   <Properties>
     <DisplayName>Field Notes</DisplayName>
@@ -50,6 +51,9 @@
             </uap:SupportedFileTypes>
           </uap:FileTypeAssociation>
         </uap:Extension>
+        <uap5:Extension Category="windows.startupTask" Executable="field-notes.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:StartupTask TaskId="ComExampleFieldNotesStartup" Enabled="false" DisplayName="Field Notes" />
+        </uap5:Extension>
       </Extensions>
     </Application>
   </Applications>

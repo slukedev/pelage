@@ -8,7 +8,7 @@
 //! | iOS | `Assets.xcassets` (single-size icon with dark and tinted appearances), bundle-ready PNGs, `Info.plist` |
 //! | Windows | `app.ico`, `app.manifest`, `app.rc`, `app.res`, MSIX `AppxManifest.xml` and assets |
 //! | Linux | `<id>.desktop`, `<id>.metainfo.xml`, hicolor icons, a shared-mime-info package |
-//! | Android | launcher icons (legacy, adaptive, themed), `strings.xml`, a manifest fragment, `app.properties` |
+//! | Android | launcher icons (legacy, adaptive, themed), the notification icon, `strings.xml`, a manifest fragment, `app.properties` |
 //!
 //! From a build script use [`build::configure`]; from the command line run
 //! `cargo run -p native-gpui-app -- generate`. Output is deterministic: the same manifest and

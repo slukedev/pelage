@@ -1,10 +1,11 @@
-//! Android: launcher icons (legacy and adaptive, with a themed monochrome layer), the label, a
-//! manifest fragment for the manifest merger and Gradle properties.
+//! Android: launcher icons (legacy and adaptive, with a themed monochrome layer), the
+//! notification icon, the label, a manifest fragment for the manifest merger and Gradle
+//! properties.
 
 use crate::error::Result;
 use crate::escape::{android_string, xml};
 use crate::generate::Icons;
-use crate::image::Resizer;
+use crate::image::{Resizer, Rgba};
 use crate::manifest::Manifest;
 use crate::output::Output;
 use crate::platforms::hex;
@@ -21,6 +22,8 @@ const DENSITIES: &[(&str, u32)] = &[
 const CANVAS_DP: u32 = 108;
 /// Legacy launcher icon, dp.
 const LEGACY_DP: u32 = 48;
+/// Notification small icon, dp.
+const NOTIFY_DP: u32 = 24;
 /// The background when the manifest sets none.
 const DEFAULT_BACKGROUND: [u8; 3] = [255, 255, 255];
 
@@ -61,6 +64,7 @@ pub(crate) fn generate(manifest: &Manifest, icons: &mut Icons, out: &mut Output)
             )?;
         }
     }
+    notification_icons(icons, out)?;
     let adaptive = adaptive_icon(icons.tinted.is_some());
     out.write(
         "android/res/mipmap-anydpi-v26/ic_launcher.xml",
@@ -83,6 +87,53 @@ pub(crate) fn generate(manifest: &Manifest, icons: &mut Icons, out: &mut Output)
         manifest_fragment(manifest).as_bytes(),
     )?;
     out.write("android/app.properties", properties(manifest).as_bytes())
+}
+
+/// `ic_stat_notify`, which replaces the nativegpui library's bell: a white mask on transparency,
+/// as Android draws status bar icons from alpha alone. The mask is the tinted icon's brightness
+/// times its alpha, else the source's alpha. An opaque source without a tinted icon has no shape
+/// to mask, so the library's bell stays. The mdpi size goes in `drawable/`, the library's
+/// folder, so it replaces the library's vector there.
+fn notification_icons(icons: &mut Icons, out: &mut Output) -> Result<()> {
+    let (resizer, brightness) = match &mut icons.tinted {
+        Some(tinted) => (tinted, true),
+        None if icons.source.source().is_opaque() => return Ok(()),
+        None => (&mut icons.source, false),
+    };
+    for &(density, scale) in DENSITIES {
+        let folder = if density == "mdpi" {
+            "drawable".to_owned()
+        } else {
+            format!("drawable-{density}")
+        };
+        let mask = white_mask(&resizer.square(px(NOTIFY_DP, scale)), brightness);
+        out.write(
+            &format!("android/res/{folder}/ic_stat_notify.png"),
+            &mask.to_png(),
+        )?;
+    }
+    Ok(())
+}
+
+/// White, with alpha from `image`'s alpha, times its brightness when `brightness` is set.
+fn white_mask(image: &Rgba, brightness: bool) -> Rgba {
+    let mut pixels = Vec::with_capacity(image.pixels.len());
+    for p in image.pixels.chunks_exact(4) {
+        let alpha = if brightness {
+            // Rec. 709 luma, weights out of 256.
+            let luma =
+                (54 * u32::from(p[0]) + 183 * u32::from(p[1]) + 19 * u32::from(p[2]) + 128) >> 8;
+            ((luma * u32::from(p[3]) + 127) / 255) as u8
+        } else {
+            p[3]
+        };
+        pixels.extend_from_slice(&[255, 255, 255, alpha]);
+    }
+    Rgba {
+        width: image.width,
+        height: image.height,
+        pixels,
+    }
 }
 
 fn adaptive_icon(monochrome: bool) -> String {
@@ -110,7 +161,9 @@ pub(crate) fn strings_xml(manifest: &Manifest) -> String {
     )
 }
 
-/// Android permissions each manifest permission declares.
+/// Android permissions each manifest permission declares. Not `POST_NOTIFICATIONS`: the
+/// nativegpui library declares it, and an app that never notifies removes it in its own
+/// manifest with `tools:node="remove"`.
 pub(crate) fn permissions(manifest: &Manifest) -> Vec<&'static str> {
     let p = &manifest.permissions;
     let mut list = Vec::new();
@@ -140,10 +193,6 @@ pub(crate) fn permissions(manifest: &Manifest) -> Vec<&'static str> {
             ],
         ),
         (p.local_network.is_some(), &["android.permission.INTERNET"]),
-        (
-            p.notifications.is_some(),
-            &["android.permission.POST_NOTIFICATIONS"],
-        ),
     ] {
         if granted {
             list.extend_from_slice(names);
@@ -233,6 +282,16 @@ pub(crate) fn properties(manifest: &Manifest) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Defaults;
+    use std::path::Path;
+
+    /// A minimal manifest with `extra` appended.
+    fn toml_manifest(extra: &str) -> Manifest {
+        let text = format!(
+            "[app]\nname = \"Notes\"\nid = \"com.example.notes\"\nversion = \"1.0.0\"\n\n[icon]\nsource = \"icon.png\"\n\n{extra}"
+        );
+        Manifest::parse(&text, Path::new("NativeApp.toml"), &Defaults::default()).unwrap()
+    }
 
     #[test]
     fn densities_scale_the_108_dp_canvas() {
@@ -250,6 +309,39 @@ mod tests {
             .map(|(_, scale)| px(LEGACY_DP, *scale))
             .collect();
         assert_eq!(sizes, [48, 72, 96, 144, 192]);
+    }
+
+    #[test]
+    fn densities_scale_the_24_dp_notification_icon() {
+        let sizes: Vec<u32> = DENSITIES
+            .iter()
+            .map(|(_, scale)| px(NOTIFY_DP, *scale))
+            .collect();
+        assert_eq!(sizes, [24, 36, 48, 72, 96]);
+    }
+
+    #[test]
+    fn the_notification_mask_is_white_with_the_shape_in_alpha() {
+        let image = Rgba {
+            width: 3,
+            height: 1,
+            pixels: vec![0, 0, 0, 255, 255, 255, 255, 128, 10, 200, 30, 0],
+        };
+        assert_eq!(
+            white_mask(&image, false).pixels,
+            [255, 255, 255, 255, 255, 255, 255, 128, 255, 255, 255, 0]
+        );
+        assert_eq!(
+            white_mask(&image, true).pixels,
+            [255, 255, 255, 0, 255, 255, 255, 128, 255, 255, 255, 0]
+        );
+    }
+
+    #[test]
+    fn the_fragment_leaves_post_notifications_to_the_library() {
+        let manifest = toml_manifest("[permissions]\nnotifications = \"Remind you.\"\n");
+        assert!(permissions(&manifest).is_empty());
+        assert!(!manifest_fragment(&manifest).contains("POST_NOTIFICATIONS"));
     }
 
     #[test]

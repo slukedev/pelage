@@ -211,6 +211,41 @@ fn android_foreground_keeps_the_art_inside_the_safe_zone() {
 }
 
 #[test]
+fn android_notification_icon_is_a_white_mask() {
+    let (out, _) = full_output();
+    for (folder, size) in [("drawable", 24), ("drawable-xxxhdpi", 96)] {
+        let image = decode(&out.join(format!("android/res/{folder}/ic_stat_notify.png")));
+        assert_eq!((image.width, image.height), (size, size), "{folder}");
+        assert!(
+            image
+                .pixels
+                .chunks_exact(4)
+                .all(|p| p[..3] == [255, 255, 255])
+        );
+        assert_eq!(image.pixel(0, 0)[3], 0, "{folder}");
+        assert_eq!(image.pixel(size / 2, size / 2)[3], 255, "{folder}");
+    }
+}
+
+#[test]
+fn an_opaque_source_without_a_tinted_icon_keeps_the_librarys_notification_icon() {
+    let dir = temp("opaque");
+    std::fs::write(
+        dir.join("NativeApp.toml"),
+        "[app]\nname = \"Notes\"\nid = \"com.example.notes\"\nversion = \"1.0.0\"\n\n[icon]\nsource = \"icon.png\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("icon.png"),
+        Rgba::filled(1024, 1024, [30, 110, 217, 255]).to_png(),
+    )
+    .unwrap();
+    let files = generate_into(&dir, &dir.join("out"));
+    assert!(!files.iter().any(|f| f.ends_with("ic_stat_notify.png")));
+    assert!(files.iter().any(|f| f.ends_with("ic_launcher.png")));
+}
+
+#[test]
 fn every_png_has_the_size_its_name_says() {
     let (out, files) = full_output();
     for file in files
@@ -321,6 +356,7 @@ fn minimal_manifest_generates_without_optional_files() {
     let files = generate_into(&dir, &dir.join("out"));
     let names: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
     assert!(names.contains(&"linux/com.example.notes.desktop".to_string()));
+    assert!(names.contains(&"android/res/drawable-xhdpi/ic_stat_notify.png".to_string()));
     assert!(!names.iter().any(|n| n.contains("Dark")
         || n.contains("monochrome")
         || n.contains("mime/")

@@ -168,6 +168,25 @@ const MICROSOFT_PUBLISHER: &str =
 /// Characters that would need escaping in a distinguished name.
 const DN_SPECIAL: &[char] = &[',', '+', '"', '\\', '<', '>', ';', '=', '#'];
 
+/// The `TaskId` of the package's startup task: the id's parts in title case, letters and
+/// digits only, then `Startup`, so it starts with a letter whatever the id holds.
+/// `com.example.field-notes` gives `ComExampleFieldNotesStartup`.
+fn startup_task_id(id: &str) -> String {
+    let mut task = String::new();
+    for part in id.split(['.', '-']) {
+        let mut chars = part.chars().filter(char::is_ascii_alphanumeric);
+        if let Some(first) = chars.next() {
+            task.push(first.to_ascii_uppercase());
+            task.extend(chars);
+        }
+    }
+    if !task.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        task.insert_str(0, "App");
+    }
+    task.push_str("Startup");
+    task
+}
+
 pub(crate) fn appx_manifest(manifest: &Manifest) -> Result<String> {
     let app = &manifest.app;
     if !(3..=50).contains(&app.id.len()) {
@@ -220,11 +239,13 @@ pub(crate) fn appx_manifest(manifest: &Manifest) -> Result<String> {
             xml(&document.name)
         ));
     }
-    let extensions = if extensions.is_empty() {
-        String::new()
-    } else {
-        format!("      <Extensions>\n{extensions}      </Extensions>\n")
-    };
+    extensions.push_str(&format!(
+        "        <uap5:Extension Category=\"windows.startupTask\" Executable=\"{}.exe\" EntryPoint=\"Windows.FullTrustApplication\">\n          <uap5:StartupTask TaskId=\"{}\" Enabled=\"false\" DisplayName=\"{}\" />\n        </uap5:Extension>\n",
+        xml(&app.executable),
+        startup_task_id(&app.id),
+        xml(&app.name)
+    ));
+    let extensions = format!("      <Extensions>\n{extensions}      </Extensions>\n");
 
     let permissions = &manifest.permissions;
     let mut capabilities = String::new();
@@ -258,8 +279,9 @@ pub(crate) fn appx_manifest(manifest: &Manifest) -> Result<String> {
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap rescap">
+  IgnorableNamespaces="uap uap5 rescap">
   <Identity Name="{id}" Publisher="{publisher_dn}" Version="{a}.{b}.{c}.{d}" ProcessorArchitecture="neutral" />
   <Properties>
     <DisplayName>{name}</DisplayName>
@@ -342,4 +364,18 @@ fn msix_assets(icons: &mut Icons) -> Vec<(String, Rgba)> {
     }
     assets.sort_by(|a, b| a.0.cmp(&b.0));
     assets
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_startup_task_id_is_letters_and_digits_from_the_app_id() {
+        assert_eq!(
+            startup_task_id("com.example.field-notes"),
+            "ComExampleFieldNotesStartup"
+        );
+        assert_eq!(startup_task_id("2048.game"), "App2048GameStartup");
+    }
 }
