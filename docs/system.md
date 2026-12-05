@@ -117,6 +117,16 @@ they have.
   falls back to the login keychain, which is also encrypted and stays on the Mac. Items saved in
   one are not seen by the other, so a secret saved during development is not there in the signed
   app. The login keychain may ask the user for access, for example after a rebuild.
+- The login keychain sets no accessibility class: its items are readable while that keychain is
+  unlocked, normally while the user is logged in, not "after first unlock, this device only".
+  It keeps apps of the same user apart only by each item's access list, so saving over an item
+  deletes it and adds it again, with an access list that trusts only this app, rather than
+  writing into an item another app may have made. If the add then fails, the old value is gone.
+- Without `configure`, `app_info()` reads the bundle's `Info.plist`. The name is
+  `CFBundleDisplayName`, else `CFBundleName`, else `CFBundleExecutable`, else the id's last part.
+  The version is `CFBundleShortVersionString`, else `CFBundleVersion`, else `0.0.0`. The build
+  is `CFBundleVersion`, except when it already stands in as the version. iOS reads it the same
+  way.
 
 ### iOS
 
@@ -126,6 +136,7 @@ they have.
   works.
 - One share sheet at a time; a second `share` while one is up answers `Unavailable`.
 - No file manager to reveal in and no login items; `request_attention` does nothing.
+- Without `configure`, `app_info()` reads the bundle as on macOS.
 
 ### Windows
 
