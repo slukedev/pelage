@@ -235,15 +235,27 @@ pub(super) fn set_file(
 
 /// What to start at login: the AppImage when running from one, else this executable.
 fn executable() -> Result<PathBuf, SystemError> {
-    if let Some(image) = std::env::var_os("APPIMAGE").map(PathBuf::from) {
-        if image.is_absolute() && image.is_file() {
-            return Ok(image);
-        }
-    }
     let exe = std::env::current_exe()
         .and_then(fs::canonicalize)
         .map_err(|_| SystemError::Unavailable("the path of the running executable".into()))?;
-    Ok(exe)
+    let absolute = |name: &str| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    let image = absolute("APPIMAGE").filter(|image| image.is_file());
+    let mount = absolute("APPDIR").and_then(|dir| fs::canonicalize(dir).ok());
+    Ok(launcher(exe, image, mount.as_deref()))
+}
+
+/// `image` when `exe`, canonical, runs from the AppImage's canonical mount `mount`; else `exe`.
+/// The AppImage runtime exports `APPIMAGE` and `APPDIR` to every child, so a program started
+/// from inside another AppImage inherits both and is not inside that mount.
+fn launcher(exe: PathBuf, image: Option<PathBuf>, mount: Option<&Path>) -> PathBuf {
+    match (image, mount) {
+        (Some(image), Some(mount)) if mount.parent().is_some() && exe.starts_with(mount) => image,
+        _ => exe,
+    }
 }
 
 /// Replaces `target` in `dir` with `contents` through a private temporary file and a rename,
@@ -331,6 +343,33 @@ pub(super) async fn set_portal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_appimage_is_started_only_when_this_executable_runs_from_its_mount() {
+        let image = || Some(PathBuf::from("/home/ana/Apps/Notes.AppImage"));
+        let inside = PathBuf::from("/tmp/.mount_NotesX/usr/bin/notes");
+        let outside = PathBuf::from("/home/ana/src/notes/target/debug/notes");
+        let mount = Path::new("/tmp/.mount_NotesX");
+        assert_eq!(
+            launcher(inside.clone(), image(), Some(mount)),
+            PathBuf::from("/home/ana/Apps/Notes.AppImage")
+        );
+        assert_eq!(launcher(outside.clone(), image(), Some(mount)), outside);
+        assert_eq!(launcher(inside.clone(), image(), None), inside);
+        assert_eq!(launcher(inside.clone(), None, Some(mount)), inside);
+        assert_eq!(
+            launcher(outside.clone(), image(), Some(Path::new("/"))),
+            outside
+        );
+        assert_eq!(
+            launcher(
+                PathBuf::from("/tmp/.mount_NotesXY/usr/bin/notes"),
+                image(),
+                Some(mount)
+            ),
+            PathBuf::from("/tmp/.mount_NotesXY/usr/bin/notes")
+        );
+    }
 
     #[test]
     fn exec_args_are_quoted_then_string_escaped() {
