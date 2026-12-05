@@ -3214,15 +3214,17 @@ impl IAppNotificationManager {
             .map(|| result__)
         }
     }
-    pub fn RemoveByTagAsync(
+    pub fn RemoveByTagAndGroupAsync(
         &self,
         tag: &str,
+        group: &str,
     ) -> windows_core::Result<windows_future::IAsyncAction> {
         unsafe {
             let mut result__ = core::mem::zeroed();
-            (windows_core::Interface::vtable(self).RemoveByTagAsync)(
+            (windows_core::Interface::vtable(self).RemoveByTagAndGroupAsync)(
                 windows_core::Interface::as_raw(self),
                 core::mem::transmute_copy(&windows_core::HSTRING::from(tag)),
+                core::mem::transmute_copy(&windows_core::HSTRING::from(group)),
                 &mut result__,
             )
             .and_then(|| windows_core::imp::Type::from_abi(result__))
@@ -3253,7 +3255,9 @@ pub struct IAppNotificationManager_Vtbl {
         *mut AppNotificationSetting,
     ) -> windows_core::HRESULT,
     RemoveByIdAsync: usize,
-    pub RemoveByTagAsync: unsafe extern "system" fn(
+    RemoveByTagAsync: usize,
+    pub RemoveByTagAndGroupAsync: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
         *mut core::ffi::c_void,
         *mut core::ffi::c_void,
         *mut *mut core::ffi::c_void,

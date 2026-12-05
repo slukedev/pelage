@@ -306,7 +306,7 @@ Microsoft::UI::Xaml::IUIElement::{add_PointerEntered, remove_PointerEntered, add
 
 // App notifications (Microsoft.Windows.AppNotifications, in the Foundation package)
 Microsoft::Windows::AppNotifications::AppNotificationManager::{Default, IsSupported}
-Microsoft::Windows::AppNotifications::IAppNotificationManager::{Register, Show, get_Setting, RemoveByTagAsync, add_NotificationInvoked, remove_NotificationInvoked}
+Microsoft::Windows::AppNotifications::IAppNotificationManager::{Register, Show, get_Setting, RemoveByTagAndGroupAsync, add_NotificationInvoked, remove_NotificationInvoked}
 // `AppNotification(payload)` is a plain factory method also named CreateInstance: the class entry
 // marks it activatable, the factory entry selects the constructor.
 Microsoft::Windows::AppNotifications::AppNotification::CreateInstance
