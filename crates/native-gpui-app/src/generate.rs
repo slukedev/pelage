@@ -93,8 +93,7 @@ pub(crate) struct Icons {
 /// Largest scalable icon copied, in bytes.
 const MAX_SVG_BYTES: u64 = 4 * 1024 * 1024;
 
-/// Checks the scalable icon: UTF-8, an `<svg` root, no DTD or entities, no scripts, no external
-/// references.
+/// Checks the scalable icon: at most 4 MiB of UTF-8 that [`crate::svg::check`] accepts.
 fn check_svg(path: &Path) -> Result<Vec<u8>> {
     let field = "[icon] linux_svg";
     let metadata = std::fs::metadata(path).map_err(|e| Error::io("read", path, e))?;
@@ -108,41 +107,7 @@ fn check_svg(path: &Path) -> Result<Vec<u8>> {
     let bytes = std::fs::read(path).map_err(|e| Error::io("read", path, e))?;
     let text =
         std::str::from_utf8(&bytes).map_err(|_| Error::icon(field, path, "is not UTF-8 text"))?;
-    let lower = text.to_ascii_lowercase();
-    if !lower.contains("<svg") || (!lower.contains("</svg>") && !lower.contains("/>")) {
-        return Err(Error::icon(
-            field,
-            path,
-            "has no <svg> element; is it an SVG file?",
-        ));
-    }
-    for (needle, why) in [
-        (
-            "<!doctype",
-            "has a DOCTYPE; remove it (entities can expand without bound)",
-        ),
-        ("<!entity", "declares entities; remove them"),
-        ("<script", "contains a script; icons must not"),
-        (
-            "<foreignobject",
-            "contains foreignObject; icon themes do not render it",
-        ),
-        ("javascript:", "contains a javascript: URL"),
-        (
-            "href=\"http",
-            "references a remote resource; embed it instead",
-        ),
-        (
-            "href='http",
-            "references a remote resource; embed it instead",
-        ),
-        ("href=\"file:", "references a local file; embed it instead"),
-        ("href='file:", "references a local file; embed it instead"),
-    ] {
-        if lower.contains(needle) {
-            return Err(Error::icon(field, path, why));
-        }
-    }
+    crate::svg::check(text).map_err(|why| Error::icon(field, path, why))?;
     Ok(bytes)
 }
 

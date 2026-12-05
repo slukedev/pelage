@@ -36,6 +36,7 @@ mod output;
 mod platforms;
 pub mod plist;
 pub mod res;
+mod svg;
 pub mod validate;
 
 pub use error::{Error, Result};
