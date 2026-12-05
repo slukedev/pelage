@@ -220,6 +220,11 @@ required-features = ["gpui_macos/font-kit", "private-api"]
 name = "gallery"
 path = "examples/gallery.rs"
 
+# Every platform, like the gallery: `native_gpui::system` in a settings window.
+[[example]]
+name = "app_services"
+path = "examples/app_services.rs"
+
 # Windows only: gpui_windows is a dependency there alone.
 [[example]]
 name = "fluent_gallery"
