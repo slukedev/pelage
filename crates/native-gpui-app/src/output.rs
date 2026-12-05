@@ -84,28 +84,47 @@ impl Output {
         Ok(path)
     }
 
+    /// The real directory `relative` (a plain path under the root) names, created as needed.
+    /// `path` is the file being written, for errors.
+    fn directory(&self, path: &Path, relative: Option<&Path>) -> Result<PathBuf> {
+        let mut current = self.root.clone();
+        for component in relative.into_iter().flat_map(Path::components) {
+            let next = current.join(component);
+            if let Err(error) = std::fs::create_dir(&next)
+                && error.kind() != std::io::ErrorKind::AlreadyExists
+            {
+                return Err(Error::io("create the directory", &next, error));
+            }
+            let real = next
+                .canonicalize()
+                .map_err(|e| Error::io("open the directory", &next, e))?;
+            if !real.starts_with(&self.root) {
+                return Err(Error::output(
+                    path,
+                    format!(
+                        "its directory resolves to {}, outside the output directory",
+                        real.display()
+                    ),
+                ));
+            }
+            if !real.is_dir() {
+                return Err(Error::output(
+                    path,
+                    format!("{} is not a directory", real.display()),
+                ));
+            }
+            current = real;
+        }
+        Ok(current)
+    }
+
     /// Writes `bytes` to `relative` atomically: a temporary file in the same directory, then a
-    /// rename over the target. Refuses a parent directory that resolves outside the root, such as
-    /// a symlink planted in the output directory.
+    /// rename over the target. Directories are created one level at a time, each checked to
+    /// resolve inside the root first, so a symlink planted in the output directory is refused
+    /// before anything is created where it points.
     pub fn write(&mut self, relative: &str, bytes: &[u8]) -> Result<()> {
         let path = self.path(relative)?;
-        let parent = path
-            .parent()
-            .ok_or_else(|| Error::output(&path, "has no parent directory"))?;
-        std::fs::create_dir_all(parent)
-            .map_err(|e| Error::io("create the directory", parent, e))?;
-        let real_parent = parent
-            .canonicalize()
-            .map_err(|e| Error::io("open the directory", parent, e))?;
-        if !real_parent.starts_with(&self.root) {
-            return Err(Error::output(
-                &path,
-                format!(
-                    "its directory resolves to {}, outside the output directory",
-                    real_parent.display()
-                ),
-            ));
-        }
+        let real_parent = self.directory(&path, Path::new(relative).parent())?;
         let name = path
             .file_name()
             .ok_or_else(|| Error::output(&path, "has no file name"))?
@@ -202,6 +221,28 @@ mod tests {
             "{message}"
         );
         assert!(!outside.join("a.desktop").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_creates_nothing_where_a_symlinked_directory_points() {
+        let dir = temp("symlink-mkdir");
+        let outside = temp("symlink-mkdir-target");
+        std::os::unix::fs::symlink(&outside, dir.join("linux")).unwrap();
+        let mut output = Output::open(&dir).unwrap();
+        assert!(output.write("linux/icons/hicolor/a.png", b"x").is_err());
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_follows_a_symlinked_directory_that_stays_inside() {
+        let dir = temp("symlink-inside");
+        std::fs::create_dir_all(dir.join("real")).unwrap();
+        std::os::unix::fs::symlink(dir.join("real"), dir.join("linux")).unwrap();
+        let mut output = Output::open(&dir).unwrap();
+        output.write("linux/a/b.txt", b"x").unwrap();
+        assert_eq!(std::fs::read(dir.join("real/a/b.txt")).unwrap(), b"x");
     }
 
     #[cfg(unix)]
