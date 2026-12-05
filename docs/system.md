@@ -41,7 +41,10 @@ the macro makes `app.<package name>`; set a real reverse-DNS id before shipping.
 
 Without `configure`, `app_info()` asks the OS: the bundle on macOS and iOS, the package on
 Android and on Windows under MSIX, `FLATPAK_ID` inside Flatpak. Without that it uses the
-executable's name. The id names the app's folders and the default `SecureStore` service.
+executable's name, `app.<name>`, and logs that once at debug level. The id names the app's
+folders, the default `SecureStore` service, the Windows `Run` value and the Linux autostart
+entry, so an app that is not configured shares all of them with any other app of the same
+executable name. Configure a real id, or let the build helper set one, before shipping.
 
 ## What each call uses
 
@@ -75,13 +78,19 @@ A folder that is a symbolic link or a file is an error, never followed.
 | Subtitle | At most 256 bytes, one line |
 | Body | At most 4096 bytes; line breaks and tabs allowed |
 | Notification id and thread | `[A-Za-z0-9._-]`, 1 to 64 characters. Without an id one is generated |
-| Badge | `None` and `Some(0)` clear it; counts above 99,999 show 99,999 |
-| Share | 1 to 32 items. Text at most 64 KiB; links at most 8 KiB with `http`, `https` or `mailto` (`share_allowing` takes the app's own list); files must exist and be regular files |
+| Badge | `None` and `Some(0)` clear it; counts above 99,999 show 99,999 (Windows shows up to 99, then `99+`) |
+| Share | 1 to 32 items. Text at most 64 KiB; links at most 8 KiB with `http`, `https` or `mailto` (`share_allowing` takes the app's own list) that parse as URLs; files must exist and be regular files |
 | Reveal | An absolute path that exists |
 | `keep_awake` reason | One line, at most 128 bytes |
 | `SecureStore` service | Reverse DNS, like an app id |
 | Account | 1 to 256 bytes, no control characters |
 | Secret | At most 64 KiB; may be empty |
+
+Shared links are parsed before any platform sees them, so a malformed link is `InvalidInput`
+everywhere, and the link shared is its standard form (`HTTPS://Example.COM` becomes
+`https://example.com/`). `file`, `content`, `intent`, `android-app`, `javascript`, `data` and
+`vbscript` links are refused even when the app's own list names them; share a file as
+`ShareItem::File`, which gets the checks below.
 
 Shared and revealed paths are resolved (symbolic links and `..`) off the UI thread before they
 reach the OS, and the resolved path is what is shared. A file can still change between then and
@@ -91,12 +100,15 @@ when the receiving app reads it.
 
 Only notifications ask. `notification_permission` reads the state without asking;
 `request_notification_permission` asks when the user has not decided, and answers at once when
-they have.
+they have. `NotificationPermission::allows_posting` is true for `Granted` and `Provisional`,
+the two states `notify` can post in.
 
 - macOS and iOS: the system prompt, once. `Provisional` means notifications go quietly to
   Notification Center.
 - Android 13 and later: the `POST_NOTIFICATIONS` prompt. `notification_permission` answers
-  `NotDetermined` until the user has been asked.
+  `NotDetermined` until the user has been asked. One prompt at a time: a second
+  `request_notification_permission` while the prompt is up answers `Unavailable`, where macOS
+  and iOS answer both.
 - Windows: there is no prompt. Notifications are on unless the user or a policy turned them off.
 - Linux: there is no prompt or query. The answer is `Granted` whenever a notification service
   answers, even if the user muted the app.
@@ -210,3 +222,12 @@ they have.
   items; `request_attention` does nothing.
 
 More on Android in [android.md](android.md#system-services).
+
+## Not covered
+
+- No callback when the user clicks a notification, and which one was clicked is not reported.
+  On macOS, iOS, Windows and Android a click brings the app forward, starting it if it is not
+  running; on Linux what a click does is up to the desktop. To act on a click, keep the state
+  in the app and show it when the app becomes active.
+- No call withdraws every notification at once, and none opens the system's notification
+  settings. Withdraw by the ids `notify` answered.

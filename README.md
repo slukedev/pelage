@@ -191,7 +191,7 @@ impl Account {
     fn remind(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let asked = system::request_notification_permission(window, cx);
         cx.spawn(async move |_, cx| {
-            if asked.await != Ok(NotificationPermission::Granted) {
+            if !asked.await.is_ok_and(NotificationPermission::allows_posting) {
                 return;
             }
             let reminder = Notification::new("Sync").body("Your notes are backed up.");
