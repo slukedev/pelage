@@ -62,8 +62,9 @@ use crate::platform::macos::app_services as imp;
 use crate::platform::windows::app_services as imp;
 
 /// The app's identity from its crate: `CARGO_PKG_NAME` and `CARGO_PKG_VERSION`, overridden by
-/// `NATIVE_GPUI_APP_ID`, `NATIVE_GPUI_APP_NAME` and `NATIVE_GPUI_APP_BUILD` when they are set at
-/// build time (`native-gpui-app`'s build helper sets them from `NativeApp.toml`). With no id
+/// `NATIVE_GPUI_APP_ID`, `NATIVE_GPUI_APP_NAME`, `NATIVE_GPUI_APP_VERSION` and
+/// `NATIVE_GPUI_APP_BUILD` when they are set at build time (`native-gpui-app`'s build helper sets
+/// them from `NativeApp.toml`, whose version can differ from the crate's). With no id
 /// set, the id is `app.` and the package name, lowercased, with other characters as `-`:
 /// package `my_notes` becomes `app.my-notes`. Set a real reverse-DNS id before shipping.
 ///
@@ -79,6 +80,7 @@ macro_rules! app_info {
             ::core::env!("CARGO_PKG_VERSION"),
             ::core::option_env!("NATIVE_GPUI_APP_ID"),
             ::core::option_env!("NATIVE_GPUI_APP_NAME"),
+            ::core::option_env!("NATIVE_GPUI_APP_VERSION"),
             ::core::option_env!("NATIVE_GPUI_APP_BUILD"),
         )
     };
@@ -316,7 +318,10 @@ mod tests {
     #[test]
     fn app_info_macro_reads_this_crates_package() {
         let info = crate::app_info!();
-        assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
+        let version = option_env!("NATIVE_GPUI_APP_VERSION")
+            .filter(|version| !version.trim().is_empty())
+            .unwrap_or(env!("CARGO_PKG_VERSION"));
+        assert_eq!(info.version, version);
         assert_eq!(info.validate(), Ok(()));
         if option_env!("NATIVE_GPUI_APP_ID").is_none() {
             assert_eq!(info.id, "app.native-gpui");

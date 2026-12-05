@@ -51,6 +51,7 @@ impl AppInfo {
         package_version: &str,
         id: Option<&str>,
         name: Option<&str>,
+        version: Option<&str>,
         build: Option<&str>,
     ) -> Self {
         fn set(value: Option<&str>) -> Option<&str> {
@@ -59,7 +60,7 @@ impl AppInfo {
         Self {
             id: set(id).map_or_else(|| fallback_app_id(package_name), str::to_owned),
             name: set(name).unwrap_or(package_name).to_owned(),
-            version: package_version.to_owned(),
+            version: set(version).unwrap_or(package_version).to_owned(),
             build: set(build).map(str::to_owned),
         }
     }
@@ -524,17 +525,18 @@ mod tests {
             "1.0.0",
             Some("com.example.notes"),
             Some("Notes"),
+            Some("1.2.0"),
             Some("7"),
         );
         assert_eq!(
             info,
-            AppInfo::new("com.example.notes", "Notes", "1.0.0").build("7")
+            AppInfo::new("com.example.notes", "Notes", "1.2.0").build("7")
         );
     }
 
     #[test]
     fn from_build_falls_back_to_the_package() {
-        let info = AppInfo::from_build("my-notes", "0.3.1", None, Some(""), Some(" "));
+        let info = AppInfo::from_build("my-notes", "0.3.1", None, Some(""), Some(""), Some(" "));
         assert_eq!(info, AppInfo::new("app.my-notes", "my-notes", "0.3.1"));
         assert_eq!(info.validate(), Ok(()));
     }
