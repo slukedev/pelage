@@ -3383,6 +3383,7 @@ dependencies = [
  "objc2-service-management",
  "objc2-ui-kit",
  "objc2-user-notifications",
+ "oo7",
  "parking_lot",
  "raw-window-handle",
  "unicode-segmentation",

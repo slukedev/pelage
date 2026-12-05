@@ -120,12 +120,15 @@ log = { version = "0.4", default-features = false, features = ["std"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 # Without x11 and wayland gpui_linux has no windowing backend: named here so apps get both.
 gpui_linux = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232", features = ["x11", "wayland"] }
-ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings", "file_chooser", "open_uri", "screenshot"] }
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings", "file_chooser", "open_uri", "screenshot", "background"] }
 futures-channel = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 # The local zone from TZ or /etc/localtime, rules from /usr/share/zoneinfo; UTC if neither exists.
 jiff = { version = "1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 log = "0.4"
+# Secret Service over an encrypted session, the Secret portal in a sandbox; gpui_linux already
+# builds it with these features.
+oo7 = { version = "0.6", default-features = false, features = ["async-std", "native_crypto"] }
 unicode-segmentation = "1.10"
 url = "2.5"
 # Asks X11 whether a window manager runs; without one nothing else draws a close button.

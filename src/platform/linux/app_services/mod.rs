@@ -1,7 +1,19 @@
-//! `native_gpui::system` on Linux: a stub until the Linux implementation lands. Every call
-//! answers [`SystemError::Unsupported`] and [`supports`] answers `false`, except that
-//! [`app_dirs`] already derives the folders where that needs nothing but environment variables.
+//! `native_gpui::system` on Linux, through the session bus: xdg-desktop-portal where it has the
+//! service, the freedesktop service a desktop provides where it does not.
+//!
+//! Every D-Bus call runs on the background executor, and every task ends: method calls time out
+//! after 5 s, and requests that may prompt the user after 2 minutes.
 
+mod autostart;
+mod awake;
+mod badge;
+mod bus;
+mod notify;
+mod reveal;
+mod secret;
+
+use std::fs::File;
+use std::io::Read;
 use std::path::PathBuf;
 
 use gpui::{App, Task, Window};
@@ -9,20 +21,100 @@ use gpui::{App, Task, Window};
 use crate::core::system::{
     AppDirs, AppInfo, Attention, Capability, LoginItemStatus, NotificationId,
     NotificationPermission, PreparedNotification, RevealRequest, Secret, ShareOutcome,
-    ShareRequest, SystemError, SystemInfo, XdgEnv, xdg_dirs,
+    ShareRequest, SystemError, SystemInfo, XdgEnv, app_info_from_exe, normalize_os_app_id,
+    xdg_dirs,
 };
 use crate::system::AwakeToken;
 
-pub(crate) fn supports(_: Capability) -> bool {
-    false
+pub(crate) fn supports(capability: Capability) -> bool {
+    match capability {
+        Capability::Notifications => true,
+        Capability::Badge => true,
+        Capability::Share => false,
+        Capability::RevealInFileManager => true,
+        Capability::LaunchAtLogin => true,
+        Capability::KeepAwake => true,
+        Capability::RequestAttention => true,
+        Capability::SecureStorage => true,
+    }
 }
 
+/// The Flatpak id, read from `FLATPAK_ID`, which Flatpak sets in every sandbox.
+fn flatpak_id() -> Option<String> {
+    let raw = std::env::var("FLATPAK_ID").ok()?;
+    let valid = !raw.is_empty()
+        && raw.len() <= 255
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+    valid.then_some(raw)
+}
+
+/// Inside Flatpak, the Flatpak id with the executable's name; outside, nothing.
 pub(crate) fn os_app_info() -> Option<AppInfo> {
-    None
+    use std::sync::OnceLock;
+    static INFO: OnceLock<Option<AppInfo>> = OnceLock::new();
+    INFO.get_or_init(|| {
+        let id = normalize_os_app_id(&flatpak_id()?)?;
+        let exe = app_info_from_exe(std::env::current_exe().ok().as_deref());
+        Some(AppInfo { id, ..exe })
+    })
+    .clone()
+}
+
+/// The desktop entry's name without `.desktop`: the Flatpak id as Flatpak spells it, else the
+/// app id.
+fn desktop_id() -> String {
+    flatpak_id().unwrap_or_else(|| crate::system::app_info().id)
 }
 
 pub(crate) fn system_info() -> SystemInfo {
-    SystemInfo::unknown()
+    use std::sync::OnceLock;
+    static VERSION: OnceLock<String> = OnceLock::new();
+    let os_version = VERSION.get_or_init(os_version).clone();
+    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|value| !value.is_empty())
+        .unwrap_or_default();
+    SystemInfo {
+        os_version,
+        locale,
+        ..SystemInfo::unknown()
+    }
+}
+
+/// `VERSION_ID` from os-release, else the kernel release.
+fn os_version() -> String {
+    ["/etc/os-release", "/usr/lib/os-release"]
+        .into_iter()
+        .find_map(|path| read_small(path).and_then(|text| os_release_version(&text)))
+        .or_else(|| read_small("/proc/sys/kernel/osrelease").map(|text| text.trim().to_owned()))
+        .unwrap_or_default()
+}
+
+fn read_small(path: &str) -> Option<String> {
+    let mut text = String::new();
+    File::open(path)
+        .ok()?
+        .take(16 * 1024)
+        .read_to_string(&mut text)
+        .ok()?;
+    Some(text)
+}
+
+/// `VERSION_ID`'s value from os-release text, unquoted; `None` when absent or empty.
+fn os_release_version(text: &str) -> Option<String> {
+    let value = text
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("VERSION_ID="))?
+        .trim();
+    let value = value
+        .strip_prefix('"')
+        .and_then(|v| v.strip_suffix('"'))
+        .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
+        .unwrap_or(value);
+    (!value.is_empty()).then(|| value.to_owned())
 }
 
 pub(crate) fn app_dirs(id: &str) -> Result<AppDirs, SystemError> {
@@ -37,31 +129,87 @@ pub(crate) fn app_dirs(id: &str) -> Result<AppDirs, SystemError> {
     xdg_dirs(&env, id)
 }
 
+/// Neither backend can be asked whether the user muted the app, so a reachable one is
+/// `Granted`.
 pub(crate) fn notification_permission(
-    _: &App,
+    cx: &App,
 ) -> Task<Result<NotificationPermission, SystemError>> {
-    Task::ready(Err(SystemError::Unsupported))
+    let executor = cx.background_executor().clone();
+    cx.background_executor().spawn(async move {
+        bus::within(
+            &executor,
+            bus::CALL_TIMEOUT * 2,
+            "the notification service",
+            async {
+                let connection = bus::session().await?;
+                notify::backend(&connection).await?;
+                Ok(NotificationPermission::Granted)
+            },
+        )
+        .await
+    })
 }
 
 pub(crate) fn request_notification_permission(
     _: &Window,
-    _: &App,
+    cx: &App,
 ) -> Task<Result<NotificationPermission, SystemError>> {
-    Task::ready(Err(SystemError::Unsupported))
+    notification_permission(cx)
 }
 
-pub(crate) fn notify(_: PreparedNotification, _: &App) -> Task<Result<(), SystemError>> {
-    Task::ready(Err(SystemError::Unsupported))
+pub(crate) fn notify(
+    notification: PreparedNotification,
+    cx: &App,
+) -> Task<Result<(), SystemError>> {
+    let info = crate::system::app_info();
+    let desktop_id = desktop_id();
+    let executor = cx.background_executor().clone();
+    cx.background_executor().spawn(async move {
+        bus::within(
+            &executor,
+            bus::CALL_TIMEOUT * 3,
+            "the notification service",
+            async {
+                let connection = bus::session().await?;
+                let backend = notify::backend(&connection).await?;
+                notify::post(&connection, backend, &notification, &desktop_id, &info.name).await
+            },
+        )
+        .await
+    })
 }
 
-pub(crate) fn withdraw_notification(_: NotificationId, _: &App) -> Task<Result<(), SystemError>> {
-    Task::ready(Err(SystemError::Unsupported))
+pub(crate) fn withdraw_notification(id: NotificationId, cx: &App) -> Task<Result<(), SystemError>> {
+    let executor = cx.background_executor().clone();
+    cx.background_executor().spawn(async move {
+        bus::within(
+            &executor,
+            bus::CALL_TIMEOUT * 3,
+            "the notification service",
+            async {
+                let connection = bus::session().await?;
+                let backend = notify::backend(&connection).await?;
+                notify::withdraw(&connection, backend, &id).await
+            },
+        )
+        .await
+    })
 }
 
-pub(crate) fn set_badge(_: Option<u32>, _: &Window, _: &App) -> Task<Result<(), SystemError>> {
-    Task::ready(Err(SystemError::Unsupported))
+/// Fire and forget: the signal is sent, and the dock shows it or not.
+pub(crate) fn set_badge(count: Option<u32>, _: &Window, cx: &App) -> Task<Result<(), SystemError>> {
+    let desktop_id = desktop_id();
+    let executor = cx.background_executor().clone();
+    cx.background_executor().spawn(async move {
+        bus::within(&executor, bus::CALL_TIMEOUT, "the session bus", async {
+            let connection = bus::session().await?;
+            badge::update(&connection, &desktop_id, count).await
+        })
+        .await
+    })
 }
 
+/// Linux has no system share sheet.
 pub(crate) fn share(
     _: ShareRequest,
     _: &Window,
@@ -71,48 +219,175 @@ pub(crate) fn share(
 }
 
 pub(crate) fn reveal_in_file_manager(
-    _: RevealRequest,
-    _: &Window,
-    _: &App,
+    request: RevealRequest,
+    window: &Window,
+    cx: &App,
 ) -> Task<Result<(), SystemError>> {
-    Task::ready(Err(SystemError::Unsupported))
+    let xid = bus::xid(window);
+    let executor = cx.background_executor().clone();
+    cx.background_executor().spawn(async move {
+        let path = request.resolve()?;
+        bus::within(
+            &executor,
+            bus::CALL_TIMEOUT * 3,
+            "the file manager",
+            async {
+                let connection = bus::session().await?;
+                reveal::reveal(connection, &path, bus::identifier(xid)).await
+            },
+        )
+        .await
+    })
 }
 
-pub(crate) fn launch_at_login(_: &App) -> Task<Result<LoginItemStatus, SystemError>> {
-    Task::ready(Err(SystemError::Unsupported))
+/// The app's config folder, where a sandboxed app keeps the Background portal's last answer.
+fn config_dir() -> Result<PathBuf, SystemError> {
+    crate::system::app_dirs().map(|dirs| dirs.config)
+}
+
+pub(crate) fn launch_at_login(cx: &App) -> Task<Result<LoginItemStatus, SystemError>> {
+    let id = crate::system::app_info().id;
+    cx.background_executor().spawn(async move {
+        if ashpd::is_sandboxed() {
+            autostart::portal_status(&config_dir()?)
+        } else {
+            autostart::file_status(&id)
+        }
+    })
 }
 
 pub(crate) fn set_launch_at_login(
-    _: bool,
-    _: &Window,
-    _: &App,
+    enabled: bool,
+    window: &Window,
+    cx: &App,
 ) -> Task<Result<LoginItemStatus, SystemError>> {
-    Task::ready(Err(SystemError::Unsupported))
+    let info = crate::system::app_info();
+    let xid = bus::xid(window);
+    let executor = cx.background_executor().clone();
+    cx.background_executor().spawn(async move {
+        if !ashpd::is_sandboxed() {
+            return autostart::set_file(&info.id, &info.name, enabled);
+        }
+        let config = config_dir()?;
+        bus::within(
+            &executor,
+            bus::PROMPT_TIMEOUT,
+            "the Background portal",
+            async {
+                let connection = bus::session().await?;
+                autostart::set_portal(connection, config, info.name, enabled, bus::identifier(xid))
+                    .await
+            },
+        )
+        .await
+    })
 }
 
-pub(crate) fn keep_awake(_: &str, _: &Window, _: &mut App) -> Result<AwakeToken, SystemError> {
-    Err(SystemError::Unsupported)
+pub(crate) fn keep_awake(
+    reason: &str,
+    window: &Window,
+    cx: &mut App,
+) -> Result<AwakeToken, SystemError> {
+    if !bus::session_bus_configured() {
+        return Err(SystemError::Unavailable("a D-Bus session bus".into()));
+    }
+    let inhibition = awake::Inhibition::start(
+        cx.background_executor().clone(),
+        bus::parent_window(bus::xid(window)),
+        crate::system::app_info().name,
+        reason.to_owned(),
+    );
+    Ok(Box::new(inhibition))
 }
 
-pub(crate) fn request_attention(_: Attention, _: &Window, _: &App) {}
+/// GPUI sets the X11 urgency hint, which the window manager shows until the window is focused,
+/// and does nothing when the window is active. Wayland's xdg-activation has no such request
+/// GPUI makes, so there it does nothing. Both levels ask the same way.
+pub(crate) fn request_attention(_: Attention, window: &Window, _: &App) {
+    window.request_attention();
+}
 
 pub(crate) fn secure_save(
-    _: String,
-    _: String,
-    _: Secret,
-    _: &App,
+    service: String,
+    account: String,
+    secret: Secret,
+    cx: &App,
 ) -> Task<Result<(), SystemError>> {
-    Task::ready(Err(SystemError::Unsupported))
+    let info = crate::system::app_info();
+    let executor = cx.background_executor().clone();
+    cx.background_executor().spawn(async move {
+        bus::within(
+            &executor,
+            bus::PROMPT_TIMEOUT,
+            "the Secret Service",
+            async { secret::save(&service, &account, &secret, &info.id, &info.name).await },
+        )
+        .await
+    })
 }
 
 pub(crate) fn secure_load(
-    _: String,
-    _: String,
-    _: &App,
+    service: String,
+    account: String,
+    cx: &App,
 ) -> Task<Result<Option<Secret>, SystemError>> {
-    Task::ready(Err(SystemError::Unsupported))
+    let executor = cx.background_executor().clone();
+    cx.background_executor().spawn(async move {
+        bus::within(
+            &executor,
+            bus::PROMPT_TIMEOUT,
+            "the Secret Service",
+            async { secret::load(&service, &account).await },
+        )
+        .await
+    })
 }
 
-pub(crate) fn secure_delete(_: String, _: String, _: &App) -> Task<Result<bool, SystemError>> {
-    Task::ready(Err(SystemError::Unsupported))
+pub(crate) fn secure_delete(
+    service: String,
+    account: String,
+    cx: &App,
+) -> Task<Result<bool, SystemError>> {
+    let executor = cx.background_executor().clone();
+    cx.background_executor().spawn(async move {
+        bus::within(
+            &executor,
+            bus::PROMPT_TIMEOUT,
+            "the Secret Service",
+            async { secret::delete(&service, &account).await },
+        )
+        .await
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn supports_matches_the_platform_table() {
+        assert!(supports(Capability::Notifications));
+        assert!(supports(Capability::Badge));
+        assert!(!supports(Capability::Share));
+        assert!(supports(Capability::RevealInFileManager));
+        assert!(supports(Capability::LaunchAtLogin));
+        assert!(supports(Capability::KeepAwake));
+        assert!(supports(Capability::RequestAttention));
+        assert!(supports(Capability::SecureStorage));
+    }
+
+    #[test]
+    fn version_id_is_read_quoted_or_bare() {
+        assert_eq!(
+            os_release_version("NAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\n").as_deref(),
+            Some("24.04")
+        );
+        assert_eq!(
+            os_release_version("ID=fedora\nVERSION_ID=41\n").as_deref(),
+            Some("41")
+        );
+        assert_eq!(os_release_version("VERSION_ID='12'").as_deref(), Some("12"));
+        assert_eq!(os_release_version("ID=arch\n"), None);
+        assert_eq!(os_release_version("VERSION_ID=\"\"\n"), None);
+    }
 }
