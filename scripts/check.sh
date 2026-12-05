@@ -9,6 +9,7 @@
 #            With the Android rustup targets and ANDROID_NDK_HOME, also clippy for Android; with
 #            the SDK and a JDK too, the Kotlin library's unit tests and lint.
 #   Windows: clippy (run from Git Bash). The WinUI smoke runs in CI, where the runtime is installed.
+#   Linux and Windows: also the packaging crate (crates/native-gpui-app): its tests and clippy.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
@@ -45,7 +46,7 @@ formatting() {
 
 own_docs() {
   touch src/lib.rs
-  RUSTDOCFLAGS="-D warnings" cargo doc --no-deps 2>&1 |
+  RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p native-gpui -p native-gpui-app 2>&1 |
     grep -vE '^\s*(Documenting|Finished|Generated|Compiling|Checking)|future version of Rust|future-incompat'
   return "${PIPESTATUS[0]}"
 }
@@ -162,6 +163,8 @@ portable() {
   step 'formatting'                   formatting
   step 'clippy'                       cargo clippy --release --all-targets -- -D warnings
   step 'unit tests'                   cargo test --release --lib
+  step 'packaging tests'              cargo test -p native-gpui-app
+  step 'packaging clippy'             cargo clippy -p native-gpui-app --all-targets -- -D warnings
   step 'docs resolve'                 own_docs
   step 'no warnings in src/, examples/ or probes/' own_warnings
 }
