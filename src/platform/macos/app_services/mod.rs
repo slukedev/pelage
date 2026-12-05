@@ -1,116 +1,181 @@
-//! `native_gpui::system` on macOS: a stub until the macOS implementation lands. Every call
-//! answers [`SystemError::Unsupported`] and [`supports`] answers `false`, except that
-//! [`app_dirs`] already derives the folders where that needs nothing but environment variables.
+//! `native_gpui::system` on macOS: `UNUserNotificationCenter`, the Dock tile's badge,
+//! `NSSharingServicePicker`, `NSWorkspace`, `SMAppService`, an `IOPMAssertion`,
+//! `NSApp.requestUserAttention` and the Keychain.
+//!
+//! AppKit runs on the main thread, where GPUI calls in. What can block (the Keychain, the
+//! login items daemon, the file system) runs on the background executor, and the
+//! notification center's completion handlers, which arrive on any queue, only send on a
+//! channel.
 
-use std::path::PathBuf;
+mod keychain;
+mod login;
+mod notifications;
+pub(crate) mod rules;
+mod share;
+
+use std::sync::OnceLock;
 
 use gpui::{App, Task, Window};
+use objc2_app_kit::{NSApplication, NSRequestUserAttentionType};
+use objc2_core_foundation::CFString;
+use objc2_foundation::{
+    MainThreadMarker, NSBundle, NSFileManager, NSLocale, NSProcessInfo, NSSearchPathDirectory,
+    NSSearchPathDomainMask, NSString,
+};
+use objc2_io_kit::{
+    IOPMAssertionCreateWithName, IOPMAssertionID, IOPMAssertionRelease, kIOPMAssertionLevelOn,
+    kIOReturnSuccess,
+};
 
 use crate::core::system::{
-    AppDirs, AppInfo, Attention, Capability, LoginItemStatus, NotificationId,
-    NotificationPermission, PreparedNotification, RevealRequest, Secret, ShareOutcome,
-    ShareRequest, SystemError, SystemInfo, apple_dirs,
+    AppDirs, AppInfo, Attention, Capability, SystemError, SystemInfo, apple_dirs,
 };
 use crate::system::AwakeToken;
 
-pub(crate) fn supports(_: Capability) -> bool {
-    false
+pub(crate) use keychain::{secure_delete, secure_load, secure_save};
+pub(crate) use login::{launch_at_login, set_launch_at_login};
+pub(crate) use notifications::{
+    notification_permission, notify, request_notification_permission, withdraw_notification,
+};
+pub(crate) use share::{reveal_in_file_manager, share};
+
+/// Every capability exists on macOS. Notifications and launch at login also need the app to
+/// run from its `.app` bundle; without one those calls answer
+/// [`SystemError::Unavailable`].
+pub(crate) fn supports(capability: Capability) -> bool {
+    match capability {
+        Capability::Notifications
+        | Capability::Badge
+        | Capability::Share
+        | Capability::RevealInFileManager
+        | Capability::LaunchAtLogin
+        | Capability::KeepAwake
+        | Capability::RequestAttention
+        | Capability::SecureStorage => true,
+    }
+}
+
+fn info_string(bundle: &NSBundle, key: &str) -> Option<String> {
+    let value = bundle.objectForInfoDictionaryKey(&NSString::from_str(key))?;
+    let text = value.downcast::<NSString>().ok()?;
+    Some(text.to_string())
+}
+
+/// Whether the process runs from an `.app` bundle with an identifier. Constant for the
+/// process, so asked once.
+fn in_app_bundle() -> bool {
+    static BUNDLED: OnceLock<bool> = OnceLock::new();
+    *BUNDLED.get_or_init(|| {
+        let bundle = NSBundle::mainBundle();
+        let identifier = bundle.bundleIdentifier().map(|id| id.to_string());
+        rules::is_app_bundle(identifier.as_deref(), &bundle.bundlePath().to_string())
+    })
+}
+
+fn require_app_bundle() -> Result<(), SystemError> {
+    if in_app_bundle() {
+        Ok(())
+    } else {
+        Err(SystemError::Unavailable(rules::NEEDS_BUNDLE.into()))
+    }
 }
 
 pub(crate) fn os_app_info() -> Option<AppInfo> {
-    None
+    static INFO: OnceLock<Option<AppInfo>> = OnceLock::new();
+    INFO.get_or_init(|| {
+        let bundle = NSBundle::mainBundle();
+        let identifier = bundle.bundleIdentifier().map(|id| id.to_string());
+        rules::bundle_app_info(
+            identifier.as_deref(),
+            info_string(&bundle, "CFBundleDisplayName").as_deref(),
+            info_string(&bundle, "CFBundleName").as_deref(),
+            info_string(&bundle, "CFBundleShortVersionString").as_deref(),
+            info_string(&bundle, "CFBundleVersion").as_deref(),
+        )
+    })
+    .clone()
 }
 
 pub(crate) fn system_info() -> SystemInfo {
-    SystemInfo::unknown()
+    let version = NSProcessInfo::processInfo().operatingSystemVersion();
+    SystemInfo {
+        os_version: rules::os_version(
+            version.majorVersion,
+            version.minorVersion,
+            version.patchVersion,
+        ),
+        locale: NSLocale::currentLocale().localeIdentifier().to_string(),
+        ..SystemInfo::unknown()
+    }
 }
 
+/// `~/Library`, or the container's Library in the sandbox.
 pub(crate) fn app_dirs(id: &str) -> Result<AppDirs, SystemError> {
-    let home =
-        home().ok_or_else(|| SystemError::Unavailable("no home directory ($HOME)".into()))?;
-    apple_dirs(&home.join("Library"), Some(id))
+    let urls = NSFileManager::defaultManager().URLsForDirectory_inDomains(
+        NSSearchPathDirectory::LibraryDirectory,
+        NSSearchPathDomainMask::UserDomainMask,
+    );
+    let library = urls
+        .firstObject()
+        .and_then(|url| url.to_file_path())
+        .ok_or_else(|| SystemError::Unavailable("the user's Library folder".into()))?;
+    apple_dirs(&library, Some(id))
 }
 
-fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
+fn main_thread() -> Result<MainThreadMarker, SystemError> {
+    MainThreadMarker::new().ok_or_else(|| SystemError::Failed("called off the main thread".into()))
 }
 
-pub(crate) fn notification_permission(
-    _: &App,
-) -> Task<Result<NotificationPermission, SystemError>> {
-    Task::ready(Err(SystemError::Unsupported))
+/// The Dock tile's badge, which needs no notification permission on macOS.
+pub(crate) fn set_badge(count: Option<u32>, _: &Window, _: &App) -> Task<Result<(), SystemError>> {
+    Task::ready(main_thread().map(|mtm| {
+        let label = rules::badge_label(count).map(|label| NSString::from_str(&label));
+        NSApplication::sharedApplication(mtm)
+            .dockTile()
+            .setBadgeLabel(label.as_deref());
+    }))
 }
 
-pub(crate) fn request_notification_permission(
-    _: &Window,
-    _: &App,
-) -> Task<Result<NotificationPermission, SystemError>> {
-    Task::ready(Err(SystemError::Unsupported))
+/// An `IOPMAssertion` that keeps the display from idling to sleep. Each guard holds its own;
+/// the system keeps the display on while any is held.
+struct DisplayAssertion(IOPMAssertionID);
+
+impl Drop for DisplayAssertion {
+    fn drop(&mut self) {
+        // Nothing to do if powerd no longer knows the id; the assertion is gone either way.
+        let _ = IOPMAssertionRelease(self.0);
+    }
 }
 
-pub(crate) fn notify(_: PreparedNotification, _: &App) -> Task<Result<(), SystemError>> {
-    Task::ready(Err(SystemError::Unsupported))
+pub(crate) fn keep_awake(reason: &str, _: &Window, _: &mut App) -> Result<AwakeToken, SystemError> {
+    // kIOPMAssertPreventUserIdleDisplaySleep is a CFSTR macro, so not in the bindings.
+    let kind = CFString::from_static_str("PreventUserIdleDisplaySleep");
+    let name = CFString::from_str(reason);
+    let mut id: IOPMAssertionID = 0;
+    // SAFETY: both strings are live CFStrings for the call and `id` is a valid out pointer.
+    let status = unsafe {
+        IOPMAssertionCreateWithName(Some(&kind), kIOPMAssertionLevelOn, Some(&name), &mut id)
+    };
+    if status != kIOReturnSuccess {
+        return Err(SystemError::Failed(format!(
+            "the power assertion was refused ({status:#x})"
+        )));
+    }
+    Ok(Box::new(DisplayAssertion(id)))
 }
 
-pub(crate) fn withdraw_notification(_: NotificationId, _: &App) -> Task<Result<(), SystemError>> {
-    Task::ready(Err(SystemError::Unsupported))
-}
-
-pub(crate) fn set_badge(_: Option<u32>, _: &Window, _: &App) -> Task<Result<(), SystemError>> {
-    Task::ready(Err(SystemError::Unsupported))
-}
-
-pub(crate) fn share(
-    _: ShareRequest,
-    _: &Window,
-    _: &App,
-) -> Task<Result<ShareOutcome, SystemError>> {
-    Task::ready(Err(SystemError::Unsupported))
-}
-
-pub(crate) fn reveal_in_file_manager(
-    _: RevealRequest,
-    _: &Window,
-    _: &App,
-) -> Task<Result<(), SystemError>> {
-    Task::ready(Err(SystemError::Unsupported))
-}
-
-pub(crate) fn launch_at_login(_: &App) -> Task<Result<LoginItemStatus, SystemError>> {
-    Task::ready(Err(SystemError::Unsupported))
-}
-
-pub(crate) fn set_launch_at_login(
-    _: bool,
-    _: &Window,
-    _: &App,
-) -> Task<Result<LoginItemStatus, SystemError>> {
-    Task::ready(Err(SystemError::Unsupported))
-}
-
-pub(crate) fn keep_awake(_: &str, _: &Window, _: &mut App) -> Result<AwakeToken, SystemError> {
-    Err(SystemError::Unsupported)
-}
-
-pub(crate) fn request_attention(_: Attention, _: &Window, _: &App) {}
-
-pub(crate) fn secure_save(
-    _: String,
-    _: String,
-    _: Secret,
-    _: &App,
-) -> Task<Result<(), SystemError>> {
-    Task::ready(Err(SystemError::Unsupported))
-}
-
-pub(crate) fn secure_load(
-    _: String,
-    _: String,
-    _: &App,
-) -> Task<Result<Option<Secret>, SystemError>> {
-    Task::ready(Err(SystemError::Unsupported))
-}
-
-pub(crate) fn secure_delete(_: String, _: String, _: &App) -> Task<Result<bool, SystemError>> {
-    Task::ready(Err(SystemError::Unsupported))
+/// Bounces the Dock icon: once for [`Attention::Informational`], until the app is active for
+/// [`Attention::Critical`]. AppKit ignores the request while the app is active, and ends a
+/// critical one when the user switches to the app.
+pub(crate) fn request_attention(attention: Attention, _: &Window, _: &App) {
+    let Ok(mtm) = main_thread() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    if app.isActive() {
+        return;
+    }
+    app.requestUserAttention(NSRequestUserAttentionType(rules::attention_request(
+        attention,
+    )));
 }
