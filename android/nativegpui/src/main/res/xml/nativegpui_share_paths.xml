@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ShareFileProvider serves this one cache folder, where `system::share` stages the files it
+     shares (`SHARE_FOLDER` in app_services_plan.rs), and nothing else. -->
+<paths>
+    <cache-path name="share" path="native-gpui-share/" />
+</paths>
