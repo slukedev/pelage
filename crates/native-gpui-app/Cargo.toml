@@ -11,6 +11,9 @@ publish = false
 name = "native_gpui_app"
 path = "src/lib.rs"
 
+[[bin]]
+name = "native-gpui-app"
+path = "src/main.rs"
 
 [dependencies]
 png = "0.18.1"

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Field Notes
+Comment=Notes that sync across your devices.
+Exec=field-notes %U
+Icon=com.example.field-notes
+Terminal=false
+Categories=Office;
+MimeType=application/vnd.example.fieldnotes;text/plain;x-scheme-handler/fieldnotes;
+StartupWMClass=com.example.field-notes
