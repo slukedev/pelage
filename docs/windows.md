@@ -65,6 +65,17 @@ An app that opens its own windows needs an application manifest (Windows 10 `sup
 PerMonitorV2, Common Controls 6); GPUI embeds one by default. Without it XAML fails fast at
 startup.
 
+## App services
+
+`native_gpui::system` posts notifications through the Windows App SDK's `AppNotificationManager`,
+so they need the runtime above; an unpackaged app is registered with Windows the first time it
+posts, and an elevated process gets none. All notifications share one toast group, so `thread`
+has no effect. The badge is a taskbar overlay icon. `share` answers `Cancelled` for a dismissed
+sheet only on Windows 10 2004 and later. Launch at login is the `Run` key, or the package's
+startup task under MSIX; one the user turned off in Task Manager reads `RequiresApproval`.
+`SecureStore` uses Credential Manager and splits secrets over 2,560 bytes across several
+credentials. See [system.md](system.md).
+
 ## Known limits
 
 - Mica is unverified: the CI runner renders in software, where DWM draws no backdrop; the

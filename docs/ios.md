@@ -173,6 +173,15 @@ the desktop platforms it runs only after the user picks a path.
 `save_file` still works: the picker moves an empty placeholder to where the user puts it and
 answers its path, whose security scope stays open for the app to write. Prefer `save_file_with`.
 
+## App services
+
+`native_gpui::system` uses `UNUserNotificationCenter` for notifications and the badge,
+`UIActivityViewController` for sharing, `idleTimerDisabled` to keep the screen on and the
+Keychain for `SecureStore`. `notify` answers `Denied` until the user has allowed notifications,
+so call `request_notification_permission` first; the badge also needs the user's badge setting.
+One share sheet shows at a time. Reveal in file manager and launch at login are `Unsupported`,
+and `request_attention` does nothing. See [system.md](system.md).
+
 ## Known limits
 
 - No iPad. No multiple windows or scenes, no sidebar column, no Stage Manager sizes.

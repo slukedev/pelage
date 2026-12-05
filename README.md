@@ -176,6 +176,44 @@ fn main() {
 }
 ```
 
+App services: set the app's identity at launch, ask before notifying, and keep a token in the system's secure store.
+
+```rust
+use native_gpui::system::{self, Notification, NotificationPermission, Secret, SecureStore};
+
+fn launch(cx: &mut App) {
+    // Before any other system call: the id names the app's folders and its secure store.
+    system::configure(native_gpui::app_info!()).expect("a valid app id");
+    // ...open the window
+}
+
+impl Account {
+    fn remind(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let asked = system::request_notification_permission(window, cx);
+        cx.spawn(async move |_, cx| {
+            if asked.await != Ok(NotificationPermission::Granted) {
+                return;
+            }
+            let reminder = Notification::new("Sync").body("Your notes are backed up.");
+            if let Err(error) = cx.update(|cx| system::notify(reminder, cx)).await {
+                eprintln!("notify: {error}");
+            }
+        })
+        .detach();
+    }
+
+    fn save_token(&mut self, token: String, cx: &mut Context<Self>) {
+        let saved = SecureStore::for_app().save("sync", Secret::from(token), cx);
+        cx.spawn(async move |_, _| {
+            if let Err(error) = saved.await {
+                eprintln!("secure store: {error}");
+            }
+        })
+        .detach();
+    }
+}
+```
+
 Run the gallery with `cargo run --release --example gallery` (on iOS, `scripts/ios/run.sh gallery`; on Android, `scripts/android/run.sh gallery`). On macOS, `custom_glass` and `glass_variants` also need `--features private-api` (undocumented material values and private AppKit selectors, off by default). Without it, `set_corner_radius` does nothing and windows keep the system's corners.
 
 ## Features
@@ -189,6 +227,8 @@ Run the gallery with `cargo run --release --example gallery` (on iOS, `scripts/i
 - **Menus:** the menu bar on macOS, hardware keyboard commands on iOS, a title-area menu bar on Windows, a primary menu on Linux, and context menus everywhere, all from one menu model.
 - **Theme and motion:** live light and dark, accent, high contrast and reduced motion from the OS, and dynamic colour from the wallpaper on Android; springs and curves with macOS, Fluent, Adwaita and Material 3 Expressive presets, timed by the display's refresh rate.
 - **Haptics:** `haptic` plays iPhone's and Android's feedback; a no-op elsewhere.
+- **App services:** notifications, the app badge, sharing, reveal in the file manager, launch at login, keeping the display awake, requesting attention and secure storage, plus the app's folders and identity, in `native_gpui::system`. `supports` says what a platform cannot do. What each platform uses: [docs/system.md](docs/system.md).
+- **Packaging:** one `NativeApp.toml` describes the app, and `native-gpui-app` writes every platform's icons, Info.plist, manifests and resources from it, from `build.rs` or the command line. See [docs/app.md](docs/app.md).
 - **Platform extras (macOS only):** liquid glass and materials, Quick Look, Services, AirDrop and share sheets, window tabs.
 
 Platform-only options compile everywhere and are ignored where they do not apply, so app code needs no `cfg`.
@@ -204,6 +244,7 @@ Platform-only options compile everywhere and are ignored where they do not apply
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): the shared core and the per-platform realizers.
 - [docs/ios.md](docs/ios.md), [docs/android.md](docs/android.md), [docs/windows.md](docs/windows.md) and [docs/linux.md](docs/linux.md): platform notes and deployment.
+- [docs/system.md](docs/system.md): app services per platform. [docs/app.md](docs/app.md): `NativeApp.toml` and packaging.
 - [CONTRIBUTING.md](CONTRIBUTING.md): building, the gate and commit style.
 - [SECURITY.md](SECURITY.md): reporting a vulnerability.
 

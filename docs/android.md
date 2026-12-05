@@ -347,7 +347,8 @@ background threads; the permission prompt, the share sheet and the screen flag o
   `request_notification_permission` shows the system's prompt (one at a time; a second request
   answers `Unavailable`), and `notification_permission` answers `NotDetermined` until the user
   has been asked, and while Android would still ask again. The small icon is the drawable
-  `ic_stat_notify`: declare your own of that name, a white glyph on transparency.
+  `ic_stat_notify`: declare your own of that name, a white glyph on transparency, or let
+  `native-gpui-app` generate one ([app.md](app.md)).
 - **The badge** is `Unsupported`: launchers draw it from the app's notifications.
 - **Share** opens the system's share sheet. Files are hard linked into
   `cache/native-gpui-share/` (copied when they are on another file system, up to 1 GiB per
@@ -364,6 +365,8 @@ background threads; the permission prompt, the share sheet and the screen flag o
   **system info** `Build.VERSION.RELEASE`, the default locale, and `Tablet` from a smallest width
   of 600 dp; **app dirs** `files/config`, `files/data`, `cache` and `no_backup/logs`.
 - Reveal in file manager and launch at login are `Unsupported`; `request_attention` does nothing.
+
+Every platform's behaviour is in [system.md](system.md).
 
 ### The gallery
 

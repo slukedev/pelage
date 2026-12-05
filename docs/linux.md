@@ -71,6 +71,17 @@ reveal over 250 ms and turn their arrow over 200 ms; entry row titles float over
 transition lands at once; the spinner keeps turning, as `AdwSpinner` does. The pulsing bar and
 spinner ask for frames only while on screen.
 
+## App services
+
+`native_gpui::system` reaches the desktop over the session bus. Notifications go through the
+Notification portal or a notification server; there is no permission to ask for, so the answer
+is `Granted` whenever one answers, and the subtitle becomes the body's first line. `share` is
+`Unsupported`. The badge is a Unity `LauncherEntry` signal that the dock may show or not.
+`request_attention` sets the X11 urgency hint and does nothing on Wayland. Launch at login
+writes an XDG autostart entry, or asks the Background portal in Flatpak and Snap. `SecureStore`
+uses the Secret Service over an encrypted session and refuses one that offers only plain
+sessions. See [system.md](system.md).
+
 ## Known limits
 
 - Tested only on X11 under Xvfb with lavapipe and a fake Settings portal (CI and

@@ -47,7 +47,7 @@ release_date = "2026-12-01"         # YYYY-MM-DD. AppStream release of this vers
 [icon]
 source = "icon.png"                 # Required. Square PNG, 1024x1024 or larger.
 dark = "icon-dark.png"              # iOS dark appearance.
-tinted = "icon-tinted.png"          # iOS tinted appearance, Android themed (monochrome) icon.
+tinted = "icon-tinted.png"          # iOS tinted appearance, Android themed icon and notification icon.
 background = "#F4F1EA"              # Android adaptive background, MSIX tile, iOS flattening.
 android_inset = 21                  # dp of margin on each side of the 108 dp adaptive canvas.
 linux_svg = "icon.svg"              # Scalable icon for Linux, copied as is after checks.
@@ -155,10 +155,17 @@ Without a category the desktop entry says `Utility` and the others say nothing.
 | `calendars` | `NSCalendarsFullAccessUsageDescription` | `READ_CALENDAR`, `WRITE_CALENDAR` | `appointments` |
 | `bluetooth` | `NSBluetoothAlwaysUsageDescription` | `BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN` | `bluetooth` |
 | `local_network` | `NSLocalNetworkUsageDescription` | `INTERNET` | `privateNetworkClientServer` |
-| `notifications` | none: Apple asks without a string | `POST_NOTIFICATIONS` | |
+| `notifications` | none: Apple asks without a string | none: the nativegpui library declares `POST_NOTIFICATIONS` | |
 
 Android and Windows do not show the sentence; it is still required, so every platform's manifest
 says why. Linux has no permission manifest: portals ask at the time of use.
+
+An Android app gets `POST_NOTIFICATIONS` from the nativegpui library's manifest whether or not
+it sets `notifications`. One that never notifies removes it in its own manifest:
+
+```xml
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS" tools:node="remove" />
+```
 
 ## Generating
 
@@ -216,7 +223,9 @@ target/native-app/
     └── res/
         ├── mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png, ic_launcher_round.png
         ├── mipmap-anydpi-v26/ic_launcher.xml, ic_launcher_round.xml
+        ├── drawable/ic_stat_notify.png                        24 px, the notification icon
         ├── drawable-{mdpi..xxxhdpi}/ic_launcher_foreground.png, ic_launcher_monochrome.png
+        ├── drawable-{hdpi..xxxhdpi}/ic_stat_notify.png        36 to 96 px
         └── values/ic_launcher_background.xml, strings.xml
 ```
 
@@ -305,6 +314,10 @@ sign` with the certificate whose subject is `msix_publisher`. The package depend
 `Microsoft.WindowsAppRuntime.2` framework package; set its `MinVersion` to the runtime version
 you test with (the generator writes `0.0.0.0`).
 
+The MSIX manifest also declares a startup task (`windows.startupTask`), which
+`system::set_launch_at_login` turns on and off when the app runs packaged. It starts off, and
+its `TaskId` comes from the id: `com.example.field-notes` gives `ComExampleFieldNotesStartup`.
+
 ### Linux
 
 Install `<id>.desktop` to `share/applications/`, `<id>.metainfo.xml` to `share/metainfo/`,
@@ -347,11 +360,17 @@ android {
 ```
 
 The fragment sets `android:icon`, `android:roundIcon` and `android:label` (`@string/app_name`)
-with `tools:replace`, adds the permissions, and adds intent filters to
+with `tools:replace`, adds the permissions except `POST_NOTIFICATIONS` (the library declares
+it), and adds intent filters to
 `NativeGpuiActivity`, the launcher activity and the app's only exported component: `VIEW` with
 `DEFAULT` and `BROWSABLE` for each URL scheme, and `VIEW` with `DEFAULT` for each document MIME
 type on `content:` URIs. Nothing else is exported. The app reads the URL or document from its
 launch intent.
+
+`ic_stat_notify` replaces the library's notification bell. It is a white mask on
+transparency, as Android draws status bar icons from alpha alone: the tinted icon's brightness
+times its alpha, else the source's alpha. An opaque source with no tinted icon has no shape to
+mask, so nothing is written and the bell stays; set `[icon] tinted` to get one.
 
 `scripts/android/build.sh` and the sample's Gradle file do not read the manifest yet; the snippet
 above is the integration, unverified here because no Android SDK was available.
