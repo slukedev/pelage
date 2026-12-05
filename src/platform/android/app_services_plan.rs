@@ -8,6 +8,8 @@ use std::fs;
 use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::core::system::{
     AppInfo, DeviceKind, NotificationPermission, ShareItem, SystemError, SystemInfo,
@@ -166,9 +168,13 @@ pub(crate) fn context_dirs(text: &str) -> Option<ContextDirs> {
 /// `res/xml/nativegpui_share_paths.xml` names the same folder.
 pub(crate) const SHARE_FOLDER: &str = "native-gpui-share";
 
-/// The most bytes one share copies. Files on the app's own storage are hard linked and cost
-/// nothing; this bounds the copies of files that cannot be linked.
-pub(crate) const SHARE_COPY_MAX_BYTES: u64 = 1024 * 1024 * 1024;
+/// The most bytes one share copies.
+pub(crate) const SHARE_MAX_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// How long a share's files stay for the receiving app, whose read grant lasts as long as its
+/// task: a mail draft may read its attachment only when it is sent. `ShareSheet.KEEP_MILLIS`
+/// in Kotlin, which sweeps at startup, is the same.
+pub(crate) const SHARE_KEEP: Duration = Duration::from_secs(60 * 60);
 
 /// What one share hands Kotlin: the text, links one per line, and the resolved files.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -214,8 +220,8 @@ pub(crate) fn staged_name(name: Option<&OsStr>) -> String {
 pub(crate) fn share_nonce() -> String {
     let mut hasher = RandomState::new().build_hasher();
     hasher.write_u128(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
             .map(|time| time.as_nanos())
             .unwrap_or_default(),
     );
@@ -224,35 +230,39 @@ pub(crate) fn share_nonce() -> String {
     format!("{high:016x}{low:016x}")
 }
 
-/// Puts each of `files` in `root/<nonce>/<index>/<name>`: a hard link where the file system
-/// allows one, else a copy (at most [`SHARE_COPY_MAX_BYTES`] in all). Then removes every older
-/// share under `root`, whose grants the receiving apps had their chance to use. Blocking.
+/// One share stages at a time, so a sweep never sees a batch that is still being written.
+static STAGING: Mutex<()> = Mutex::new(());
+
+/// Copies each of `files` to `root/<nonce>/<index>/<name>`, at most [`SHARE_MAX_BYTES`] in
+/// all. A copy, not a link, so the app may rewrite or delete its file once shared. Then removes
+/// the shares under `root` older than [`SHARE_KEEP`] at `now`. Blocking.
 pub(crate) fn stage_files(
     root: &Path,
     nonce: &str,
     files: &[PathBuf],
+    now: SystemTime,
 ) -> Result<Vec<PathBuf>, SystemError> {
-    let failed =
-        |error: io::Error| SystemError::Failed(format!("cannot stage a shared file: {error}"));
+    stage_within(root, nonce, files, now, SHARE_MAX_BYTES)
+}
+
+fn stage_within(
+    root: &Path,
+    nonce: &str,
+    files: &[PathBuf],
+    now: SystemTime,
+    max_bytes: u64,
+) -> Result<Vec<PathBuf>, SystemError> {
+    let _staging = STAGING.lock().unwrap_or_else(PoisonError::into_inner);
     create_private_dir(root)?;
     let batch = root.join(nonce);
     create_private_dir(&batch)?;
-    let mut copied = 0u64;
+    let mut budget = max_bytes;
     let mut staged = Vec::with_capacity(files.len());
     let result = files.iter().enumerate().try_for_each(|(index, file)| {
         let dir = batch.join(index.to_string());
         create_private_dir(&dir)?;
         let target = dir.join(staged_name(file.file_name()));
-        if fs::hard_link(file, &target).is_err() {
-            let size = fs::metadata(file).map_err(failed)?.len();
-            copied = copied.saturating_add(size);
-            if copied > SHARE_COPY_MAX_BYTES {
-                return Err(SystemError::Failed(
-                    "the shared files are too large to copy for sharing".into(),
-                ));
-            }
-            fs::copy(file, &target).map_err(failed)?;
-        }
+        budget -= copy_within(file, &target, budget)?;
         staged.push(target);
         Ok(())
     });
@@ -260,11 +270,37 @@ pub(crate) fn stage_files(
         let _ = fs::remove_dir_all(&batch);
         return Err(error);
     }
-    remove_older_shares(root, nonce);
+    remove_stale_shares(root, nonce, now);
     Ok(staged)
 }
 
-fn remove_older_shares(root: &Path, keep: &str) {
+/// Copies `source` to a new file `target`, failing once it passes `budget` bytes (a file that
+/// grows while it is copied included). The bytes copied.
+fn copy_within(source: &Path, target: &Path, budget: u64) -> Result<u64, SystemError> {
+    let failed =
+        |error: io::Error| SystemError::Failed(format!("cannot stage a shared file: {error}"));
+    let mut input = fs::File::open(source).map_err(failed)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut output = options.open(target).map_err(failed)?;
+    let copied = io::copy(
+        &mut io::Read::take(&mut input, budget.saturating_add(1)),
+        &mut output,
+    )
+    .map_err(failed)?;
+    if copied > budget {
+        return Err(SystemError::Failed(
+            "the shared files are too large to copy for sharing".into(),
+        ));
+    }
+    Ok(copied)
+}
+
+/// Removes every entry of `root` but `keep` last changed [`SHARE_KEEP`] or more from `now`,
+/// either way, so a clock set back does not keep a share forever.
+fn remove_stale_shares(root: &Path, keep: &str, now: SystemTime) {
     let Ok(entries) = fs::read_dir(root) else {
         return;
     };
@@ -272,12 +308,23 @@ fn remove_older_shares(root: &Path, keep: &str) {
         if entry.file_name() == keep {
             continue;
         }
+        // `DirEntry::metadata` does not follow a link.
+        let Ok(changed) = entry.metadata().and_then(|metadata| metadata.modified()) else {
+            continue;
+        };
+        let age = now
+            .duration_since(changed)
+            .unwrap_or_else(|ahead| ahead.duration());
+        if age < SHARE_KEEP {
+            continue;
+        }
         let path = entry.path();
         // `remove_dir_all` does not follow a link it finds; a stray file is removed as is. One
         // that cannot be removed now is tried again on the next share.
-        let _ = match entry.file_type() {
-            Ok(kind) if kind.is_dir() => fs::remove_dir_all(&path),
-            _ => fs::remove_file(&path),
+        let _ = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            fs::remove_dir_all(&path)
+        } else {
+            fs::remove_file(&path)
         };
     }
 }
@@ -430,33 +477,98 @@ mod tests {
         assert_ne!(a, share_nonce());
     }
 
-    #[test]
-    fn staging_links_each_file_into_its_own_folder_and_drops_older_shares() {
-        let temp = TempDir::new();
+    fn sources(temp: &TempDir) -> (PathBuf, PathBuf) {
         let source = temp.path().join("source");
-        fs::create_dir(&source).unwrap();
         let a = source.join("same.txt");
         let b = source.join("other").join("same.txt");
-        fs::create_dir(b.parent().unwrap()).unwrap();
+        fs::create_dir_all(b.parent().unwrap()).unwrap();
         fs::write(&a, "a").unwrap();
         fs::write(&b, "b").unwrap();
+        (a, b)
+    }
+
+    #[test]
+    fn staging_copies_each_file_into_its_own_folder() {
+        let temp = TempDir::new();
+        let (a, b) = sources(&temp);
         let root = temp.path().join(SHARE_FOLDER);
 
-        let first = stage_files(&root, "first", std::slice::from_ref(&a)).unwrap();
-        assert_eq!(first, [root.join("first/0/same.txt")]);
-
-        let second = stage_files(&root, "second", &[a.clone(), b.clone()]).unwrap();
+        let staged = stage_files(&root, "n", &[a.clone(), b], SystemTime::now()).unwrap();
         assert_eq!(
-            second,
-            [
-                root.join("second/0/same.txt"),
-                root.join("second/1/same.txt")
-            ]
+            staged,
+            [root.join("n/0/same.txt"), root.join("n/1/same.txt")]
         );
-        assert_eq!(fs::read_to_string(&second[0]).unwrap(), "a");
-        assert_eq!(fs::read_to_string(&second[1]).unwrap(), "b");
+        assert_eq!(fs::read_to_string(&staged[0]).unwrap(), "a");
+        assert_eq!(fs::read_to_string(&staged[1]).unwrap(), "b");
+
+        fs::write(&a, "rewritten").unwrap();
+        fs::remove_file(&a).unwrap();
+        assert_eq!(
+            fs::read_to_string(&staged[0]).unwrap(),
+            "a",
+            "a copy, not a second name for the app's file"
+        );
+    }
+
+    #[test]
+    fn a_new_share_keeps_recent_shares_and_drops_stale_ones() {
+        let temp = TempDir::new();
+        let (a, _) = sources(&temp);
+        let root = temp.path().join(SHARE_FOLDER);
+        let now = SystemTime::now();
+        let one = std::slice::from_ref(&a);
+
+        stage_files(&root, "first", one, now).unwrap();
+        stage_files(&root, "second", one, now + SHARE_KEEP / 2).unwrap();
+        assert!(root.join("first/0/same.txt").exists(), "still in reach");
+
+        stage_files(&root, "third", one, now + SHARE_KEEP * 2).unwrap();
         assert!(!root.join("first").exists());
-        assert!(a.exists(), "the app's own file stays");
+        assert!(!root.join("second").exists());
+        assert!(root.join("third/0/same.txt").exists());
+    }
+
+    #[test]
+    fn a_share_far_in_the_future_is_stale_too() {
+        let temp = TempDir::new();
+        let (a, _) = sources(&temp);
+        let root = temp.path().join(SHARE_FOLDER);
+        let now = SystemTime::now();
+        stage_files(&root, "first", std::slice::from_ref(&a), now).unwrap();
+        let before = now.checked_sub(SHARE_KEEP * 2).unwrap();
+        stage_files(&root, "second", std::slice::from_ref(&a), before).unwrap();
+        assert!(!root.join("first").exists());
+    }
+
+    #[test]
+    fn staging_runs_one_share_at_a_time_without_losing_either() {
+        let temp = TempDir::new();
+        let (a, _) = sources(&temp);
+        let root = temp.path().join(SHARE_FOLDER);
+        let now = SystemTime::now();
+        std::thread::scope(|scope| {
+            for index in 0..8 {
+                let (root, a) = (&root, &a);
+                scope.spawn(move || {
+                    stage_files(root, &format!("n{index}"), std::slice::from_ref(a), now).unwrap();
+                });
+            }
+        });
+        for index in 0..8 {
+            assert!(root.join(format!("n{index}/0/same.txt")).exists());
+        }
+    }
+
+    #[test]
+    fn staging_past_the_budget_fails_and_leaves_nothing_behind() {
+        let temp = TempDir::new();
+        let (a, b) = sources(&temp);
+        let root = temp.path().join(SHARE_FOLDER);
+        let now = SystemTime::now();
+        assert!(stage_within(&root, "fits", &[a.clone(), b.clone()], now, 2).is_ok());
+        let error = stage_within(&root, "over", &[a, b], now, 1).unwrap_err();
+        assert!(matches!(error, SystemError::Failed(_)));
+        assert!(!root.join("over").exists());
     }
 
     #[test]
@@ -464,7 +576,7 @@ mod tests {
         let temp = TempDir::new();
         let root = temp.path().join(SHARE_FOLDER);
         let missing = temp.path().join("gone.txt");
-        let error = stage_files(&root, "n", &[missing]).unwrap_err();
+        let error = stage_files(&root, "n", &[missing], SystemTime::now()).unwrap_err();
         assert!(matches!(error, SystemError::Failed(_)));
         assert!(!root.join("n").exists());
     }

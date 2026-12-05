@@ -18,6 +18,7 @@ use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::SystemTime;
 
 use futures_channel::oneshot;
 use gpui::{App, Task, Window};
@@ -217,10 +218,10 @@ pub(crate) fn set_badge(_: Option<u32>, _: &Window, _: &App) -> Task<Result<(), 
     Task::ready(Err(SystemError::Unsupported))
 }
 
-/// The system's share sheet. Files are hard linked (or copied) into the cache folder the
-/// library's `FileProvider` serves and shared as `content://` URIs with a read grant; the
-/// previous share's files are removed. Android does not report a dismissed sheet, so the
-/// answer is [`ShareOutcome::Shared`] once the sheet is up.
+/// The system's share sheet. Files are copied into the cache folder the library's
+/// `FileProvider` serves and shared as `content://` URIs with a read grant; shares older than
+/// [`plan::SHARE_KEEP`] are removed. Android does not report a dismissed sheet, so the answer
+/// is [`ShareOutcome::Shared`] once the sheet is up.
 pub(crate) fn share(
     request: ShareRequest,
     _: &Window,
@@ -232,7 +233,7 @@ pub(crate) fn share(
             Vec::new()
         } else {
             let root = context_dirs()?.cache.join(plan::SHARE_FOLDER);
-            plan::stage_files(&root, &plan::share_nonce(), &parts.files)?
+            plan::stage_files(&root, &plan::share_nonce(), &parts.files, SystemTime::now())?
         };
         Ok::<_, SystemError>((parts.text, plan::file_list(&files)))
     });
@@ -275,7 +276,7 @@ pub(crate) fn set_launch_at_login(
 
 /// `FLAG_KEEP_SCREEN_ON` on the activity's window while any guard lives. Kotlin counts the
 /// guards and sets the flag again on each activity that resumes, so it outlives recreation.
-pub(crate) fn keep_awake(_: &str, _: &Window, _: &mut App) -> Result<AwakeToken, SystemError> {
+pub(crate) fn keep_awake(_: &str, _: &Window, _: &App) -> Result<AwakeToken, SystemError> {
     let status = call_int("acquireAwake", |env, class| {
         env.call_static_method(class, jni_str!("acquireAwake"), jni_sig!("()I"), &[])
     })?;

@@ -59,14 +59,14 @@ object AppServices {
     // UI thread only.
     private val attached = mutableListOf<Attached>()
     private val awake = AwakeCount()
-    private var pendingRequest = 0L
-    private var pendingOwner: Attached? = null
+    private val pending = PendingPermission<Attached>()
 
     private val main by lazy { Handler(Looper.getMainLooper()) }
 
     /** Registers [activity]'s permission launcher and follows its lifecycle. Call in `onCreate`. */
     @MainThread
     fun attach(activity: ComponentActivity) {
+        if (context == null) sweepShares(activity.application)
         context = activity.application
         val launcher = activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             permissionAnswered(granted)
@@ -74,8 +74,7 @@ object AppServices {
         val entry = Attached(activity, launcher)
         attached += entry
         current = entry
-        // A request whose activity was recreated is answered through the new one's launcher.
-        if (pendingRequest != 0L && pendingOwner == null) pendingOwner = entry
+        pending.attached(entry)
         if (awake.held) keepScreenOn(activity, true)
         activity.lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onResume(owner: LifecycleOwner) {
@@ -86,12 +85,15 @@ object AppServices {
             override fun onDestroy(owner: LifecycleOwner) {
                 attached -= entry
                 if (current === entry) current = attached.lastOrNull()
-                if (pendingOwner === entry) {
-                    pendingOwner = null
-                    if (!activity.isChangingConfigurations) answerPending(NO_ACTIVITY)
-                }
+                answer(pending.destroyed(entry, activity.isChangingConfigurations), NO_ACTIVITY)
             }
         })
+    }
+
+    /** Removes shares left from an earlier run, off the UI thread. */
+    private fun sweepShares(app: Application) {
+        val root = File(app.cacheDir, ShareSheet.FOLDER)
+        Thread({ ShareSheet.sweep(root, System.currentTimeMillis()) }, "nativegpui-share-sweep").start()
     }
 
     /** Package name, label, version name and long version code. Any thread. */
@@ -154,34 +156,40 @@ object AppServices {
     fun requestNotificationPermission(request: Long): Int {
         val ctx = context ?: return NOT_ATTACHED
         if (!onMain()) return FAILED
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || Notifications.granted(ctx)) {
-            return Notifications.state(ctx, current?.activity)
-        }
-        if (!Notifications.declared(ctx)) return NOT_DECLARED
-        val entry = current ?: return NO_ACTIVITY
-        if (pendingRequest != 0L) return BUSY
-        return try {
-            Notifications.markAsked(ctx)
-            entry.permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-            pendingRequest = request
-            pendingOwner = entry
-            PENDING
-        } catch (error: Exception) {
-            Log.w(TAG, "requestNotificationPermission: ${error.javaClass.simpleName}")
-            FAILED
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return Notifications.state(ctx, current?.activity)
+        val granted = Notifications.granted(ctx)
+        val step = NotificationRules.request(
+            granted = granted,
+            declared = granted || Notifications.declared(ctx),
+            hasActivity = current != null,
+            busy = pending.waiting,
+        )
+        val entry = current
+        return when (step) {
+            NotificationRules.Request.ANSWER_STATE -> Notifications.state(ctx, entry?.activity)
+            NotificationRules.Request.NOT_DECLARED -> NOT_DECLARED
+            NotificationRules.Request.NO_ACTIVITY -> NO_ACTIVITY
+            NotificationRules.Request.BUSY -> BUSY
+            NotificationRules.Request.LAUNCH -> try {
+                Notifications.markAsked(ctx)
+                checkNotNull(entry).permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                pending.start(request, entry)
+                PENDING
+            } catch (error: Exception) {
+                Log.w(TAG, "requestNotificationPermission: ${error.javaClass.simpleName}")
+                FAILED
+            }
         }
     }
 
     private fun permissionAnswered(granted: Boolean) {
         val ctx = context
-        answerPending(if (granted && ctx != null) Notifications.state(ctx, current?.activity) else DENIED)
+        answer(pending.answered(), if (granted && ctx != null) Notifications.state(ctx, current?.activity) else DENIED)
     }
 
-    private fun answerPending(status: Int) {
-        val request = pendingRequest
+    /** Answers [request] in Rust; 0 is no request. */
+    private fun answer(request: Long, status: Int) {
         if (request == 0L) return
-        pendingRequest = 0L
-        pendingOwner = null
         try {
             nativeAnswer(request, status)
         } catch (error: UnsatisfiedLinkError) {

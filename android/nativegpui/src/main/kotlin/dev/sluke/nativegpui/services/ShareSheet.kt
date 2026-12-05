@@ -10,6 +10,14 @@ import android.util.Log
 import androidx.core.content.FileProvider
 import dev.sluke.nativegpui.R
 import java.io.File
+import java.io.IOException
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
+import kotlin.math.abs
 
 /**
  * Serves the files `system::share` stages in `cache/native-gpui-share/`, and nothing else, as
@@ -27,6 +35,9 @@ class ShareFileProvider : FileProvider(R.xml.nativegpui_share_paths)
 internal object ShareSheet {
     const val FOLDER = "native-gpui-share"
     private const val TAG = "nativegpui"
+
+    /** How long a share's files stay: `SHARE_KEEP` in `app_services_plan.rs`. */
+    const val KEEP_MILLIS = 60L * 60 * 1000
 
     fun authority(activity: Activity): String = "${activity.packageName}.nativegpui.share"
 
@@ -68,6 +79,40 @@ internal object ShareSheet {
         } catch (_: ActivityNotFoundException) {
             AppServices.NO_APP
         }
+    }
+
+    /**
+     * Removes each share in [root] last changed [KEEP_MILLIS] or more from [now], either way.
+     * Rust sweeps on every share; this runs once at startup, so a share does not outlive the
+     * app's next launch by more than that. Links are removed, never followed. Blocking.
+     */
+    fun sweep(root: File, now: Long) {
+        val entries = root.listFiles() ?: return
+        for (entry in entries) {
+            val path = entry.toPath()
+            try {
+                val changed = Files.getLastModifiedTime(path, LinkOption.NOFOLLOW_LINKS).toMillis()
+                if (abs(now - changed) >= KEEP_MILLIS) removeTree(path)
+            } catch (_: IOException) {
+            }
+        }
+    }
+
+    private fun removeTree(path: Path) {
+        Files.walkFileTree(
+            path,
+            object : SimpleFileVisitor<Path>() {
+                override fun visitFile(file: Path, attributes: BasicFileAttributes): FileVisitResult {
+                    Files.deleteIfExists(file)
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun postVisitDirectory(dir: Path, error: IOException?): FileVisitResult {
+                    Files.deleteIfExists(dir)
+                    return FileVisitResult.CONTINUE
+                }
+            },
+        )
     }
 
     /** Whether [file] is below [root]; both canonical. */
