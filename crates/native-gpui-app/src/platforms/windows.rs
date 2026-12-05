@@ -1,6 +1,8 @@
 //! Windows: `app.ico`, the application manifest, a resource script and its compiled `.res`, and
 //! an MSIX package manifest with its assets.
 
+use uuid::Uuid;
+
 use crate::error::{Error, Result};
 use crate::escape::{rc, xml};
 use crate::generate::Icons;
@@ -187,6 +189,19 @@ fn startup_task_id(id: &str) -> String {
     task
 }
 
+/// The namespace of every toast activator CLSID this crate derives. Fixed: changing it changes
+/// every app's CLSID.
+const TOAST_ACTIVATOR_NAMESPACE: Uuid = Uuid::from_u128(0x4e88_4883_5ac1_4fb6_b1e0_596e_2b99_4124);
+
+/// The `ToastActivatorCLSID` and COM class of the package: a name-based (v5, SHA-1) UUID of the
+/// app id, so it is the same on every run and differs between apps.
+fn toast_activator_clsid(id: &str) -> String {
+    Uuid::new_v5(&TOAST_ACTIVATOR_NAMESPACE, id.as_bytes())
+        .hyphenated()
+        .encode_upper(&mut Uuid::encode_buffer())
+        .to_owned()
+}
+
 pub(crate) fn appx_manifest(manifest: &Manifest) -> Result<String> {
     let app = &manifest.app;
     if !(3..=50).contains(&app.id.len()) {
@@ -245,6 +260,14 @@ pub(crate) fn appx_manifest(manifest: &Manifest) -> Result<String> {
         startup_task_id(&app.id),
         xml(&app.name)
     ));
+    // The Windows App SDK starts the app through this COM class when a notification is clicked
+    // after the app quit.
+    let clsid = toast_activator_clsid(&app.id);
+    extensions.push_str(&format!(
+        "        <desktop:Extension Category=\"windows.toastNotificationActivation\">\n          <desktop:ToastNotificationActivation ToastActivatorCLSID=\"{clsid}\" />\n        </desktop:Extension>\n        <com:Extension Category=\"windows.comServer\">\n          <com:ComServer>\n            <com:ExeServer Executable=\"{}.exe\" DisplayName=\"{}\" Arguments=\"----AppNotificationActivated:\">\n              <com:Class Id=\"{clsid}\" />\n            </com:ExeServer>\n          </com:ComServer>\n        </com:Extension>\n",
+        xml(&app.executable),
+        xml(&app.name)
+    ));
     let extensions = format!("      <Extensions>\n{extensions}      </Extensions>\n");
 
     let permissions = &manifest.permissions;
@@ -281,7 +304,9 @@ pub(crate) fn appx_manifest(manifest: &Manifest) -> Result<String> {
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap5 rescap">
+  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  IgnorableNamespaces="uap uap5 rescap com desktop">
   <Identity Name="{id}" Publisher="{publisher_dn}" Version="{a}.{b}.{c}.{d}" ProcessorArchitecture="neutral" />
   <Properties>
     <DisplayName>{name}</DisplayName>
@@ -377,5 +402,16 @@ mod tests {
             "ComExampleFieldNotesStartup"
         );
         assert_eq!(startup_task_id("2048.game"), "App2048GameStartup");
+    }
+
+    #[test]
+    fn the_toast_activator_clsid_is_stable_per_app_id() {
+        let clsid = toast_activator_clsid("com.example.field-notes");
+        assert_eq!(clsid, toast_activator_clsid("com.example.field-notes"));
+        assert_ne!(clsid, toast_activator_clsid("com.example.other"));
+        let parsed = Uuid::parse_str(&clsid).expect("a GUID");
+        assert_eq!(parsed.get_version_num(), 5);
+        assert_eq!(clsid, clsid.to_uppercase());
+        assert_eq!(clsid.len(), 36);
     }
 }
