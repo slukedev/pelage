@@ -8,9 +8,14 @@
 //!
 //! Items carry `service`, `account`, `application` (the app id) and `xdg:schema`, and are
 //! found by `service`, `account` and `xdg:schema`; their label is `<app name>: <account>`.
+//!
+//! `oo7` unwraps some answers it does not expect, so every call runs through [`isolated`].
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::panic::AssertUnwindSafe;
 
+use futures_util::FutureExt;
 use oo7::dbus::{self, Collection, Service};
 
 use super::bus::{self, Fault};
@@ -19,6 +24,19 @@ use crate::core::system::{Secret, SystemError};
 /// The `xdg:schema` of this crate's items.
 pub(super) const SCHEMA: &str = "dev.nativegpui.Secret";
 const MISSING: &str = "a Secret Service (GNOME Keyring, KWallet or KeePassXC)";
+const UNEXPECTED: &str = "the Secret Service answered unexpectedly";
+
+/// `future`, with a panic inside it turned into [`SystemError::Failed`], so an answer `oo7`
+/// does not expect fails the call instead of the background thread. Needs `panic = "unwind"`,
+/// Rust's default.
+pub(super) async fn isolated<T>(
+    future: impl Future<Output = Result<T, SystemError>>,
+) -> Result<T, SystemError> {
+    AssertUnwindSafe(future)
+        .catch_unwind()
+        .await
+        .unwrap_or_else(|_| Err(SystemError::Failed(UNEXPECTED.into())))
+}
 
 /// Where items are kept.
 enum Store {
@@ -243,6 +261,16 @@ mod tests {
     #[test]
     fn the_label_names_the_app_and_account() {
         assert_eq!(label("Notes", "ana"), "Notes: ana");
+    }
+
+    #[test]
+    fn a_panic_inside_oo7_fails_the_call() {
+        let panicked = isolated::<()>(async { panic!("an answer oo7 did not expect") });
+        assert_eq!(
+            panicked.now_or_never(),
+            Some(Err(SystemError::Failed(UNEXPECTED.into())))
+        );
+        assert_eq!(isolated(async { Ok(7) }).now_or_never(), Some(Ok(7)));
     }
 
     #[test]
