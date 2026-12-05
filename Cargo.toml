@@ -24,6 +24,8 @@ self-contained = []
 gpui = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232" }
 image = "0.25"
 raw-window-handle = "0.6"
+# Wipes a `system::Secret` from memory when it is dropped.
+zeroize = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
