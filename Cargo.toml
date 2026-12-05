@@ -34,6 +34,8 @@ objc2 = "0.6"
 objc2-app-kit = "0.3.2"
 objc2-core-foundation = "0.3.2"
 objc2-foundation = "0.3.2"
+# `system::keep_awake`'s power assertion.
+objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std", "pwr_mgt"] }
 objc2-quartz-core = "0.3.2"
 objc2-quick-look-ui = { version = "0.3.2", default-features = false, features = [
     "std",
@@ -49,6 +51,31 @@ objc2-quick-look-thumbnailing = { version = "0.3.2", default-features = false, f
     "QLThumbnailGenerationRequest",
     "QLThumbnailGenerator",
     "QLThumbnailRepresentation",
+] }
+# Keychain items for `system::SecureStore`.
+objc2-security = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "SecBase",
+    "SecItem",
+] }
+# Launch at login for `system`, through SMAppService.
+objc2-service-management = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "SMAppService",
+    "objc2",
+    "objc2-foundation",
+] }
+# Notifications for `system`.
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "block2",
+    "UNError",
+    "UNNotification",
+    "UNNotificationContent",
+    "UNNotificationRequest",
+    "UNNotificationSettings",
+    "UNNotificationSound",
+    "UNUserNotificationCenter",
 ] }
 # without font-kit you get NoopTextSystem and no text.
 gpui_macos = { path = "crates/gpui-macos", features = ["font-kit"] }
