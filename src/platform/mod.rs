@@ -40,6 +40,9 @@
 // The Android realizer's pure decisions compile everywhere so their tests run on any host.
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod android;
+// What macOS and iOS share; its pure parts compile everywhere so their tests run on any host.
+#[cfg(any(target_os = "macos", target_os = "ios", test))]
+pub(crate) mod apple;
 // GPUI's prompt, where WinUI cannot show an alert.
 #[cfg(target_os = "windows")]
 pub(crate) mod interim;

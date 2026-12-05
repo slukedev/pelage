@@ -1,11 +1,10 @@
 //! The macOS app services' decisions that need no AppKit: how OS answers and error codes map to
-//! this crate's types. Kept apart so their tests can run on any host.
+//! this crate's types. Kept apart so their tests can run on any host. What macOS shares with iOS
+//! is in `platform::apple::app_services::rules`.
 
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
-use crate::core::system::{
-    AppInfo, Attention, LoginItemStatus, NotificationPermission, SystemError, normalize_os_app_id,
-};
+use crate::core::system::{Attention, LoginItemStatus, SystemError};
 
 /// Why a call that needs an app bundle cannot run from a bare executable.
 pub const NEEDS_BUNDLE: &str = "a bundle identifier; run the app from its .app bundle";
@@ -25,67 +24,6 @@ pub fn is_app_bundle(identifier: Option<&str>, bundle_path: &str) -> bool {
             .get(folder.len() - ".app".len()..)
             .is_some_and(|extension| extension.eq_ignore_ascii_case(".app"));
     named && app
-}
-
-/// The identity in a bundle's `Info.plist`: `CFBundleIdentifier`, `CFBundleDisplayName` else
-/// `CFBundleName`, `CFBundleShortVersionString` else `CFBundleVersion`, and `CFBundleVersion` as
-/// the build. `None` without a valid identifier or a name.
-pub fn bundle_app_info(
-    identifier: Option<&str>,
-    display_name: Option<&str>,
-    name: Option<&str>,
-    short_version: Option<&str>,
-    version: Option<&str>,
-) -> Option<AppInfo> {
-    fn set(value: Option<&str>) -> Option<&str> {
-        value.map(str::trim).filter(|value| !value.is_empty())
-    }
-    let id = normalize_os_app_id(set(identifier)?)?;
-    let name = set(display_name).or(set(name))?;
-    let marketing = set(short_version).or(set(version)).unwrap_or("0.0.0");
-    let mut info = AppInfo::new(id, name, marketing);
-    if let Some(build) = set(version) {
-        info = info.build(build);
-    }
-    info.validate().ok().map(|()| info)
-}
-
-/// `NSOperatingSystemVersion` as `major.minor`, with `.patch` when it is not zero. Empty when
-/// the major version is not positive.
-pub fn os_version(major: isize, minor: isize, patch: isize) -> String {
-    if major <= 0 {
-        return String::new();
-    }
-    let minor = minor.max(0);
-    match patch {
-        patch if patch > 0 => format!("{major}.{minor}.{patch}"),
-        _ => format!("{major}.{minor}"),
-    }
-}
-
-/// `UNAuthorizationStatus`: `.ephemeral` (App Clips) counts as granted. `None` for a value
-/// this build does not know.
-pub fn notification_permission(status: isize) -> Option<NotificationPermission> {
-    match status {
-        0 => Some(NotificationPermission::NotDetermined),
-        1 => Some(NotificationPermission::Denied),
-        2 | 4 => Some(NotificationPermission::Granted),
-        3 => Some(NotificationPermission::Provisional),
-        _ => None,
-    }
-}
-
-/// `UNErrorCodeNotificationsNotAllowed`.
-const UN_NOT_ALLOWED: isize = 1;
-
-/// An `NSError` from UserNotifications. Only the code is kept: the description could quote
-/// the notification.
-pub fn notification_error(in_un_domain: bool, code: isize) -> SystemError {
-    if in_un_domain && code == UN_NOT_ALLOWED {
-        SystemError::Denied
-    } else {
-        SystemError::Failed(format!("UserNotifications error {code}"))
-    }
 }
 
 /// The Dock badge's text: the count as digits, `None` to clear.
@@ -148,55 +86,6 @@ pub fn login_change_error(
     }
 }
 
-/// Which keychain holds this process's items.
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
-pub enum Keychain {
-    /// The data protection keychain, as on iOS: needs a signed app with an
-    /// application identifier (or keychain access group) entitlement.
-    DataProtection,
-    /// The file-based login keychain, for builds without that entitlement, such as `cargo run`.
-    Login,
-}
-
-const ERR_SEC_SUCCESS: i32 = 0;
-const ERR_SEC_USER_CANCELED: i32 = -128;
-const ERR_SEC_NOT_AVAILABLE: i32 = -25291;
-const ERR_SEC_AUTH_FAILED: i32 = -25293;
-const ERR_SEC_DUPLICATE_ITEM: i32 = -25299;
-const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
-const ERR_SEC_INTERACTION_NOT_ALLOWED: i32 = -25308;
-const ERR_SEC_MISSING_ENTITLEMENT: i32 = -34018;
-
-/// How a `SecItem` call ended.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum KeychainStatus {
-    Done,
-    NotFound,
-    Duplicate,
-    /// The data protection keychain refused a process without the entitlement.
-    MissingEntitlement,
-    Error(SystemError),
-}
-
-/// An `OSStatus` from `SecItemAdd`, `SecItemUpdate`, `SecItemCopyMatching` or
-/// `SecItemDelete`. The message names the backend and the code, never the item.
-pub fn keychain_status(status: i32) -> KeychainStatus {
-    match status {
-        ERR_SEC_SUCCESS => KeychainStatus::Done,
-        ERR_SEC_ITEM_NOT_FOUND => KeychainStatus::NotFound,
-        ERR_SEC_DUPLICATE_ITEM => KeychainStatus::Duplicate,
-        ERR_SEC_MISSING_ENTITLEMENT => KeychainStatus::MissingEntitlement,
-        ERR_SEC_USER_CANCELED | ERR_SEC_AUTH_FAILED => KeychainStatus::Error(SystemError::Denied),
-        ERR_SEC_INTERACTION_NOT_ALLOWED => {
-            KeychainStatus::Error(SystemError::Unavailable("the keychain is locked".into()))
-        }
-        ERR_SEC_NOT_AVAILABLE => {
-            KeychainStatus::Error(SystemError::Unavailable("no keychain is available".into()))
-        }
-        status => KeychainStatus::Error(SystemError::Failed(format!("Keychain error {status}"))),
-    }
-}
-
 /// Where the share picker points when the app gives no anchor: at the pointer when it is over
 /// the window's content, which is where the click that asked to share landed; else the middle
 /// of the content's top edge. Window coordinates, origin top left.
@@ -244,117 +133,6 @@ mod tests {
             "/Applications/Café.app"
         ));
         assert!(!is_app_bundle(Some("com.example.x"), "/Applications/é"));
-    }
-
-    #[test]
-    fn bundle_info_prefers_the_display_name_and_marketing_version() {
-        let info = bundle_app_info(
-            Some("com.example.notes"),
-            Some("Notes"),
-            Some("NotesApp"),
-            Some("1.4.0"),
-            Some("412"),
-        )
-        .unwrap();
-        assert_eq!(info.id, "com.example.notes");
-        assert_eq!(info.name, "Notes");
-        assert_eq!(info.version, "1.4.0");
-        assert_eq!(info.build.as_deref(), Some("412"));
-    }
-
-    #[test]
-    fn bundle_info_falls_back_to_the_bundle_name_and_build() {
-        let info = bundle_app_info(
-            Some("com.example.notes"),
-            Some(" "),
-            Some("Notes"),
-            None,
-            Some("7"),
-        )
-        .unwrap();
-        assert_eq!(info.name, "Notes");
-        assert_eq!(info.version, "7");
-        let bare =
-            bundle_app_info(Some("com.example.notes"), None, Some("Notes"), None, None).unwrap();
-        assert_eq!(bare.version, "0.0.0");
-        assert_eq!(bare.build, None);
-    }
-
-    #[test]
-    fn bundle_info_normalizes_underscores_in_the_identifier() {
-        let info =
-            bundle_app_info(Some("com.example.my_app"), None, Some("App"), None, None).unwrap();
-        assert_eq!(info.id, "com.example.my-app");
-    }
-
-    #[test]
-    fn bundle_info_is_none_without_a_valid_id_or_a_name() {
-        assert_eq!(bundle_app_info(None, None, Some("Notes"), None, None), None);
-        assert_eq!(
-            bundle_app_info(Some("notes"), None, Some("Notes"), None, None),
-            None
-        );
-        assert_eq!(
-            bundle_app_info(Some("com.example.notes"), None, None, None, None),
-            None
-        );
-        assert_eq!(
-            bundle_app_info(
-                Some("com.example.notes"),
-                Some("Bad\u{7}"),
-                None,
-                None,
-                None
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn os_version_drops_a_zero_patch() {
-        assert_eq!(os_version(26, 1, 0), "26.1");
-        assert_eq!(os_version(26, 1, 2), "26.1.2");
-        assert_eq!(os_version(26, -1, -3), "26.0");
-        assert_eq!(os_version(0, 1, 2), "");
-    }
-
-    #[test]
-    fn every_authorization_status_maps() {
-        assert_eq!(
-            notification_permission(0),
-            Some(NotificationPermission::NotDetermined)
-        );
-        assert_eq!(
-            notification_permission(1),
-            Some(NotificationPermission::Denied)
-        );
-        assert_eq!(
-            notification_permission(2),
-            Some(NotificationPermission::Granted)
-        );
-        assert_eq!(
-            notification_permission(3),
-            Some(NotificationPermission::Provisional)
-        );
-        assert_eq!(
-            notification_permission(4),
-            Some(NotificationPermission::Granted)
-        );
-        assert_eq!(notification_permission(5), None);
-        assert_eq!(notification_permission(-1), None);
-    }
-
-    #[test]
-    fn not_allowed_is_denied_only_in_the_user_notifications_domain() {
-        assert_eq!(notification_error(true, 1), SystemError::Denied);
-        assert_eq!(
-            notification_error(false, 1),
-            SystemError::Failed("UserNotifications error 1".into())
-        );
-        assert_eq!(
-            notification_error(true, 1401),
-            SystemError::Failed("UserNotifications error 1401".into())
-        );
     }
 
     #[test]
@@ -431,34 +209,6 @@ mod tests {
         assert_eq!(
             login_change_error(false, 12, 1),
             Err(SystemError::Failed("ServiceManagement error 12".into()))
-        );
-    }
-
-    #[test]
-    fn keychain_statuses_map() {
-        assert_eq!(keychain_status(0), KeychainStatus::Done);
-        assert_eq!(keychain_status(-25300), KeychainStatus::NotFound);
-        assert_eq!(keychain_status(-25299), KeychainStatus::Duplicate);
-        assert_eq!(keychain_status(-34018), KeychainStatus::MissingEntitlement);
-        assert_eq!(
-            keychain_status(-128),
-            KeychainStatus::Error(SystemError::Denied)
-        );
-        assert_eq!(
-            keychain_status(-25293),
-            KeychainStatus::Error(SystemError::Denied)
-        );
-        assert!(matches!(
-            keychain_status(-25308),
-            KeychainStatus::Error(SystemError::Unavailable(_))
-        ));
-        assert!(matches!(
-            keychain_status(-25291),
-            KeychainStatus::Error(SystemError::Unavailable(_))
-        ));
-        assert_eq!(
-            keychain_status(-50),
-            KeychainStatus::Error(SystemError::Failed("Keychain error -50".into()))
         );
     }
 

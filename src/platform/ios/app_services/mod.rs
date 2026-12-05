@@ -4,7 +4,6 @@
 //! attention is a no-op, as on every phone.
 
 mod awake;
-mod keychain;
 mod notifications;
 mod share;
 
@@ -24,9 +23,11 @@ use crate::core::system::{
     NotificationPermission, PreparedNotification, RevealRequest, Secret, ShareOutcome,
     ShareRequest, SystemError, SystemInfo, apple_dirs,
 };
-use crate::platform::ios::app_services_rules::{
-    BundleFields, bundle_app_info, device_kind, os_version,
+use crate::platform::apple::app_services::keychain;
+use crate::platform::apple::app_services::rules::{
+    BundleFields, Keychain, bundle_app_info, os_version,
 };
+use crate::platform::ios::app_services_rules::device_kind;
 use crate::system::AwakeToken;
 
 pub(crate) fn supports(capability: Capability) -> bool {
@@ -177,8 +178,9 @@ pub(crate) fn secure_save(
     secret: Secret,
     cx: &App,
 ) -> Task<Result<(), SystemError>> {
-    cx.background_executor()
-        .spawn(async move { keychain::save(&service, &account, &secret) })
+    cx.background_executor().spawn(async move {
+        keychain::save(Keychain::DataProtection, &service, &account, &secret)?.entitled()
+    })
 }
 
 pub(crate) fn secure_load(
@@ -186,8 +188,9 @@ pub(crate) fn secure_load(
     account: String,
     cx: &App,
 ) -> Task<Result<Option<Secret>, SystemError>> {
-    cx.background_executor()
-        .spawn(async move { keychain::load(&service, &account) })
+    cx.background_executor().spawn(async move {
+        keychain::load(Keychain::DataProtection, &service, &account)?.entitled()
+    })
 }
 
 pub(crate) fn secure_delete(
@@ -195,6 +198,7 @@ pub(crate) fn secure_delete(
     account: String,
     cx: &App,
 ) -> Task<Result<bool, SystemError>> {
-    cx.background_executor()
-        .spawn(async move { keychain::delete(&service, &account) })
+    cx.background_executor().spawn(async move {
+        keychain::delete(Keychain::DataProtection, &service, &account)?.entitled()
+    })
 }

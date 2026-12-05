@@ -30,6 +30,7 @@ use objc2_io_kit::{
 use crate::core::system::{
     AppDirs, AppInfo, Attention, Capability, SystemError, SystemInfo, apple_dirs,
 };
+use crate::platform::apple::app_services::rules::{BundleFields, bundle_app_info, os_version};
 use crate::system::AwakeToken;
 
 pub(crate) use keychain::{secure_delete, secure_load, secure_save};
@@ -84,14 +85,15 @@ pub(crate) fn os_app_info() -> Option<AppInfo> {
     static INFO: OnceLock<Option<AppInfo>> = OnceLock::new();
     INFO.get_or_init(|| {
         let bundle = NSBundle::mainBundle();
-        let identifier = bundle.bundleIdentifier().map(|id| id.to_string());
-        rules::bundle_app_info(
-            identifier.as_deref(),
-            info_string(&bundle, "CFBundleDisplayName").as_deref(),
-            info_string(&bundle, "CFBundleName").as_deref(),
-            info_string(&bundle, "CFBundleShortVersionString").as_deref(),
-            info_string(&bundle, "CFBundleVersion").as_deref(),
-        )
+        let value = |key: &str| info_string(&bundle, key);
+        bundle_app_info(BundleFields {
+            id: bundle.bundleIdentifier().map(|id| id.to_string()),
+            display_name: value("CFBundleDisplayName"),
+            name: value("CFBundleName"),
+            executable: value("CFBundleExecutable"),
+            short_version: value("CFBundleShortVersionString"),
+            version: value("CFBundleVersion"),
+        })
     })
     .clone()
 }
@@ -99,7 +101,7 @@ pub(crate) fn os_app_info() -> Option<AppInfo> {
 pub(crate) fn system_info() -> SystemInfo {
     let version = NSProcessInfo::processInfo().operatingSystemVersion();
     SystemInfo {
-        os_version: rules::os_version(
+        os_version: os_version(
             version.majorVersion,
             version.minorVersion,
             version.patchVersion,
