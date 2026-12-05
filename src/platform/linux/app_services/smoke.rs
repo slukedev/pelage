@@ -4,6 +4,13 @@
 //! ```sh
 //! dbus-run-session -- cargo test --lib linux::app_services::smoke -- --ignored --test-threads 1
 //! ```
+//!
+//! [`secure_storage`] also needs an unlocked keyring, such as GNOME Keyring's:
+//!
+//! ```sh
+//! dbus-run-session -- sh -c 'printf x | gnome-keyring-daemon --unlock --components=secrets \
+//!     && cargo test --lib linux::app_services::smoke::secure_storage -- --ignored'
+//! ```
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -24,6 +31,16 @@ enum Reply {
     U32(u32),
     Strings(Vec<&'static str>),
     Path(&'static str),
+    /// A variant holding a `u32`, as `Properties.Get` answers.
+    Variant(u32),
+    /// `Properties.GetAll` with only `version`.
+    Version(u32),
+    /// The error `org.freedesktop.DBus.Error.Failed`.
+    Failed,
+    /// No answer at all, as a service that is still starting.
+    Silence,
+    /// A portal request's handle, then its `Response` signal with success.
+    Request(String),
 }
 
 /// Owns `name` on a connection of its own and answers each method call with `answer`, which
@@ -54,12 +71,58 @@ fn serve(
                         let path = zvariant::ObjectPath::try_from(path).unwrap();
                         connection.reply(&header, &path).await.unwrap()
                     }
+                    Reply::Variant(value) => connection
+                        .reply(&header, &zvariant::Value::from(value))
+                        .await
+                        .unwrap(),
+                    Reply::Version(version) => {
+                        let all = std::collections::HashMap::from([(
+                            "version",
+                            zvariant::Value::from(version),
+                        )]);
+                        connection.reply(&header, &all).await.unwrap()
+                    }
+                    Reply::Failed => connection
+                        .reply_error(&header, "org.freedesktop.DBus.Error.Failed", &"no")
+                        .await
+                        .unwrap(),
+                    Reply::Silence => {}
+                    Reply::Request(handle) => {
+                        let path = zvariant::ObjectPath::try_from(handle.as_str()).unwrap();
+                        connection.reply(&header, &path).await.unwrap();
+                        let results: std::collections::HashMap<&str, zvariant::Value<'_>> =
+                            std::collections::HashMap::new();
+                        connection
+                            .emit_signal(
+                                header.sender().cloned(),
+                                &path,
+                                "org.freedesktop.portal.Request",
+                                "Response",
+                                &(0u32, results),
+                            )
+                            .await
+                            .unwrap();
+                    }
                 }
             }
         });
     });
     started.recv_timeout(Duration::from_secs(5)).unwrap();
     calls
+}
+
+/// `future`'s output, or `None` after `seconds`.
+async fn within<T>(seconds: u64, future: impl std::future::Future<Output = T>) -> Option<T> {
+    use futures_util::future::{Either, select};
+    let (done, expired) = futures_channel::oneshot::channel::<()>();
+    thread::spawn(move || {
+        thread::sleep(Duration::from_secs(seconds));
+        let _ = done.send(());
+    });
+    match select(std::pin::pin!(future), expired).await {
+        Either::Left((output, _)) => Some(output),
+        Either::Right(_) => None,
+    }
 }
 
 fn member(message: &zbus::Message) -> String {
@@ -89,10 +152,16 @@ fn smoke() {
             awake::inhibit("", "Smoke", "testing").await,
             Err(SystemError::Unavailable(_))
         ));
-        assert!(matches!(
-            secret::load("com.example.smoke", "ana").await,
-            Err(SystemError::Unavailable(_))
-        ));
+        // An activatable keyring daemon that must prompt to unlock answers `Denied`, or waits on
+        // a prompter that cannot show.
+        let loaded = within(10, secret::load("com.example.smoke", "ana")).await;
+        assert!(
+            matches!(
+                loaded,
+                None | Some(Err(SystemError::Unavailable(_) | SystemError::Denied))
+            ),
+            "{loaded:?}"
+        );
         badge::update(&connection, "com.example.smoke", Some(3))
             .await
             .expect("a signal is sent");
@@ -160,14 +229,20 @@ fn smoke() {
             ]
         );
 
-        // A file manager.
+        // A file manager, which fails for paths with `gone` and never answers for `slow`.
         let shown = serve("org.freedesktop.FileManager1", |message, calls| {
             let (uris, _): (Vec<String>, String) = message.body().deserialize().unwrap();
             calls
                 .lock()
                 .unwrap()
                 .push(format!("{} {uris:?}", member(message)));
-            Reply::Empty
+            if uris.iter().any(|uri| uri.contains("gone")) {
+                Reply::Failed
+            } else if uris.iter().any(|uri| uri.contains("slow")) {
+                Reply::Silence
+            } else {
+                Reply::Empty
+            }
         });
         reveal::reveal(connection.clone(), Path::new("/tmp/a b#?%"), None)
             .await
@@ -225,6 +300,33 @@ fn smoke() {
                         .push(format!("Inhibit {window:?} {flags}"));
                     Reply::Path("/org/freedesktop/portal/desktop/request/1_1/t1")
                 }
+                "Get" => Reply::Variant(4),
+                "GetAll" => Reply::Version(4),
+                "OpenDirectory" => {
+                    let (_, fd, options): (
+                        String,
+                        zvariant::OwnedFd,
+                        std::collections::HashMap<String, zvariant::OwnedValue>,
+                    ) = message.body().deserialize().unwrap();
+                    let raw = std::os::fd::AsRawFd::as_raw_fd(&fd);
+                    let target = std::fs::read_link(format!("/proc/self/fd/{raw}")).unwrap();
+                    // SAFETY: `raw` is open while `fd` lives.
+                    let flags = unsafe { libc::fcntl(raw, libc::F_GETFL) };
+                    calls.lock().unwrap().push(format!(
+                        "OpenDirectory {} o_path={}",
+                        target.display(),
+                        flags & libc::O_PATH != 0
+                    ));
+                    let token = options
+                        .get("handle_token")
+                        .and_then(|token| String::try_from(token.try_clone().ok()?).ok())
+                        .unwrap();
+                    let sender = message.header().sender().unwrap().to_string();
+                    let sender = sender.trim_start_matches(':').replace('.', "_");
+                    Reply::Request(format!(
+                        "/org/freedesktop/portal/desktop/request/{sender}/{token}"
+                    ))
+                }
                 "Close" => {
                     let path = message
                         .header()
@@ -261,5 +363,78 @@ fn smoke() {
                 "Close /org/freedesktop/portal/desktop/request/1_1/t1",
             ]
         );
+        portal.lock().unwrap().clear();
+        shown.lock().unwrap().clear();
+
+        // A file manager that is slow to start still gets the request, and the portal is not
+        // asked as well.
+        reveal::reveal(connection.clone(), Path::new("/tmp/slow"), None)
+            .await
+            .unwrap();
+        assert_eq!(*shown.lock().unwrap(), ["ShowItems [\"file:///tmp/slow\"]"]);
+        assert!(portal.lock().unwrap().is_empty());
+
+        // One that fails hands over to the portal, which gets an `O_PATH` handle, so a FIFO
+        // without a writer is never opened.
+        let dir = std::env::temp_dir().join(format!("ngpui-smoke-gone-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fifo = dir.join("pipe");
+        let _ = std::fs::remove_file(&fifo);
+        let name = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        // SAFETY: `name` is a NUL-terminated path that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let revealed = reveal::reveal(connection.clone(), &fifo, None).await;
+        let _ = std::fs::remove_file(&fifo);
+        let _ = std::fs::remove_dir(&dir);
+        revealed.unwrap();
+        let calls = portal.lock().unwrap().clone();
+        assert_eq!(
+            calls.last().map(String::as_str),
+            Some(format!("OpenDirectory {} o_path=true", fifo.display()).as_str()),
+            "{calls:?}"
+        );
+    });
+}
+
+#[test]
+#[ignore = "needs a session bus with an unlocked Secret Service"]
+fn secure_storage() {
+    use crate::core::system::Secret;
+    use futures_util::future::join_all;
+
+    zbus::block_on(async {
+        let service = "com.example.smoke.secure";
+        let accounts: Vec<String> = (0..4).map(|n| format!("account-{n}")).collect();
+        let saves =
+            accounts.iter().map(|account| {
+                let secret = Secret::from(account.as_bytes().to_vec());
+                async move {
+                    secret::save(service, account, &secret, "com.example.smoke", "Smoke").await
+                }
+            });
+        for saved in join_all(saves).await {
+            saved.unwrap();
+        }
+        for account in &accounts {
+            let loaded = secret::load(service, account).await.unwrap().unwrap();
+            assert_eq!(loaded.expose(), account.as_bytes());
+        }
+        let replaced = Secret::from(b"new".to_vec());
+        secret::save(
+            service,
+            &accounts[0],
+            &replaced,
+            "com.example.smoke",
+            "Smoke",
+        )
+        .await
+        .unwrap();
+        let loaded = secret::load(service, &accounts[0]).await.unwrap().unwrap();
+        assert_eq!(loaded.expose(), b"new");
+        for account in &accounts {
+            assert!(secret::delete(service, account).await.unwrap());
+            assert!(!secret::delete(service, account).await.unwrap());
+            assert!(secret::load(service, account).await.unwrap().is_none());
+        }
     });
 }
