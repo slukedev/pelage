@@ -17,6 +17,8 @@ pub(crate) mod palette;
 pub(crate) mod pathbar;
 
 #[cfg(target_os = "windows")]
+pub(crate) mod app_services;
+#[cfg(target_os = "windows")]
 pub(crate) mod controls;
 #[cfg(target_os = "windows")]
 pub(crate) mod feedback;

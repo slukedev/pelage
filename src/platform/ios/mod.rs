@@ -7,6 +7,8 @@ pub(crate) mod plan;
 pub(crate) mod rules;
 
 #[cfg(target_os = "ios")]
+pub(crate) mod app_services;
+#[cfg(target_os = "ios")]
 pub(crate) mod context_menu;
 #[cfg(target_os = "ios")]
 pub(crate) mod controls;

@@ -1,0 +1,347 @@
+//! The system around the app: notifications, the app badge, sharing, the file manager, launch at
+//! login, keeping the display awake, asking for attention, secure storage, the app's folders,
+//! and who the app is and what it runs on. One set of calls on every platform.
+//!
+//! Every input is checked before anything reaches the OS; a bad one is
+//! [`SystemError::InvalidInput`] on every platform. Calls that can block return a [`Task`] that
+//! settles off the UI thread. A call a platform cannot make is [`SystemError::Unsupported`], and
+//! [`supports`] says so up front, so an app can hide what it cannot offer.
+//!
+//! - macOS: `UNUserNotificationCenter`; the badge on `NSDockTile`; `NSSharingServicePicker`;
+//!   reveal through `NSWorkspace`; `SMAppService` for launch at login; an `IOPMAssertion` keeps
+//!   the display awake; `NSApp.requestUserAttention`; the data protection Keychain.
+//! - iOS: `UNUserNotificationCenter`, with its `setBadgeCount`; `UIActivityViewController`;
+//!   `idleTimerDisabled` keeps the screen on; the Keychain. No file manager to reveal in, no
+//!   login items, and asking for attention does nothing.
+//! - Windows: `AppNotificationManager` from the Windows App SDK; a taskbar overlay badge;
+//!   `DataTransferManager` sharing; `SHOpenFolderAndSelectItems`; the `Run` key under
+//!   `HKEY_CURRENT_USER`; `PowerSetRequest`; `FlashWindowEx`; Credential Manager.
+//! - Linux: the Notification portal; the Unity `LauncherEntry` badge; no share sheet; the file
+//!   manager's `ShowItems`, else the OpenURI portal's folder; the Background portal for
+//!   autostart; the Inhibit portal; the window's urgency hint; Secret Service.
+//! - Android: `NotificationManagerCompat` with channels, asking for `POST_NOTIFICATIONS` on
+//!   Android 13 and later; no badge; an `ACTION_SEND` chooser with files through a
+//!   `FileProvider`; `FLAG_KEEP_SCREEN_ON`; Android Keystore AES-GCM. No file manager to reveal
+//!   in, no login items, and asking for attention does nothing.
+//!
+//! Configure the app's identity once at launch, before anything else here:
+//!
+//! ```no_run
+//! # fn launch() -> Result<(), native_gpui::system::SystemError> {
+//! native_gpui::system::configure(native_gpui::app_info!())?;
+//! # Ok(()) }
+//! ```
+
+use std::any::Any;
+use std::fmt;
+use std::path::Path;
+
+use gpui::{App, Task, Window};
+
+pub use crate::app_info;
+use crate::core::dialogs::OPENABLE_SCHEMES;
+pub use crate::core::system::{
+    AppDirs, AppInfo, Attention, Capability, DeviceKind, LoginItemStatus, Notification,
+    NotificationId, NotificationPermission, Os, Secret, ShareItem, ShareOutcome, SystemError,
+    SystemInfo,
+};
+use crate::core::system::{
+    AppInfoStore, RevealRequest, ShareRequest, clamp_badge, create_app_dirs, validate_account,
+    validate_awake_reason, validate_secret, validate_service,
+};
+
+#[cfg(target_os = "android")]
+use crate::platform::android::app_services as imp;
+#[cfg(target_os = "ios")]
+use crate::platform::ios::app_services as imp;
+#[cfg(target_os = "linux")]
+use crate::platform::linux::app_services as imp;
+#[cfg(target_os = "macos")]
+use crate::platform::macos::app_services as imp;
+#[cfg(target_os = "windows")]
+use crate::platform::windows::app_services as imp;
+
+/// The app's identity from its crate: `CARGO_PKG_NAME` and `CARGO_PKG_VERSION`, overridden by
+/// `NATIVE_GPUI_APP_ID`, `NATIVE_GPUI_APP_NAME` and `NATIVE_GPUI_APP_BUILD` when they are set at
+/// build time (`native-gpui-app`'s build helper sets them from `NativeApp.toml`). With no id
+/// set, the id is `app.` and the package name, lowercased, with other characters as `-`:
+/// package `my_notes` becomes `app.my-notes`. Set a real reverse-DNS id before shipping.
+///
+/// ```no_run
+/// let info = native_gpui::app_info!();
+/// native_gpui::system::configure(info).expect("a valid app id");
+/// ```
+#[macro_export]
+macro_rules! app_info {
+    () => {
+        $crate::system::AppInfo::from_build(
+            ::core::env!("CARGO_PKG_NAME"),
+            ::core::env!("CARGO_PKG_VERSION"),
+            ::core::option_env!("NATIVE_GPUI_APP_ID"),
+            ::core::option_env!("NATIVE_GPUI_APP_NAME"),
+            ::core::option_env!("NATIVE_GPUI_APP_BUILD"),
+        )
+    };
+}
+
+static APP_INFO: AppInfoStore = AppInfoStore::new();
+
+/// Whether this platform can do `capability` at all. Cheap and synchronous; it does not ask the
+/// user, so a capability can be supported and still be [`SystemError::Denied`].
+pub fn supports(capability: Capability) -> bool {
+    imp::supports(capability)
+}
+
+/// Sets the app's identity for everything here: folder names, the secure store's default
+/// service, notification grouping. Call it once at launch, before other calls. Calling it again
+/// with the same info is fine; other info is [`SystemError::InvalidInput`], and so is info that
+/// breaks [`AppInfo`]'s rules.
+pub fn configure(info: AppInfo) -> Result<(), SystemError> {
+    APP_INFO.configure(info)
+}
+
+/// The app's identity: what [`configure`] set; else the OS's (the bundle on Apple platforms,
+/// the package on Android) when it is valid; else one made from the executable's name.
+pub fn app_info() -> AppInfo {
+    APP_INFO.resolve(imp::os_app_info, || std::env::current_exe().ok())
+}
+
+/// What the app runs on. The OS version and locale come from the OS and are cleaned up before
+/// they are returned; an unknown locale is `und`.
+pub fn system_info() -> SystemInfo {
+    imp::system_info().sanitized()
+}
+
+/// The app's folders, named by its id, created if missing; on Unix only the user can open them.
+/// A folder that is a symbolic link or a file is an error, never followed.
+///
+/// - macOS: `~/Library/Application Support/<id>` for config and data, `~/Library/Caches/<id>`,
+///   `~/Library/Logs/<id>`.
+/// - iOS: the container's `Application Support`, `Caches` and `Library/Logs`.
+/// - Windows: `%APPDATA%\<id>\config` and `\data`, `%LOCALAPPDATA%\<id>\cache` and `\logs`.
+/// - Linux: `$XDG_CONFIG_HOME/<id>`, `$XDG_DATA_HOME/<id>`, `$XDG_CACHE_HOME/<id>` and
+///   `$XDG_STATE_HOME/<id>`, each falling back to its default under `$HOME`.
+/// - Android: `files/config` and `files/data`, the cache folder, and `no_backup/logs`.
+///
+/// It creates folders on the local disk, which is quick but still I/O: call it once at launch
+/// and keep the result.
+pub fn app_dirs() -> Result<AppDirs, SystemError> {
+    let dirs = imp::app_dirs(&app_info().id)?;
+    create_app_dirs(&dirs)?;
+    Ok(dirs)
+}
+
+/// Whether the app may post notifications, without asking.
+pub fn notification_permission(cx: &App) -> Task<Result<NotificationPermission, SystemError>> {
+    imp::notification_permission(cx)
+}
+
+/// Asks the user to allow notifications if they have not decided, and answers what they chose.
+/// Once they have decided, the system does not ask again and this answers at once.
+pub fn request_notification_permission(
+    window: &Window,
+    cx: &App,
+) -> Task<Result<NotificationPermission, SystemError>> {
+    imp::request_notification_permission(window, cx)
+}
+
+/// Posts `notification` and answers its id, for [`withdraw_notification`]. Posting with an id
+/// already showing replaces that notification. Without permission it is
+/// [`SystemError::Denied`].
+pub fn notify(notification: Notification, cx: &App) -> Task<Result<NotificationId, SystemError>> {
+    let prepared = match notification.prepare() {
+        Ok(prepared) => prepared,
+        Err(error) => return Task::ready(Err(error)),
+    };
+    let id = prepared.id().clone();
+    let posted = imp::notify(prepared, cx);
+    cx.spawn(async move |_| posted.await.map(|()| id))
+}
+
+/// Removes a posted notification, delivered or pending. An id that is not showing is not an
+/// error.
+pub fn withdraw_notification(id: &NotificationId, cx: &App) -> Task<Result<(), SystemError>> {
+    imp::withdraw_notification(id.clone(), cx)
+}
+
+/// Shows `count` on the app's icon; `None` or `Some(0)` clears it. Counts above 99,999 show
+/// 99,999. On iOS it needs notification permission.
+pub fn set_badge(count: Option<u32>, window: &Window, cx: &App) -> Task<Result<(), SystemError>> {
+    imp::set_badge(clamp_badge(count), window, cx)
+}
+
+/// Shows the share sheet for `items`. Links may be `http`, `https` or `mailto`; files must be
+/// regular files, and the path shared is the one they resolve to when the sheet opens.
+pub fn share(
+    items: Vec<ShareItem>,
+    window: &Window,
+    cx: &App,
+) -> Task<Result<ShareOutcome, SystemError>> {
+    share_allowing(items, &OPENABLE_SCHEMES, window, cx)
+}
+
+/// As [`share`], with the app's own list of link schemes it may share.
+pub fn share_allowing(
+    items: Vec<ShareItem>,
+    schemes: &[&str],
+    window: &Window,
+    cx: &App,
+) -> Task<Result<ShareOutcome, SystemError>> {
+    match ShareRequest::new(items, schemes) {
+        Ok(request) => imp::share(request, window, cx),
+        Err(error) => Task::ready(Err(error)),
+    }
+}
+
+/// Opens the file manager at `path`, selecting it. `path` must be absolute and exist.
+pub fn reveal_in_file_manager(
+    path: &Path,
+    window: &Window,
+    cx: &App,
+) -> Task<Result<(), SystemError>> {
+    match RevealRequest::new(path) {
+        Ok(request) => imp::reveal_in_file_manager(request, window, cx),
+        Err(error) => Task::ready(Err(error)),
+    }
+}
+
+/// Whether the app opens when the user logs in.
+pub fn launch_at_login(cx: &App) -> Task<Result<LoginItemStatus, SystemError>> {
+    imp::launch_at_login(cx)
+}
+
+/// Turns launch at login on or off, and answers the new status. On macOS turning it on can
+/// answer [`LoginItemStatus::RequiresApproval`] until the user allows it in System Settings.
+pub fn set_launch_at_login(
+    enabled: bool,
+    window: &Window,
+    cx: &App,
+) -> Task<Result<LoginItemStatus, SystemError>> {
+    imp::set_launch_at_login(enabled, window, cx)
+}
+
+/// What a platform hands back to keep the display awake; dropping it lets the display sleep.
+pub(crate) type AwakeToken = Box<dyn Any>;
+
+/// Keeps the display awake while it lives; dropping it lets the display sleep again. Made by
+/// [`keep_awake`]. It stays on the UI thread.
+#[must_use = "the display may sleep as soon as the guard is dropped"]
+pub struct AwakeGuard {
+    _token: AwakeToken,
+}
+
+impl fmt::Debug for AwakeGuard {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("AwakeGuard")
+    }
+}
+
+/// Keeps the display from sleeping until the returned guard is dropped, for something the user
+/// watches without touching, such as a video or a presentation. `reason` is one line, at most
+/// 128 bytes, shown by the system's power tools. Guards can overlap; the display may sleep once
+/// all are dropped.
+pub fn keep_awake(reason: &str, window: &Window, cx: &mut App) -> Result<AwakeGuard, SystemError> {
+    validate_awake_reason(reason)?;
+    imp::keep_awake(reason, window, cx).map(|token| AwakeGuard { _token: token })
+}
+
+/// Asks for the user's attention while the app is in the background: the Dock icon bounces,
+/// the taskbar button flashes or the window is marked urgent. Does nothing while the app is
+/// active, and on iOS and Android, where there is no such thing.
+pub fn request_attention(attention: Attention, window: &Window, cx: &App) {
+    imp::request_attention(attention, window, cx);
+}
+
+/// Secrets kept by the system's own store, encrypted and tied to this device: the Keychain on
+/// Apple platforms, Credential Manager on Windows, Secret Service on Linux, a Keystore key on
+/// Android. Each secret is named by the store's service and an account.
+///
+/// Items are this device's only and readable once the user has unlocked it after a restart (on
+/// Apple platforms, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SecureStore {
+    service: String,
+}
+
+impl SecureStore {
+    /// A store named `service`, a reverse-DNS name like an app id
+    /// (`com.example.notes.sync`).
+    pub fn new(service: impl Into<String>) -> Result<Self, SystemError> {
+        let service = service.into();
+        validate_service(&service)?;
+        Ok(Self { service })
+    }
+
+    /// The store named by the app's id.
+    pub fn for_app() -> Self {
+        Self {
+            service: app_info().id,
+        }
+    }
+
+    pub fn service(&self) -> &str {
+        &self.service
+    }
+
+    /// Saves `secret` under `account`, replacing what was there. `account` is 1 to 256 bytes
+    /// with no control characters; `secret` at most 64 KiB.
+    pub fn save(&self, account: &str, secret: Secret, cx: &App) -> Task<Result<(), SystemError>> {
+        if let Err(error) = validate_account(account).and_then(|()| validate_secret(&secret)) {
+            return Task::ready(Err(error));
+        }
+        imp::secure_save(self.service.clone(), account.to_owned(), secret, cx)
+    }
+
+    /// The secret saved under `account`, or `None` when there is none.
+    pub fn load(&self, account: &str, cx: &App) -> Task<Result<Option<Secret>, SystemError>> {
+        if let Err(error) = validate_account(account) {
+            return Task::ready(Err(error));
+        }
+        imp::secure_load(self.service.clone(), account.to_owned(), cx)
+    }
+
+    /// Deletes the secret under `account`; `true` when there was one.
+    pub fn delete(&self, account: &str, cx: &App) -> Task<Result<bool, SystemError>> {
+        if let Err(error) = validate_account(account) {
+            return Task::ready(Err(error));
+        }
+        imp::secure_delete(self.service.clone(), account.to_owned(), cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_info_macro_reads_this_crates_package() {
+        let info = crate::app_info!();
+        assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(info.validate(), Ok(()));
+        if option_env!("NATIVE_GPUI_APP_ID").is_none() {
+            assert_eq!(info.id, "app.native-gpui");
+        }
+    }
+
+    #[test]
+    fn a_secure_store_needs_a_reverse_dns_service() {
+        assert_eq!(
+            SecureStore::new("com.example.notes").map(|store| store.service().to_owned()),
+            Ok("com.example.notes".to_owned())
+        );
+        assert!(SecureStore::new("notes").is_err());
+    }
+
+    #[test]
+    fn the_apps_store_is_named_by_a_valid_id() {
+        assert_eq!(validate_service(SecureStore::for_app().service()), Ok(()));
+    }
+
+    #[test]
+    fn awake_guard_debug_shows_nothing_inside() {
+        let guard = AwakeGuard {
+            _token: Box::new(()),
+        };
+        assert_eq!(format!("{guard:?}"), "AwakeGuard");
+    }
+}

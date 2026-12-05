@@ -13,6 +13,7 @@ mod platform;
 
 pub mod controls;
 pub mod dialogs;
+pub mod system;
 
 pub use crate::core::exec::{Debounce, Latest, Ticket, debounce, spawn_background};
 pub use crate::core::menu::{MenuCommand, MenuSection, TextCommand};

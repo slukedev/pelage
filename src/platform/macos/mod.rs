@@ -1,3 +1,4 @@
+pub(crate) mod app_services;
 pub(crate) mod appkit;
 pub(crate) mod chrome;
 pub(crate) mod controls;
