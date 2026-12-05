@@ -303,3 +303,14 @@ Microsoft::UI::Xaml::Automation::Peers::IAutomationPeer::{RaiseNotificationEvent
 Microsoft::UI::Xaml::Automation::Peers::FrameworkElementAutomationPeer::{CreatePeerForElement}
 Microsoft::UI::Xaml::Controls::IInfoBar::{put_ActionButton, put_IsIconVisible, add_CloseButtonClick, remove_CloseButtonClick}
 Microsoft::UI::Xaml::IUIElement::{add_PointerEntered, remove_PointerEntered, add_PointerExited, remove_PointerExited}
+
+// App notifications (Microsoft.Windows.AppNotifications, in the Foundation package)
+Microsoft::Windows::AppNotifications::AppNotificationManager::{Default, IsSupported}
+Microsoft::Windows::AppNotifications::IAppNotificationManager::{Register, Show, get_Setting, RemoveByTagAsync, add_NotificationInvoked, remove_NotificationInvoked}
+// `AppNotification(payload)` is a plain factory method also named CreateInstance: the class entry
+// marks it activatable, the factory entry selects the constructor.
+Microsoft::Windows::AppNotifications::AppNotification::CreateInstance
+Microsoft::Windows::AppNotifications::IAppNotificationFactory::CreateInstance
+Microsoft::Windows::AppNotifications::IAppNotification::{put_Tag, put_Group}
+Microsoft::Windows::AppNotifications::AppNotificationSetting
+Microsoft::Windows::AppNotifications::AppNotificationActivatedEventArgs::{}
