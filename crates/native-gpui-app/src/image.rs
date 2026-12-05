@@ -7,8 +7,9 @@ use std::path::Path;
 
 /// Largest PNG file read, in bytes.
 pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
-/// Largest width or height decoded.
-pub const MAX_DIMENSION: u32 = 8192;
+/// Largest width or height decoded. Icons need 1024; at 4096 the decoded pixels and the
+/// resizer's working buffer stay within a few hundred MiB.
+pub const MAX_DIMENSION: u32 = 4096;
 /// Smallest width and height of an icon source.
 pub const MIN_SOURCE: u32 = 1024;
 
@@ -770,12 +771,12 @@ mod tests {
 
     #[test]
     fn decode_rejects_dimensions_over_the_limit_before_decoding() {
-        // A header claiming 9000x9000 with no image data: refused from the header alone.
+        // A header claiming 5000x5000 with no image data: refused from the header alone.
         let path = temp("bomb.png");
         let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
         let mut ihdr = b"IHDR".to_vec();
-        ihdr.extend_from_slice(&9000u32.to_be_bytes());
-        ihdr.extend_from_slice(&9000u32.to_be_bytes());
+        ihdr.extend_from_slice(&5000u32.to_be_bytes());
+        ihdr.extend_from_slice(&5000u32.to_be_bytes());
         ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
         bytes.extend_from_slice(&13u32.to_be_bytes());
         bytes.extend_from_slice(&ihdr);
@@ -786,7 +787,7 @@ mod tests {
         bytes.extend_from_slice(&crc32(b"IDAT").to_be_bytes());
         std::fs::write(&path, bytes).unwrap();
         let message = decode_png("f", &path).unwrap_err().to_string();
-        assert!(message.contains("8192"), "{message}");
+        assert!(message.contains("4096"), "{message}");
     }
 
     #[test]
