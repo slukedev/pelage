@@ -189,18 +189,23 @@ they have.
   edits; Android asks only when the app calls `request_notification_permission`. An app that
   never notifies removes it:
   `<uses-permission android:name="android.permission.POST_NOTIFICATIONS" tools:node="remove" />`.
-  The notification calls then answer `Unavailable`.
+  `notify`, `notification_permission` and `request_notification_permission` then answer
+  `Unavailable` on Android 13 and later.
+- Notifications of one thread form a group with a silent summary, which goes when the last of
+  them is withdrawn.
 - The notification's small icon is the drawable `ic_stat_notify`. The library's is a bell; an
   app replaces it with its own of that name, a white glyph on transparency.
   `native-gpui-app` generates one from the app's icon ([app.md](app.md)).
 - The subtitle is the notification's sub text in its header.
 - Android does not report a dismissed share sheet, so `share` answers `Shared` once the sheet
-  shows. Shared files are linked or copied into `cache/native-gpui-share/`, which only the
-  library's `FileProvider` serves, by a read grant to the app the user picks; each share removes
-  the previous one's files.
+  shows. Shared files are copied into `cache/native-gpui-share/`, which only the library's
+  `FileProvider` serves, by a read grant to the app the user picks, so the app may change or
+  delete its own file once shared. Copies stay an hour, for apps that read them late (a mail
+  draft), and are removed by a later share or the next launch.
 - `SecureStore` encrypts with AES-256-GCM under one Android Keystore key, into files in
-  `no_backup/`, so secrets are never backed up. A secret whose key is gone or whose file no
-  longer decrypts is deleted and loads as `None`.
+  `no_backup/`, so secrets are never backed up. A secret whose key is gone or permanently
+  invalidated, or whose file no longer decrypts, is deleted and loads as `None`. Any other
+  Keystore failure answers `Unavailable` and deletes nothing.
 - No badge (launchers draw one from notifications), no file manager to reveal in and no login
   items; `request_attention` does nothing.
 
