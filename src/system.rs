@@ -9,20 +9,25 @@
 //!
 //! - macOS: `UNUserNotificationCenter`; the badge on `NSDockTile`; `NSSharingServicePicker`;
 //!   reveal through `NSWorkspace`; `SMAppService` for launch at login; an `IOPMAssertion` keeps
-//!   the display awake; `NSApp.requestUserAttention`; the data protection Keychain.
+//!   the display awake; `NSApp.requestUserAttention`; the data protection Keychain, or the
+//!   login keychain for a build without the entitlement.
 //! - iOS: `UNUserNotificationCenter`, with its `setBadgeCount`; `UIActivityViewController`;
 //!   `idleTimerDisabled` keeps the screen on; the Keychain. No file manager to reveal in, no
 //!   login items, and asking for attention does nothing.
 //! - Windows: `AppNotificationManager` from the Windows App SDK; a taskbar overlay badge;
 //!   `DataTransferManager` sharing; `SHOpenFolderAndSelectItems`; the `Run` key under
-//!   `HKEY_CURRENT_USER`; `PowerSetRequest`; `FlashWindowEx`; Credential Manager.
-//! - Linux: the Notification portal; the Unity `LauncherEntry` badge; no share sheet; the file
-//!   manager's `ShowItems`, else the OpenURI portal's folder; the Background portal for
-//!   autostart; the Inhibit portal; the window's urgency hint; Secret Service.
+//!   `HKEY_CURRENT_USER`, or the package's `StartupTask` under MSIX; `PowerSetRequest`;
+//!   `FlashWindowEx`; Credential Manager.
+//! - Linux: the Notification portal or a notification server; the Unity `LauncherEntry` badge;
+//!   no share sheet; the file manager's `ShowItems`, else the OpenURI portal's folder; an XDG
+//!   autostart entry, or the Background portal in a sandbox; the Inhibit portal, else the
+//!   screen saver's `Inhibit`; the window's urgency hint; Secret Service.
 //! - Android: `NotificationManagerCompat` with channels, asking for `POST_NOTIFICATIONS` on
 //!   Android 13 and later; no badge; an `ACTION_SEND` chooser with files through a
 //!   `FileProvider`; `FLAG_KEEP_SCREEN_ON`; Android Keystore AES-GCM. No file manager to reveal
 //!   in, no login items, and asking for attention does nothing.
+//!
+//! `docs/system.md` in the repository has each platform's caveats.
 //!
 //! Configure the app's identity once at launch, before anything else here:
 //!
