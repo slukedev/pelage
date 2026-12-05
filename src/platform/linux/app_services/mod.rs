@@ -11,6 +11,8 @@ mod bus;
 mod notify;
 mod reveal;
 mod secret;
+#[cfg(test)]
+mod smoke;
 
 use std::fs::File;
 use std::io::Read;
