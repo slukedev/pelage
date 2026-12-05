@@ -180,18 +180,34 @@ the two states `notify` can post in.
 - Notifications go through the Notification portal or a notification server. A sandboxed app
   tries the portal first, an unsandboxed one the server. Neither has a subtitle, so it is the
   body's first line, and the thread is dropped.
+- A notification server numbers notifications itself, so the library maps each id to the
+  server's number in memory, for the 256 most recent ids. After the app restarts, or once an id
+  falls out of those 256, posting it again shows a second notification and withdrawing it does
+  nothing. Posts and withdrawals to a server run one at a time. The portal keeps the app's ids
+  and has none of these limits.
 - The badge is a signal on the session bus. The dock decides whether to show it, and finds the
   app by its desktop entry, `<id>.desktop` (the Flatpak id in Flatpak).
+- `reveal_in_file_manager` asks the OpenURI portal only when the file manager answers with an
+  error or is missing. A file manager that does not answer within 5 s is taken to be starting
+  and the call answers `Ok`, as it still shows the item. The portal gets an `O_PATH` handle, so
+  a pipe or device is never opened.
+- `keep_awake` returns its guard before the desktop answers: the inhibition is requested in the
+  background. When neither the Inhibit portal nor `org.freedesktop.ScreenSaver` inhibits, the
+  guard holds nothing and a warning is logged that names the service, not the reason.
 - `request_attention` sets the X11 urgency hint. On Wayland it does nothing.
 - Launch at login writes `$XDG_CONFIG_HOME/autostart/<id>.desktop` for an unsandboxed app, with
-  the executable's resolved path quoted and escaped for the `Exec` key. In Flatpak or Snap it asks the Background
-  portal, which cannot be queried: `launch_at_login` answers its last reply, kept in the app's
-  config folder.
+  the executable's resolved path quoted and escaped for the `Exec` key. From an AppImage it
+  starts the AppImage, `$APPIMAGE`, but only when the executable runs from inside `$APPDIR`: an
+  app started from another AppImage inherits both variables. In Flatpak or Snap it asks the
+  Background portal, which cannot be queried: `launch_at_login` answers its last reply, kept in
+  the app's config folder.
 - `SecureStore` talks to the Secret Service (GNOME Keyring, KWallet, KeePassXC) over an
   encrypted session. A service that offers only plain sessions is refused, as it would send
   secrets over the bus in the clear. A locked keyring asks the user to unlock it. In a sandbox
   with the Secret portal, items go to the app's own keyring file, encrypted with a key from the
-  portal.
+  portal. The session uses `dh-ietf1024-sha256-aes128-cbc-pkcs7`, whose 1024-bit
+  Diffie-Hellman group the Secret Service specification fixes. Calls run one at a time and
+  share one session, opened again after a call fails.
 - Each D-Bus call times out after 5 s, and a request that can show a prompt after 2 minutes, so
   every task ends.
 

@@ -3,6 +3,9 @@
 //! closing its request; without the portal, `org.freedesktop.ScreenSaver.Inhibit`, released
 //! with its cookie. Both answer over D-Bus, so the inhibition starts on the background executor
 //! and the token releases it from there, whenever it is dropped.
+//!
+//! So `keep_awake` answers before the desktop does. When neither service inhibits, the token
+//! holds nothing and the failure is logged at `warn`, naming the service and never the reason.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -83,7 +86,7 @@ impl Inhibition {
                 let leftover = match started {
                     Ok(started) => lock(&slot).settle(started),
                     Err(error) => {
-                        log::warn!("keep_awake: {error}");
+                        log::warn!("keep_awake: the session may still go idle: {error}");
                         lock(&slot).release();
                         None
                     }

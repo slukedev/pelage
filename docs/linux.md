@@ -77,10 +77,11 @@ spinner ask for frames only while on screen.
 Notification portal or a notification server; there is no permission to ask for, so the answer
 is `Granted` whenever one answers, and the subtitle becomes the body's first line. `share` is
 `Unsupported`. The badge is a Unity `LauncherEntry` signal that the dock may show or not.
-`request_attention` sets the X11 urgency hint and does nothing on Wayland. Launch at login
-writes an XDG autostart entry, or asks the Background portal in Flatpak and Snap. `SecureStore`
-uses the Secret Service over an encrypted session and refuses one that offers only plain
-sessions. See [system.md](system.md).
+`request_attention` sets the X11 urgency hint and does nothing on Wayland. `keep_awake` asks
+in the background and logs a warning when the desktop refuses. Launch at login writes an XDG
+autostart entry, or asks the Background portal in Flatpak and Snap. `SecureStore` uses the
+Secret Service over an encrypted session and refuses one that offers only plain sessions. See
+[system.md](system.md).
 
 ## Known limits
 
