@@ -7,6 +7,7 @@
 
 pub(crate) mod accel;
 pub(crate) mod alert_slots;
+pub(crate) mod app_services_rules;
 pub(crate) mod dates;
 pub(crate) mod fallback;
 pub(crate) mod focus;
