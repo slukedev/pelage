@@ -322,9 +322,7 @@ pub(crate) fn secure_save(
             &executor,
             bus::PROMPT_TIMEOUT,
             "the Secret Service",
-            secret::isolated(secret::save(
-                &service, &account, &secret, &info.id, &info.name,
-            )),
+            secret::save(&service, &account, &secret, &info.id, &info.name),
         )
         .await
     })
@@ -341,7 +339,7 @@ pub(crate) fn secure_load(
             &executor,
             bus::PROMPT_TIMEOUT,
             "the Secret Service",
-            secret::isolated(secret::load(&service, &account)),
+            secret::load(&service, &account),
         )
         .await
     })
@@ -358,7 +356,7 @@ pub(crate) fn secure_delete(
             &executor,
             bus::PROMPT_TIMEOUT,
             "the Secret Service",
-            secret::isolated(secret::delete(&service, &account)),
+            secret::delete(&service, &account),
         )
         .await
     })

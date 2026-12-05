@@ -9,6 +9,11 @@
 //! Items carry `service`, `account`, `application` (the app id) and `xdg:schema`, and are
 //! found by `service`, `account` and `xdg:schema`; their label is `<app name>: <account>`.
 //!
+//! Calls run one at a time, as a sandboxed keyring file refuses a write when another changed it
+//! since it was read. The Secret Service session is opened once and kept, and opened again
+//! after any call that failed. A sandboxed call reads the keyring file afresh, so it sees what
+//! another instance of the app wrote.
+//!
 //! `oo7` unwraps some answers it does not expect, so every call runs through [`isolated`].
 
 use std::collections::HashMap;
@@ -16,6 +21,7 @@ use std::future::Future;
 use std::panic::AssertUnwindSafe;
 
 use futures_util::FutureExt;
+use futures_util::lock::Mutex;
 use oo7::dbus::{self, Collection, Service};
 
 use super::bus::{self, Fault};
@@ -26,10 +32,31 @@ pub(super) const SCHEMA: &str = "dev.nativegpui.Secret";
 const MISSING: &str = "a Secret Service (GNOME Keyring, KWallet or KeePassXC)";
 const UNEXPECTED: &str = "the Secret Service answered unexpectedly";
 
+/// The Secret Service session, kept between calls; the lock also runs calls one at a time.
+static SESSION: Mutex<Option<Service>> = Mutex::new(None);
+
+/// Runs `operation` on the store, one call at a time, inside [`isolated`]. Any failure drops
+/// the kept session, so the next call opens a new one.
+async fn with_store<T, F>(operation: impl FnOnce(Store) -> F) -> Result<T, SystemError>
+where
+    F: Future<Output = Result<T, SystemError>>,
+{
+    let mut session = SESSION.lock().await;
+    let result = isolated(async {
+        let store = open(&mut session).await?;
+        operation(store).await
+    })
+    .await;
+    if result.is_err() {
+        *session = None;
+    }
+    result
+}
+
 /// `future`, with a panic inside it turned into [`SystemError::Failed`], so an answer `oo7`
 /// does not expect fails the call instead of the background thread. Needs `panic = "unwind"`,
 /// Rust's default.
-pub(super) async fn isolated<T>(
+async fn isolated<T>(
     future: impl Future<Output = Result<T, SystemError>>,
 ) -> Result<T, SystemError> {
     AssertUnwindSafe(future)
@@ -133,14 +160,26 @@ async fn secret_portal() -> bool {
         .is_ok()
 }
 
-async fn open() -> Result<Store, SystemError> {
+async fn open(session: &mut Option<Service>) -> Result<Store, SystemError> {
     if ashpd::is_sandboxed() && secret_portal().await {
         return oo7::Keyring::new()
             .await
             .map(Store::File)
             .map_err(keyring_error);
     }
-    let service = Service::encrypted().await.map_err(|error| match error {
+    let service = match session {
+        Some(service) => service,
+        None => session.insert(connect().await?),
+    };
+    let collection = service.default_collection().await.map_err(service_error)?;
+    if collection.is_locked().await.map_err(service_error)? {
+        collection.unlock(None).await.map_err(service_error)?;
+    }
+    Ok(Store::Service(collection))
+}
+
+async fn connect() -> Result<Service, SystemError> {
+    Service::encrypted().await.map_err(|error| match error {
         dbus::Error::ZBus(ref inner) if bus::fault(inner) == Fault::Missing => {
             // The daemon is there but refused the encrypted algorithm, or is not there.
             if is_not_supported(inner) {
@@ -150,12 +189,7 @@ async fn open() -> Result<Store, SystemError> {
             }
         }
         other => service_error(other),
-    })?;
-    let collection = service.default_collection().await.map_err(service_error)?;
-    if collection.is_locked().await.map_err(service_error)? {
-        collection.unlock(None).await.map_err(service_error)?;
-    }
-    Ok(Store::Service(collection))
+    })
 }
 
 fn is_not_supported(error: &oo7::zbus::Error) -> bool {
@@ -172,69 +206,78 @@ pub(super) async fn save(
     let attributes = attributes(service, account, app_id);
     let label = label(app_name, account);
     let value = oo7::Secret::blob(secret.expose());
-    match open().await? {
-        Store::Service(collection) => collection
-            .create_item(&label, &attributes, value, true, None)
-            .await
-            .map(drop)
-            .map_err(service_error),
-        Store::File(keyring) => keyring
-            .create_item(&label, &attributes, value, true)
-            .await
-            .map_err(keyring_error),
-    }
+    with_store(|store| async move {
+        match store {
+            Store::Service(collection) => collection
+                .create_item(&label, &attributes, value, true, None)
+                .await
+                .map(drop)
+                .map_err(service_error),
+            Store::File(keyring) => keyring
+                .create_item(&label, &attributes, value, true)
+                .await
+                .map_err(keyring_error),
+        }
+    })
+    .await
 }
 
 pub(super) async fn load(service: &str, account: &str) -> Result<Option<Secret>, SystemError> {
     let lookup = lookup(service, account);
-    let value = match open().await? {
-        Store::Service(collection) => {
-            let items = collection
-                .search_items(&lookup)
-                .await
-                .map_err(service_error)?;
-            let Some(item) = items.into_iter().next() else {
-                return Ok(None);
-            };
-            if item.is_locked().await.map_err(service_error)? {
-                item.unlock(None).await.map_err(service_error)?;
+    with_store(|store| async move {
+        let value = match store {
+            Store::Service(collection) => {
+                let items = collection
+                    .search_items(&lookup)
+                    .await
+                    .map_err(service_error)?;
+                let Some(item) = items.into_iter().next() else {
+                    return Ok(None);
+                };
+                if item.is_locked().await.map_err(service_error)? {
+                    item.unlock(None).await.map_err(service_error)?;
+                }
+                item.secret().await.map_err(service_error)?
             }
-            item.secret().await.map_err(service_error)?
-        }
-        Store::File(keyring) => {
-            let items = keyring.search_items(&lookup).await.map_err(keyring_error)?;
-            let Some(item) = items.into_iter().next() else {
-                return Ok(None);
-            };
-            item.secret().await.map_err(keyring_error)?
-        }
-    };
-    Ok(Some(Secret::from(value.as_bytes().to_vec())))
+            Store::File(keyring) => {
+                let items = keyring.search_items(&lookup).await.map_err(keyring_error)?;
+                let Some(item) = items.into_iter().next() else {
+                    return Ok(None);
+                };
+                item.secret().await.map_err(keyring_error)?
+            }
+        };
+        Ok(Some(Secret::from(value.as_bytes().to_vec())))
+    })
+    .await
 }
 
 pub(super) async fn delete(service: &str, account: &str) -> Result<bool, SystemError> {
     let lookup = lookup(service, account);
-    match open().await? {
-        Store::Service(collection) => {
-            let items = collection
-                .search_items(&lookup)
-                .await
-                .map_err(service_error)?;
-            let found = !items.is_empty();
-            for item in items {
-                item.delete(None).await.map_err(service_error)?;
+    with_store(|store| async move {
+        match store {
+            Store::Service(collection) => {
+                let items = collection
+                    .search_items(&lookup)
+                    .await
+                    .map_err(service_error)?;
+                let found = !items.is_empty();
+                for item in items {
+                    item.delete(None).await.map_err(service_error)?;
+                }
+                Ok(found)
             }
-            Ok(found)
-        }
-        Store::File(keyring) => {
-            let items = keyring.search_items(&lookup).await.map_err(keyring_error)?;
-            let found = !items.is_empty();
-            for item in items {
-                item.delete().await.map_err(keyring_error)?;
+            Store::File(keyring) => {
+                let items = keyring.search_items(&lookup).await.map_err(keyring_error)?;
+                let found = !items.is_empty();
+                for item in items {
+                    item.delete().await.map_err(keyring_error)?;
+                }
+                Ok(found)
             }
-            Ok(found)
         }
-    }
+    })
+    .await
 }
 
 #[cfg(test)]
