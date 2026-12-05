@@ -3,6 +3,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use url::Url;
+
 use super::{SystemError, TextRules, check_text};
 use crate::core::dialogs::openable_scheme;
 
@@ -12,6 +14,17 @@ pub const SHARE_MAX_ITEMS: usize = 32;
 pub const SHARE_TEXT_MAX_BYTES: usize = 64 * 1024;
 /// The longest shared link, in bytes.
 pub const SHARE_URL_MAX_BYTES: usize = 8 * 1024;
+/// Schemes never shared, whatever the app allows: they name a local file, another app's
+/// content or component, or script, and would get past the checks a [`ShareItem::File`] gets.
+const NEVER_SHARED_SCHEMES: [&str; 7] = [
+    "file",
+    "content",
+    "intent",
+    "android-app",
+    "javascript",
+    "data",
+    "vbscript",
+];
 
 /// One thing to share.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,7 +33,10 @@ pub enum ShareItem {
     /// Not blank, at most 64 KiB, no control characters except line breaks and tabs.
     Text(String),
     /// An absolute link whose scheme is allowed: `http`, `https` and `mailto`, or the app's own
-    /// list through [`share_allowing`](crate::system::share_allowing). At most 8 KiB.
+    /// list through [`share_allowing`](crate::system::share_allowing). At most 8 KiB, and a
+    /// valid URL. `file`, `content`, `intent`, `android-app`, `javascript`, `data` and
+    /// `vbscript` links are refused whatever the list says. What is shared is the link in its
+    /// standard form, as the `url` crate writes it.
     Url(String),
     /// An absolute path to an existing regular file. What is shared is the file the path
     /// resolves to when the share runs, symbolic links followed; a directory is refused.
@@ -41,6 +57,35 @@ const TEXT: TextRules = TextRules {
     too_long: "shared text is longer than 64 KiB",
     control: "shared text holds a control character other than a line break or tab",
 };
+
+/// `url` trimmed, checked and in its standard form.
+fn check_url(url: &str, schemes: &[&str]) -> Result<String, SystemError> {
+    let url = url.trim();
+    if url.len() > SHARE_URL_MAX_BYTES {
+        return Err(SystemError::InvalidInput(
+            "a shared link is longer than 8 KiB",
+        ));
+    }
+    if openable_scheme(url, schemes).is_none() {
+        return Err(SystemError::InvalidInput(
+            "a shared link's scheme is not one the app may share",
+        ));
+    }
+    let parsed = Url::parse(url)
+        .map_err(|_| SystemError::InvalidInput("a shared link is not a valid URL"))?;
+    if NEVER_SHARED_SCHEMES.contains(&parsed.scheme()) {
+        return Err(SystemError::InvalidInput(
+            "a shared link's scheme is never shared",
+        ));
+    }
+    let url = String::from(parsed);
+    if url.len() > SHARE_URL_MAX_BYTES {
+        return Err(SystemError::InvalidInput(
+            "a shared link is longer than 8 KiB",
+        ));
+    }
+    Ok(url)
+}
 
 fn check_path(path: &Path, what_relative: &'static str) -> Result<(), SystemError> {
     if path.as_os_str().is_empty() {
@@ -64,7 +109,7 @@ pub struct ShareRequest {
 
 impl ShareRequest {
     /// Checks `items`: 1 to [`SHARE_MAX_ITEMS`] of them, text and links as [`ShareItem`] says,
-    /// file paths absolute and free of NUL bytes. Links are trimmed.
+    /// file paths absolute and free of NUL bytes. Links are trimmed and parsed.
     pub fn new(items: Vec<ShareItem>, schemes: &[&str]) -> Result<Self, SystemError> {
         if items.is_empty() {
             return Err(SystemError::InvalidInput("there is nothing to share"));
@@ -79,20 +124,7 @@ impl ShareRequest {
                     check_text(&text, SHARE_TEXT_MAX_BYTES, true, TEXT)?;
                     Ok(ShareItem::Text(text))
                 }
-                ShareItem::Url(url) => {
-                    let url = url.trim();
-                    if url.len() > SHARE_URL_MAX_BYTES {
-                        return Err(SystemError::InvalidInput(
-                            "a shared link is longer than 8 KiB",
-                        ));
-                    }
-                    if openable_scheme(url, schemes).is_none() {
-                        return Err(SystemError::InvalidInput(
-                            "a shared link's scheme is not one the app may share",
-                        ));
-                    }
-                    Ok(ShareItem::Url(url.to_owned()))
-                }
+                ShareItem::Url(url) => check_url(&url, schemes).map(ShareItem::Url),
                 ShareItem::File(path) => {
                     check_path(&path, "a shared file's path is not absolute")?;
                     Ok(ShareItem::File(path))
@@ -108,6 +140,7 @@ impl ShareRequest {
     /// The canonical path is what reaches the OS, so a link changed after this call cannot
     /// redirect the share. The file itself can still change or vanish before the receiving app
     /// reads it.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub fn resolve(self) -> Result<Vec<ShareItem>, SystemError> {
         self.items
             .into_iter()
@@ -119,11 +152,13 @@ impl ShareRequest {
     }
 
     /// The items as checked, before [`ShareRequest::resolve`].
+    #[cfg(test)]
     pub fn items(&self) -> &[ShareItem] {
         &self.items
     }
 }
 
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn resolve_file(path: &Path) -> Result<PathBuf, SystemError> {
     let canonical = fs::canonicalize(path).map_err(|error| {
         SystemError::Failed(format!("cannot share {}: {error}", path.display()))
@@ -160,10 +195,6 @@ impl RevealRequest {
         fs::canonicalize(&self.path).map_err(|error| {
             SystemError::Failed(format!("cannot reveal {}: {error}", self.path.display()))
         })
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.path
     }
 }
 
@@ -243,6 +274,68 @@ mod tests {
     #[test]
     fn the_apps_own_schemes_are_allowed() {
         assert!(ShareRequest::new(vec![ShareItem::Url("notes://x".into())], &["notes"]).is_ok());
+    }
+
+    #[test]
+    fn some_schemes_are_never_shared_whatever_the_app_allows() {
+        let all = [
+            "https",
+            "file",
+            "content",
+            "intent",
+            "android-app",
+            "javascript",
+            "data",
+            "vbscript",
+        ];
+        for url in [
+            "file:///etc/passwd",
+            "FILE:///etc/passwd",
+            "content://com.example.provider/secret",
+            "intent://scan/#Intent;scheme=zxing;end",
+            "android-app://com.example/https/example.com",
+            "javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "vbscript:msgbox(1)",
+        ] {
+            assert_eq!(
+                ShareRequest::new(vec![ShareItem::Url(url.into())], &all),
+                invalid("a shared link's scheme is never shared"),
+                "{url:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_malformed_link_is_rejected_before_any_platform_sees_it() {
+        for url in [
+            "https://",
+            "https://exa mple.com/",
+            "http://[::1/",
+            "https://example.com:99999/",
+        ] {
+            assert_eq!(
+                request(vec![ShareItem::Url(url.into())]),
+                invalid("a shared link is not a valid URL"),
+                "{url:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_link_is_shared_in_its_standard_form() {
+        let shared = request(vec![
+            ShareItem::Url("HTTPS://Example.COM".into()),
+            ShareItem::Url("mailto:a@b.c".into()),
+        ])
+        .unwrap();
+        assert_eq!(
+            shared.items(),
+            [
+                ShareItem::Url("https://example.com/".into()),
+                ShareItem::Url("mailto:a@b.c".into())
+            ]
+        );
     }
 
     #[test]

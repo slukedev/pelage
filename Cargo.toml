@@ -23,7 +23,10 @@ self-contained = []
 [dependencies]
 gpui = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232" }
 image = "0.25"
+log = "0.4"
 raw-window-handle = "0.6"
+# Parses links before `system::share` hands them to any platform.
+url = "2.5"
 # Wipes a `system::Secret` from memory when it is dropped.
 zeroize = "1"
 
@@ -132,7 +135,6 @@ log = "0.4"
 # builds it with these features.
 oo7 = { version = "0.6", default-features = false, features = ["async-std", "native_crypto"] }
 unicode-segmentation = "1.10"
-url = "2.5"
 # Asks X11 whether a window manager runs; without one nothing else draws a close button.
 x11rb = { version = "0.13", default-features = false }
 
