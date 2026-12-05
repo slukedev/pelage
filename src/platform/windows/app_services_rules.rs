@@ -353,25 +353,32 @@ pub(crate) fn package_app_info(
 /// The largest blob one credential holds (`CRED_MAX_CREDENTIAL_BLOB_SIZE`).
 pub(crate) const CREDENTIAL_BLOB_MAX: usize = 5 * 512;
 
-const HEADER_MAGIC: [u8; 4] = *b"ngs1";
-const HEADER_LEN: usize = 16;
+/// The length of a secret's SHA-256 digest, kept in its header.
+pub(crate) const DIGEST_LEN: usize = 32;
+
+const HEADER_MAGIC: [u8; 4] = *b"ngs2";
+const HEADER_LEN: usize = 4 + 8 + 4 + 4 + DIGEST_LEN;
 
 /// The most secret bytes that fit in the header's own credential.
 pub(crate) const INLINE_MAX: usize = CREDENTIAL_BLOB_MAX - HEADER_LEN;
 
-/// Where a secret lives: in its header credential, or in chunks named by a generation, so a new
-/// secret is written in full before the header points at it.
+/// Where a secret lives: in its header credential, or in chunks named by a random generation,
+/// so a new secret is written in full before the header points at it and two writers never
+/// share chunk names. The digest lets a reader refuse chunks that do not make up the secret
+/// the header was written for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Header {
-    pub generation: u32,
+    pub generation: u64,
     /// `0` when the secret is inline, after the header.
     pub chunks: u32,
     pub len: u32,
+    /// SHA-256 of the whole secret.
+    pub digest: [u8; DIGEST_LEN],
 }
 
 impl Header {
-    /// The header for a secret of `len` bytes written as `generation`.
-    pub(crate) fn plan(generation: u32, len: usize) -> Self {
+    /// The header for a secret of `len` bytes with SHA-256 `digest`, written as `generation`.
+    pub(crate) fn plan(generation: u64, len: usize, digest: [u8; DIGEST_LEN]) -> Self {
         let chunks = if len <= INLINE_MAX {
             0
         } else {
@@ -381,6 +388,7 @@ impl Header {
             generation,
             chunks: u32::try_from(chunks).unwrap_or(u32::MAX),
             len: u32::try_from(len).unwrap_or(u32::MAX),
+            digest,
         }
     }
 
@@ -402,6 +410,7 @@ impl Header {
         blob.extend_from_slice(&self.generation.to_le_bytes());
         blob.extend_from_slice(&self.chunks.to_le_bytes());
         blob.extend_from_slice(&self.len.to_le_bytes());
+        blob.extend_from_slice(&self.digest);
         blob.extend_from_slice(inline);
         blob
     }
@@ -413,19 +422,16 @@ impl Header {
         if head[..4] != HEADER_MAGIC {
             return None;
         }
-        let word = |at: usize| {
-            head.get(at..at + 4)
-                .and_then(|bytes| bytes.try_into().ok())
-                .map(u32::from_le_bytes)
-        };
+        let bytes = |at: usize| head.get(at..at + 4)?.try_into().ok();
         let header = Self {
-            generation: word(4)?,
-            chunks: word(8)?,
-            len: word(12)?,
+            generation: u64::from_le_bytes(head.get(4..12)?.try_into().ok()?),
+            chunks: u32::from_le_bytes(bytes(12)?),
+            len: u32::from_le_bytes(bytes(16)?),
+            digest: head.get(20..HEADER_LEN)?.try_into().ok()?,
         };
         let len = header.len as usize;
         let consistent = len <= SECRET_MAX_BYTES
-            && Self::plan(header.generation, len) == header
+            && Self::plan(header.generation, len, header.digest) == header
             && (header.chunks != 0 || inline.len() == len)
             && (header.chunks == 0 || inline.is_empty());
         consistent.then_some((header, inline))
@@ -458,7 +464,7 @@ pub(crate) fn credential_target(service: &str, account: &str) -> String {
 
 /// The target name of chunk `index` of generation `generation` under the header `target`.
 /// Header names hold one `/`, chunk names three, so the two never collide.
-pub(crate) fn chunk_target(target: &str, generation: u32, index: u32) -> String {
+pub(crate) fn chunk_target(target: &str, generation: u64, index: u32) -> String {
     format!("{target}/{generation}/{index}")
 }
 
@@ -468,19 +474,21 @@ pub(crate) fn chunk_filter(target: &str) -> String {
 }
 
 /// The generation and index of a chunk name under `target`; `None` for any other name.
-pub(crate) fn parse_chunk(target: &str, name: &str) -> Option<(u32, u32)> {
+pub(crate) fn parse_chunk(target: &str, name: &str) -> Option<(u64, u32)> {
     let rest = name.strip_prefix(target)?.strip_prefix('/')?;
     let (generation, index) = rest.split_once('/')?;
-    let number = |text: &str| {
-        (!text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()))
-            .then(|| text.parse().ok())
-            .flatten()
-    };
-    Some((number(generation)?, number(index)?))
+    Some((decimal(generation)?, decimal(index)?))
+}
+
+fn decimal<T: std::str::FromStr>(text: &str) -> Option<T> {
+    (!text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()))
+        .then(|| text.parse().ok())
+        .flatten()
 }
 
 /// Whether the chunk `name` under `target` is left over from another generation than `header`'s,
-/// or lies beyond its last chunk.
+/// or lies beyond its last chunk. `header` is the one stored now, read again just before the
+/// sweep, so a writer that lost a race deletes its own chunks and never the winner's.
 pub(crate) fn stale_chunk(target: &str, name: &str, header: Option<&Header>) -> bool {
     match (parse_chunk(target, name), header) {
         (Some(_), None) => true,
@@ -489,6 +497,21 @@ pub(crate) fn stale_chunk(target: &str, name: &str, header: Option<&Header>) -> 
         }
         (None, _) => false,
     }
+}
+
+/// Whether a secret of `len` bytes with SHA-256 `digest` is the one `header` was written for.
+pub(crate) fn matches_header(header: &Header, len: usize, digest: &[u8; DIGEST_LEN]) -> bool {
+    len == header.len as usize && *digest == header.digest
+}
+
+/// The name of the session-wide mutex that serializes writers of the credential `target`
+/// across processes, from the target's SHA-256 (a target can be longer than an object name).
+pub(crate) fn lock_name(target_digest: &[u8; DIGEST_LEN]) -> String {
+    let mut name = String::from("Local\\native-gpui.secure-store.");
+    for byte in target_digest {
+        name.push_str(&format!("{byte:02x}"));
+    }
+    name
 }
 
 /// `"10.0.26100"` from `RtlGetVersion`'s numbers.
@@ -791,14 +814,16 @@ mod tests {
         assert_eq!(package_app_info("bad name", "x", [1, 0, 0, 0]), None);
     }
 
+    const D: [u8; DIGEST_LEN] = [0xAB; DIGEST_LEN];
+
     #[test]
     fn small_secrets_are_inline_and_large_ones_chunked() {
-        assert_eq!(Header::plan(1, 0).chunks, 0);
-        assert_eq!(Header::plan(1, INLINE_MAX).chunks, 0);
-        assert_eq!(Header::plan(1, INLINE_MAX + 1).chunks, 1);
-        assert_eq!(Header::plan(1, CREDENTIAL_BLOB_MAX + 1).chunks, 2);
+        assert_eq!(Header::plan(1, 0, D).chunks, 0);
+        assert_eq!(Header::plan(1, INLINE_MAX, D).chunks, 0);
+        assert_eq!(Header::plan(1, INLINE_MAX + 1, D).chunks, 1);
+        assert_eq!(Header::plan(1, CREDENTIAL_BLOB_MAX + 1, D).chunks, 2);
         assert_eq!(
-            Header::plan(1, SECRET_MAX_BYTES).chunks as usize,
+            Header::plan(1, SECRET_MAX_BYTES, D).chunks as usize,
             SECRET_MAX_BYTES.div_ceil(CREDENTIAL_BLOB_MAX)
         );
     }
@@ -806,7 +831,7 @@ mod tests {
     #[test]
     fn chunk_ranges_cover_the_secret_once() {
         let len = 3 * CREDENTIAL_BLOB_MAX + 7;
-        let ranges = Header::plan(9, len).chunk_ranges();
+        let ranges = Header::plan(9, len, D).chunk_ranges();
         assert_eq!(ranges.len(), 4);
         assert_eq!(ranges[0], 0..CREDENTIAL_BLOB_MAX);
         assert_eq!(ranges[3], 3 * CREDENTIAL_BLOB_MAX..len);
@@ -815,40 +840,74 @@ mod tests {
                 .iter()
                 .all(|range| range.len() <= CREDENTIAL_BLOB_MAX)
         );
-        assert!(Header::plan(9, 10).chunk_ranges().is_empty());
+        assert!(Header::plan(9, 10, D).chunk_ranges().is_empty());
     }
 
     #[test]
     fn every_blob_fits_a_credential() {
-        let inline = Header::plan(1, INLINE_MAX).encode(&[7; INLINE_MAX]);
+        let inline = Header::plan(1, INLINE_MAX, D).encode(&[7; INLINE_MAX]);
         assert_eq!(inline.len(), CREDENTIAL_BLOB_MAX);
     }
 
     #[test]
     fn headers_round_trip() {
-        let header = Header::plan(7, 5);
+        let header = Header::plan(7, 5, D);
         let blob = header.encode(b"hello");
         assert_eq!(Header::decode(&blob), Some((header, &b"hello"[..])));
-        let chunked = Header::plan(8, 10_000);
+        let chunked = Header::plan(8, 10_000, D);
         assert_eq!(
             Header::decode(&chunked.encode(&[])),
             Some((chunked, &[][..]))
         );
-        let empty = Header::plan(1, 0);
+        let empty = Header::plan(1, 0, D);
         assert_eq!(Header::decode(&empty.encode(&[])), Some((empty, &[][..])));
+        let wide = Header::plan(u64::MAX, 3, [7; DIGEST_LEN]);
+        assert_eq!(
+            Header::decode(&wide.encode(b"abc")),
+            Some((wide, &b"abc"[..]))
+        );
+    }
+
+    #[test]
+    fn earlier_header_formats_are_refused() {
+        let mut blob = Header::plan(1, 5, D).encode(b"hello");
+        blob[..4].copy_from_slice(b"ngs1");
+        assert_eq!(Header::decode(&blob), None);
+    }
+
+    #[test]
+    fn a_secret_matches_its_header_only_with_the_same_length_and_digest() {
+        let header = Header::plan(1, 10_000, D);
+        assert!(matches_header(&header, 10_000, &D));
+        assert!(!matches_header(&header, 9_999, &D), "a chunk is missing");
+        let mut spliced = D;
+        spliced[31] ^= 1;
+        assert!(
+            !matches_header(&header, 10_000, &spliced),
+            "another writer's chunk"
+        );
+    }
+
+    #[test]
+    fn lock_names_are_session_local_and_short() {
+        let name = lock_name(&[0x0F; DIGEST_LEN]);
+        assert!(name.starts_with("Local\\native-gpui.secure-store."));
+        assert!(name.ends_with(&"0f".repeat(DIGEST_LEN)));
+        assert!(name.len() < 260);
+        assert!(!name["Local\\".len()..].contains('\\'));
     }
 
     #[test]
     fn inconsistent_headers_are_refused() {
         assert_eq!(Header::decode(b"short"), None);
-        assert_eq!(Header::decode(b"xxxx000000000000"), None);
-        let header = Header::plan(1, 5);
+        assert_eq!(Header::decode(&[b'x'; HEADER_LEN]), None);
+        let header = Header::plan(1, 5, D);
         assert_eq!(
             Header::decode(&header.encode(b"four")),
             None,
             "wrong length"
         );
-        let mut chunked = Header::plan(1, 10_000);
+        let mut chunked = Header::plan(1, 10_000, D);
         assert_eq!(
             Header::decode(&chunked.encode(b"x")),
             None,
@@ -860,6 +919,7 @@ mod tests {
             generation: 1,
             chunks: u32::MAX,
             len: u32::MAX,
+            digest: D,
         };
         assert_eq!(
             Header::decode(&huge.encode(&[])),
@@ -914,18 +974,39 @@ mod tests {
         assert_eq!(parse_chunk(target, "com.example.app/a/3/x"), None);
         assert_eq!(parse_chunk(target, "com.example.app/a/-1/0"), None);
         assert_eq!(parse_chunk(target, "com.example.app/a/3/0/9"), None);
+        let largest = format!("com.example.app/a/{}/0", u64::MAX);
+        assert_eq!(parse_chunk(target, &largest), Some((u64::MAX, 0)));
+        let past = format!("com.example.app/a/{}0/0", u64::MAX);
+        assert_eq!(parse_chunk(target, &past), None);
     }
 
     #[test]
     fn stale_chunks_are_other_generations_or_past_the_end() {
         let target = "s.t/a";
-        let header = Header::plan(5, 3 * CREDENTIAL_BLOB_MAX);
+        let header = Header::plan(5, 3 * CREDENTIAL_BLOB_MAX, D);
         assert!(!stale_chunk(target, "s.t/a/5/0", Some(&header)));
         assert!(!stale_chunk(target, "s.t/a/5/2", Some(&header)));
         assert!(stale_chunk(target, "s.t/a/5/3", Some(&header)));
         assert!(stale_chunk(target, "s.t/a/4/0", Some(&header)));
         assert!(stale_chunk(target, "s.t/a/5/0", None));
         assert!(!stale_chunk(target, "s.t/b/4/0", None));
+    }
+
+    #[test]
+    fn a_writer_that_lost_a_race_sweeps_its_own_chunks_and_keeps_the_winners() {
+        let target = "s.t/a";
+        let ours = Header::plan(11, 2 * CREDENTIAL_BLOB_MAX, D);
+        let stored = Header::plan(22, 3 * CREDENTIAL_BLOB_MAX, D);
+        assert!(stale_chunk(
+            target,
+            &chunk_target(target, ours.generation, 0),
+            Some(&stored)
+        ));
+        assert!(!stale_chunk(
+            target,
+            &chunk_target(target, stored.generation, 2),
+            Some(&stored)
+        ));
     }
 
     #[test]
