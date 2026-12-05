@@ -62,7 +62,27 @@ objc2 = "0.6"
 objc2-core-foundation = "0.3.2"
 objc2-foundation = "0.3.2"
 objc2-quartz-core = "0.3.2"
+# Keychain items for `system::SecureStore`.
+objc2-security = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "SecBase",
+    "SecItem",
+] }
 objc2-ui-kit = "0.3.2"
+# Notifications and the app badge for `system`.
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "bitflags",
+    "block2",
+    "UNError",
+    "UNNotification",
+    "UNNotificationContent",
+    "UNNotificationRequest",
+    "UNNotificationSettings",
+    "UNNotificationSound",
+    "UNNotificationTrigger",
+    "UNUserNotificationCenter",
+] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 # The realizer's hooks into the GPUI window and the JNI entry `android_main!` writes.
