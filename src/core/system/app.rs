@@ -13,8 +13,10 @@ const VERSION_MAX_BYTES: usize = 64;
 
 /// The app's identity: a reverse-DNS id (`com.example.notes`), the name people see, and its
 /// version. Make one with [`app_info!`](crate::app_info), which reads the crate's package
-/// metadata, and pass it to [`configure`](crate::system::configure) at launch.
+/// metadata, or [`AppInfo::new`], change any field, and pass it to
+/// [`configure`](crate::system::configure) at launch.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct AppInfo {
     /// Reverse-DNS: ASCII letters, digits and `-` in at least two `.`-separated parts, at most
     /// 155 bytes.
@@ -270,6 +272,7 @@ pub enum DeviceKind {
 
 /// What the app runs on.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SystemInfo {
     pub os: Os,
     /// The OS's own version string, such as `26.1` or `10.0.26100`; empty when unknown.
@@ -299,7 +302,7 @@ impl SystemInfo {
 
     /// The same info with what the OS reported made safe to show: control characters dropped
     /// from the version, which is cut to 64 bytes, and the locale through [`normalize_locale`].
-    pub fn sanitized(self) -> Self {
+    pub(crate) fn sanitized(self) -> Self {
         let mut os_version: String = self
             .os_version
             .trim()
@@ -649,9 +652,10 @@ mod tests {
     }
 
     #[test]
-    fn unknown_system_info_names_this_os() {
+    fn unknown_system_info_is_already_clean() {
         let info = SystemInfo::unknown();
-        assert_eq!(info.os, Os::current());
+        assert_eq!(info.clone().sanitized(), info);
         assert_eq!(info.locale, "und");
+        assert!(info.os_version.is_empty());
     }
 }

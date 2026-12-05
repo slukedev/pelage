@@ -218,7 +218,7 @@ pub(crate) fn set_launch_at_login(
     lifecycle::set_launch_at_login(enabled, cx)
 }
 
-pub(crate) fn keep_awake(reason: &str, _: &Window, _: &mut App) -> Result<AwakeToken, SystemError> {
+pub(crate) fn keep_awake(reason: &str, _: &Window, _: &App) -> Result<AwakeToken, SystemError> {
     lifecycle::keep_awake(reason)
 }
 

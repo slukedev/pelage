@@ -165,7 +165,7 @@ pub(crate) fn set_launch_at_login(
     Task::ready(Err(SystemError::Unsupported))
 }
 
-pub(crate) fn keep_awake(_: &str, _: &Window, _: &mut App) -> Result<AwakeToken, SystemError> {
+pub(crate) fn keep_awake(_: &str, _: &Window, _: &App) -> Result<AwakeToken, SystemError> {
     awake::keep_awake()
 }
 

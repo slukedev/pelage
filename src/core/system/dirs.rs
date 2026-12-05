@@ -10,6 +10,7 @@ use super::SystemError;
 /// The app's own folders. Each is created on first use; on Unix only the user can open them
 /// (mode `0700`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct AppDirs {
     /// Settings the user would miss: kept and, where the platform does, backed up.
     pub config: PathBuf,
@@ -33,6 +34,7 @@ fn unix_absolute(path: &Path) -> bool {
 
 /// An absolute Windows path (`C:\...` or `\\server\...`), judged by its text so the answer is
 /// the same on every host.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn windows_absolute(path: &Path) -> bool {
     let bytes = path.as_os_str().as_encoded_bytes();
     match bytes {
@@ -44,6 +46,7 @@ fn windows_absolute(path: &Path) -> bool {
     }
 }
 
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn require(absolute: bool, what: &'static str) -> Result<(), SystemError> {
     if absolute {
         Ok(())
@@ -56,6 +59,7 @@ fn require(absolute: bool, what: &'static str) -> Result<(), SystemError> {
 /// macOS sandbox). Config and data share `Application Support`; cache is `Caches`, logs `Logs`.
 /// macOS passes the app id so apps sharing a Library stay apart; iOS passes `None`, its
 /// container being the app's alone.
+#[cfg_attr(not(any(target_os = "macos", target_os = "ios")), allow(dead_code))]
 pub fn apple_dirs(library: &Path, id: Option<&str>) -> Result<AppDirs, SystemError> {
     require(unix_absolute(library), "the Library folder")?;
     let under = |folder: &str| {
@@ -75,6 +79,7 @@ pub fn apple_dirs(library: &Path, id: Option<&str>) -> Result<AppDirs, SystemErr
 }
 
 /// What the XDG Base Directory spec reads: `$HOME` and the `XDG_*_HOME` variables.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct XdgEnv {
     pub home: Option<PathBuf>,
@@ -87,6 +92,7 @@ pub struct XdgEnv {
 /// Linux: `$XDG_CONFIG_HOME/<id>`, `$XDG_DATA_HOME/<id>`, `$XDG_CACHE_HOME/<id>` and
 /// `$XDG_STATE_HOME/<id>` for logs. A variable that is unset, empty or relative is ignored, as
 /// the spec says, and its default under `$HOME` is used.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn xdg_dirs(env: &XdgEnv, id: &str) -> Result<AppDirs, SystemError> {
     let home = env.home.as_deref().filter(|home| unix_absolute(home));
     let base = |set: &Option<PathBuf>, default: &str| -> Result<PathBuf, SystemError> {
@@ -109,6 +115,7 @@ pub fn xdg_dirs(env: &XdgEnv, id: &str) -> Result<AppDirs, SystemError> {
 /// `<local>\<id>\cache` and `\logs` under the Local one. The id names the folder, not the
 /// display name, so it holds no character Windows refuses; an id whose first part is a DOS
 /// device name (`con`, `nul`, `com1`...) is refused.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn windows_dirs(roaming: &Path, local: &Path, id: &str) -> Result<AppDirs, SystemError> {
     require(windows_absolute(roaming), "the Roaming AppData folder")?;
     require(windows_absolute(local), "the Local AppData folder")?;
@@ -137,6 +144,7 @@ pub fn windows_dirs(roaming: &Path, local: &Path, id: &str) -> Result<AppDirs, S
 
 /// Android: `files/config` and `files/data` under `Context.getFilesDir`, the cache in
 /// `getCacheDir`, logs in `getNoBackupFilesDir/logs` so they are never backed up.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub fn android_dirs(files: &Path, cache: &Path, no_backup: &Path) -> Result<AppDirs, SystemError> {
     require(unix_absolute(files), "the files folder")?;
     require(unix_absolute(cache), "the cache folder")?;

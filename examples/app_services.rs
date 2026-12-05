@@ -1037,11 +1037,9 @@ native_gpui::android_main!(launch);
 fn launch(cx: &mut App) {
     // A real app's NativeApp.toml sets its id and name, and `app_info!()` alone is enough. An
     // example shares its package's, so it names itself here.
-    let info = AppInfo {
-        id: "dev.sluke.nativegpui.app-services".into(),
-        name: "App Services".into(),
-        ..native_gpui::app_info!()
-    };
+    let mut info = native_gpui::app_info!();
+    info.id = "dev.sluke.nativegpui.app-services".into();
+    info.name = "App Services".into();
     if let Err(error) = system::configure(info) {
         log::warn!("app_services: configure: {error}");
     }

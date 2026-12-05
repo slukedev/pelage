@@ -149,7 +149,7 @@ impl Drop for DisplayAssertion {
     }
 }
 
-pub(crate) fn keep_awake(reason: &str, _: &Window, _: &mut App) -> Result<AwakeToken, SystemError> {
+pub(crate) fn keep_awake(reason: &str, _: &Window, _: &App) -> Result<AwakeToken, SystemError> {
     // kIOPMAssertPreventUserIdleDisplaySleep is a CFSTR macro, so not in the bindings.
     let kind = CFString::from_static_str("PreventUserIdleDisplaySleep");
     let name = CFString::from_str(reason);

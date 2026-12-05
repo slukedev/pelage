@@ -4,7 +4,8 @@ use std::fmt;
 
 use zeroize::Zeroizing;
 
-use super::{SystemError, validate_app_id};
+use super::SystemError;
+use super::app::validate_app_id;
 
 /// The longest account name, in bytes.
 pub const ACCOUNT_MAX_BYTES: usize = 256;
@@ -57,7 +58,7 @@ impl fmt::Debug for Secret {
 }
 
 /// A secure store's service name: the same rule as an app id
-/// ([`validate_app_id`](super::validate_app_id)), so names from different apps do not collide
+/// ([`validate_app_id`]), so names from different apps do not collide
 /// in stores shared by every app of the user, such as Windows' Credential Manager.
 pub fn validate_service(service: &str) -> Result<(), SystemError> {
     validate_app_id(service).map_err(|_| {

@@ -40,6 +40,7 @@
 use std::any::Any;
 use std::fmt;
 use std::path::Path;
+use std::sync::Once;
 
 use gpui::{App, Task, Window};
 
@@ -103,14 +104,30 @@ pub fn supports(capability: Capability) -> bool {
 /// service, notification grouping. Call it once at launch, before other calls. Calling it again
 /// with the same info is fine; other info is [`SystemError::InvalidInput`], and so is info that
 /// breaks [`AppInfo`]'s rules.
+///
+/// Configure a real reverse-DNS id, or use `native-gpui-app`'s build helper, which sets one
+/// through [`app_info!`]. Without one, an app outside a bundle or package gets an id made from
+/// its executable's name, and two unrelated apps with the same name then share folders, secure
+/// store items and login items.
 pub fn configure(info: AppInfo) -> Result<(), SystemError> {
     APP_INFO.configure(info)
 }
 
 /// The app's identity: what [`configure`] set; else the OS's (the bundle on Apple platforms,
-/// the package on Android) when it is valid; else one made from the executable's name.
+/// the package on Android) when it is valid; else one made from the executable's name,
+/// `app.<name>`, which is not unique to this app (see [`configure`]). The last case is logged
+/// once at debug level.
 pub fn app_info() -> AppInfo {
-    APP_INFO.resolve(imp::os_app_info, || std::env::current_exe().ok())
+    APP_INFO.resolve(imp::os_app_info, || {
+        static LOGGED: Once = Once::new();
+        LOGGED.call_once(|| {
+            log::debug!(
+                "native_gpui::system: no app id configured and none from the OS; using one made \
+                 from the executable's name. Call system::configure at launch."
+            );
+        });
+        std::env::current_exe().ok()
+    })
 }
 
 /// What the app runs on. The OS version and locale come from the OS and are cleaned up before
@@ -172,13 +189,15 @@ pub fn withdraw_notification(id: &NotificationId, cx: &App) -> Task<Result<(), S
 }
 
 /// Shows `count` on the app's icon; `None` or `Some(0)` clears it. Counts above 99,999 show
-/// 99,999. On iOS it needs notification permission.
+/// 99,999; Windows' overlay shows up to 99, then `99+`. On iOS it needs notification
+/// permission.
 pub fn set_badge(count: Option<u32>, window: &Window, cx: &App) -> Task<Result<(), SystemError>> {
     imp::set_badge(clamp_badge(count), window, cx)
 }
 
-/// Shows the share sheet for `items`. Links may be `http`, `https` or `mailto`; files must be
-/// regular files, and the path shared is the one they resolve to when the sheet opens.
+/// Shows the share sheet for `items`. Links may be `http`, `https` or `mailto` and must parse as
+/// URLs; files must be regular files, and the path shared is the one they resolve to when the
+/// sheet opens.
 pub fn share(
     items: Vec<ShareItem>,
     window: &Window,
@@ -187,7 +206,9 @@ pub fn share(
     share_allowing(items, &OPENABLE_SCHEMES, window, cx)
 }
 
-/// As [`share`], with the app's own list of link schemes it may share.
+/// As [`share`], with the app's own list of link schemes it may share. `file`, `content`,
+/// `intent`, `android-app`, `javascript`, `data` and `vbscript` links are refused whatever the
+/// list says; share a file as [`ShareItem::File`].
 pub fn share_allowing(
     items: Vec<ShareItem>,
     schemes: &[&str],
@@ -247,7 +268,7 @@ impl fmt::Debug for AwakeGuard {
 /// watches without touching, such as a video or a presentation. `reason` is one line, at most
 /// 128 bytes, shown by the system's power tools. Guards can overlap; the display may sleep once
 /// all are dropped.
-pub fn keep_awake(reason: &str, window: &Window, cx: &mut App) -> Result<AwakeGuard, SystemError> {
+pub fn keep_awake(reason: &str, window: &Window, cx: &App) -> Result<AwakeGuard, SystemError> {
     validate_awake_reason(reason)?;
     imp::keep_awake(reason, window, cx).map(|token| AwakeGuard { _token: token })
 }
@@ -264,7 +285,11 @@ pub fn request_attention(attention: Attention, window: &Window, cx: &App) {
 /// Android. Each secret is named by the store's service and an account.
 ///
 /// Items are this device's only and readable once the user has unlocked it after a restart (on
-/// Apple platforms, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`).
+/// iOS, and on macOS in the data protection keychain,
+/// `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`). A macOS build without a signed
+/// application identifier or keychain access group uses the login keychain instead, which stays
+/// on the Mac but sets no accessibility class: its items are readable while that keychain is
+/// unlocked, and saving replaces an item (delete, then add) rather than updating it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SecureStore {
     service: String,

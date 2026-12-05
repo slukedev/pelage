@@ -18,6 +18,7 @@ pub enum LoginItemStatus {
 
 /// How strongly to ask for the user's attention.
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, Default)]
+#[non_exhaustive]
 pub enum Attention {
     /// Once: a single Dock bounce, a taskbar flash or an urgency hint.
     #[default]

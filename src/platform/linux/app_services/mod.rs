@@ -288,7 +288,7 @@ pub(crate) fn set_launch_at_login(
 pub(crate) fn keep_awake(
     reason: &str,
     window: &Window,
-    cx: &mut App,
+    cx: &App,
 ) -> Result<AwakeToken, SystemError> {
     if !bus::session_bus_configured() {
         return Err(SystemError::Unavailable("a D-Bus session bus".into()));

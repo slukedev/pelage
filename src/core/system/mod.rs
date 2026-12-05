@@ -3,6 +3,8 @@
 //!
 //! Every app input is validated here, before any platform code runs, so a bad input is the same
 //! [`SystemError::InvalidInput`] on every platform and never reaches the OS.
+//!
+//! The module is private to the crate: apps see only what `native_gpui::system` re-exports.
 
 use std::fmt;
 
@@ -13,29 +15,32 @@ mod notification;
 mod secure;
 mod share;
 
-pub use app::{
-    APP_ID_MAX_BYTES, APP_NAME_MAX_CHARS, AppInfo, AppInfoStore, DeviceKind, Os, SystemInfo,
-    app_info_from_exe, fallback_app_id, normalize_locale, normalize_os_app_id, validate_app_id,
-    validate_app_name,
-};
-pub use dirs::{
-    AppDirs, XdgEnv, android_dirs, apple_dirs, create_app_dirs, create_private_dir, windows_dirs,
-    xdg_dirs,
-};
-pub use lifecycle::{AWAKE_REASON_MAX_BYTES, Attention, LoginItemStatus, validate_awake_reason};
-pub use notification::{
-    BADGE_MAX, NOTIFICATION_BODY_MAX_BYTES, NOTIFICATION_ID_MAX_BYTES,
-    NOTIFICATION_TITLE_MAX_BYTES, Notification, NotificationId, NotificationPermission,
-    PreparedNotification, clamp_badge, generate_notification_id,
-};
-pub use secure::{
-    ACCOUNT_MAX_BYTES, SECRET_MAX_BYTES, Secret, validate_account, validate_secret,
-    validate_service,
-};
-pub use share::{
-    RevealRequest, SHARE_MAX_ITEMS, SHARE_TEXT_MAX_BYTES, SHARE_URL_MAX_BYTES, ShareItem,
-    ShareOutcome, ShareRequest,
-};
+#[cfg(target_os = "linux")]
+pub(crate) use app::app_info_from_exe;
+pub use app::{AppInfo, DeviceKind, Os, SystemInfo};
+pub(crate) use app::{AppInfoStore, normalize_os_app_id};
+pub use dirs::AppDirs;
+#[cfg(target_os = "android")]
+pub(crate) use dirs::android_dirs;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) use dirs::apple_dirs;
+pub(crate) use dirs::create_app_dirs;
+#[cfg(any(target_os = "android", test))]
+pub(crate) use dirs::create_private_dir;
+#[cfg(target_os = "windows")]
+pub(crate) use dirs::windows_dirs;
+#[cfg(target_os = "linux")]
+pub(crate) use dirs::{XdgEnv, xdg_dirs};
+pub(crate) use lifecycle::validate_awake_reason;
+pub use lifecycle::{Attention, LoginItemStatus};
+pub use notification::{Notification, NotificationId, NotificationPermission};
+pub(crate) use notification::{PreparedNotification, clamp_badge};
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "ios", test))]
+pub(crate) use secure::SECRET_MAX_BYTES;
+pub use secure::Secret;
+pub(crate) use secure::{validate_account, validate_secret, validate_service};
+pub(crate) use share::{RevealRequest, ShareRequest};
+pub use share::{ShareItem, ShareOutcome};
 
 /// Why a system call did not do what was asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -222,13 +227,29 @@ mod tests {
         assert_eq!(error.to_string(), "denied by the user or a policy");
     }
 
-    #[test]
-    fn all_capabilities_are_listed_once() {
-        let all = Capability::all();
-        assert_eq!(all.len(), 8);
-        for (i, a) in all.iter().enumerate() {
-            assert!(!all[i + 1..].contains(a), "{a:?} listed twice");
+    /// The variant declared last.
+    const LAST: Capability = Capability::SecureStorage;
+
+    /// Its place in declaration order. The match has no wildcard, so a new variant stops this
+    /// test compiling: give it the next number, make it [`LAST`], and list it in `all()`.
+    fn declared_at(capability: Capability) -> usize {
+        match capability {
+            Capability::Notifications => 0,
+            Capability::Badge => 1,
+            Capability::Share => 2,
+            Capability::RevealInFileManager => 3,
+            Capability::LaunchAtLogin => 4,
+            Capability::KeepAwake => 5,
+            Capability::RequestAttention => 6,
+            Capability::SecureStorage => 7,
         }
+    }
+
+    #[test]
+    fn all_capabilities_are_listed_once_in_order() {
+        let listed: Vec<usize> = Capability::all().iter().copied().map(declared_at).collect();
+        let expected: Vec<usize> = (0..=declared_at(LAST)).collect();
+        assert_eq!(listed, expected);
     }
 
     #[test]

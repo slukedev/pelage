@@ -28,6 +28,14 @@ pub enum NotificationPermission {
     Provisional,
 }
 
+impl NotificationPermission {
+    /// Whether [`notify`](crate::system::notify) may post: [`Granted`](Self::Granted) or
+    /// [`Provisional`](Self::Provisional).
+    pub fn allows_posting(self) -> bool {
+        matches!(self, Self::Granted | Self::Provisional)
+    }
+}
+
 /// A notification's id: 1 to 64 ASCII letters, digits, `.`, `_` and `-`. Posting again with the
 /// same id replaces the earlier notification.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -43,6 +51,18 @@ impl NotificationId {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl From<NotificationId> for String {
+    fn from(id: NotificationId) -> Self {
+        id.0
+    }
+}
+
+impl From<&NotificationId> for String {
+    fn from(id: &NotificationId) -> Self {
+        id.0.clone()
     }
 }
 
@@ -157,14 +177,15 @@ impl Notification {
     }
 
     /// The id to post under, replacing any notification with the same id; a fresh one when
-    /// not set.
+    /// not set. Pass the [`NotificationId`] that [`notify`](crate::system::notify) answered to
+    /// replace that notification.
     pub fn id(mut self, id: impl Into<String>) -> Self {
         self.id = Some(id.into());
         self
     }
 
     /// Checks the notification and fixes its id; what a platform posts.
-    pub fn prepare(self) -> Result<PreparedNotification, SystemError> {
+    pub(crate) fn prepare(self) -> Result<PreparedNotification, SystemError> {
         check_line(&self.title, NOTIFICATION_TITLE_MAX_BYTES, true, TITLE)?;
         check_text(&self.body, NOTIFICATION_BODY_MAX_BYTES, false, BODY)?;
         if let Some(subtitle) = &self.subtitle {
@@ -237,6 +258,7 @@ impl PreparedNotification {
         self.subtitle.as_deref()
     }
 
+    #[cfg_attr(any(target_os = "linux", target_os = "windows"), allow(dead_code))]
     pub fn thread(&self) -> Option<&str> {
         self.thread.as_deref()
     }
@@ -465,6 +487,23 @@ mod tests {
         assert_eq!(clamp_badge(Some(99_999)), Some(99_999));
         assert_eq!(clamp_badge(Some(100_000)), Some(99_999));
         assert_eq!(clamp_badge(Some(u32::MAX)), Some(99_999));
+    }
+
+    #[test]
+    fn a_posted_id_can_be_posted_again() {
+        let posted = NotificationId::new("msg-1").unwrap();
+        let by_ref = Notification::new("T").id(&posted).prepare().unwrap();
+        let by_value = Notification::new("T").id(posted.clone()).prepare().unwrap();
+        assert_eq!(by_ref.id(), &posted);
+        assert_eq!(by_value.id(), &posted);
+    }
+
+    #[test]
+    fn posting_is_allowed_when_granted_or_provisional() {
+        assert!(NotificationPermission::Granted.allows_posting());
+        assert!(NotificationPermission::Provisional.allows_posting());
+        assert!(!NotificationPermission::Denied.allows_posting());
+        assert!(!NotificationPermission::NotDetermined.allows_posting());
     }
 
     #[test]
