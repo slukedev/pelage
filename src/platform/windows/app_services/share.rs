@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::os::windows::ffi::OsStrExt;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use ::windows::ApplicationModel::DataTransfer::{DataRequestedEventArgs, DataTransferManager};
 use ::windows::Foundation::{TypedEventHandler, Uri};
@@ -18,7 +19,8 @@ use ::windows::Win32::UI::Shell::{
 };
 use ::windows::core::{AgileReference, HSTRING, Interface, PCWSTR, Ref};
 use futures::channel::oneshot;
-use gpui::{App, AppContext, Task, Window};
+use futures::future::{Either, select};
+use gpui::{App, AppContext, Subscription, Task, Window};
 use windows_collections::IIterable;
 
 use super::{os_error, window_hwnd};
@@ -43,7 +45,12 @@ struct Pending {
 
 type Slot = Arc<Mutex<Option<Pending>>>;
 
-/// The handler a window's last share registered, removed when the window shares again.
+/// How long Windows has to ask for the content after the sheet is requested. It asks at once;
+/// no request by then means no sheet will show.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The handler a window's share registered, removed when that share settles, when the window
+/// shares again, or when it closes.
 struct Registration {
     manager: DataTransferManager,
     token: i64,
@@ -62,10 +69,35 @@ fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
     slot.lock().unwrap_or_else(PoisonError::into_inner).take()
 }
 
+/// Removes the window's registration if it is still the one holding `slot`.
+fn unregister(key: isize, slot: &Slot) {
+    let registration =
+        REGISTRATIONS.with_borrow_mut(|registrations| match registrations.get(&key) {
+            Some(registration) if Arc::ptr_eq(&registration.slot, slot) => {
+                registrations.remove(&key)
+            }
+            _ => None,
+        });
+    if let Some(registration) = registration {
+        let _ = registration.manager.RemoveDataRequested(registration.token);
+    }
+}
+
+/// A sheet that was asked for: the answer comes through `receiver`, and `closed` settles it
+/// when the window closes before Windows asks for the content.
+struct Started {
+    key: isize,
+    slot: Slot,
+    receiver: oneshot::Receiver<Outcome>,
+    closed: Subscription,
+}
+
 /// Resolves the items and opens the files off the UI thread, then shows the sheet for the
 /// window. Windows says when the user picked a target (`ShareCompleted`) and, from Windows 10
 /// 2004, when they dismissed the sheet (`ShareCanceled`); if neither comes before Windows lets go
-/// of the package, the sheet was shown and the answer is `Shared`.
+/// of the package, the sheet was shown and the answer is `Shared`. When Windows does not ask for
+/// the content within [`REQUEST_TIMEOUT`], or the window closes first, the answer is
+/// `Unavailable`.
 pub(super) fn share(
     request: ShareRequest,
     window: &Window,
@@ -78,10 +110,27 @@ pub(super) fn share(
         let content = background
             .spawn(async move { prepare(request, &title) })
             .await?;
-        let receiver = cx
-            .update_window(handle, |_, window, _| show(window, content))
+        let Started {
+            key,
+            slot,
+            receiver,
+            closed,
+        } = cx
+            .update_window(handle, |_, window, cx| show(window, content, cx))
             .map_err(|_| SystemError::Unavailable("the window closed".to_owned()))??;
-        receiver.await.unwrap_or(Ok(ShareOutcome::Shared))
+        let timeout = cx.background_executor().timer(REQUEST_TIMEOUT);
+        let outcome = match select(receiver, timeout).await {
+            Either::Left((outcome, _)) => outcome.unwrap_or(Ok(ShareOutcome::Shared)),
+            Either::Right(((), receiver)) => match take(&slot) {
+                Some(_) => Err(SystemError::Unavailable(
+                    "the share sheet; Windows did not ask for the content".to_owned(),
+                )),
+                None => receiver.await.unwrap_or(Ok(ShareOutcome::Shared)),
+            },
+        };
+        drop(closed);
+        cx.update(|_| unregister(key, &slot));
+        outcome
     })
 }
 
@@ -111,7 +160,7 @@ fn prepare(request: ShareRequest, title: &str) -> Result<Prepared, SystemError> 
     })
 }
 
-fn show(window: &Window, content: Prepared) -> Result<oneshot::Receiver<Outcome>, SystemError> {
+fn show(window: &Window, content: Prepared, cx: &mut App) -> Result<Started, SystemError> {
     let hwnd = window_hwnd(window)?;
     let interop = ::windows::core::factory::<DataTransferManager, IDataTransferManagerInterop>()
         .map_err(winrt("DataTransferManager"))?;
@@ -153,15 +202,29 @@ fn show(window: &Window, content: Prepared) -> Result<oneshot::Receiver<Outcome>
     });
     // SAFETY: as for GetForWindow.
     if let Err(error) = unsafe { interop.ShowShareUIForWindow(hwnd) } {
-        if let Some(registration) =
-            REGISTRATIONS.with_borrow_mut(|registrations| registrations.remove(&key))
-        {
-            let _ = registration.manager.RemoveDataRequested(registration.token);
-        }
+        unregister(key, &slot);
         take(&slot);
         return Err(os_error("ShowShareUIForWindow", error.code().0));
     }
-    Ok(receiver)
+    let window_id = window.window_handle().window_id();
+    let closing_slot = slot.clone();
+    let closed = cx.on_window_closed(move |_, closed| {
+        if closed != window_id {
+            return;
+        }
+        if let Some(pending) = take(&closing_slot) {
+            let _ = pending.done.send(Err(SystemError::Unavailable(
+                "the window closed".to_owned(),
+            )));
+        }
+        unregister(key, &closing_slot);
+    });
+    Ok(Started {
+        key,
+        slot,
+        receiver,
+        closed,
+    })
 }
 
 /// Fills the package Windows asked for and listens for how the share ends.
