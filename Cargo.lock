@@ -3370,6 +3370,7 @@ dependencies = [
  "image",
  "jiff",
  "jni",
+ "libc",
  "log",
  "native-gpui-winui",
  "objc2 0.6.5",

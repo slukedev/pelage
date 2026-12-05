@@ -130,6 +130,8 @@ futures-channel = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 # The local zone from TZ or /etc/localtime, rules from /usr/share/zoneinfo; UTC if neither exists.
 jiff = { version = "1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+# `O_PATH`, so revealing a FIFO or device never opens it.
+libc = "0.2"
 log = "0.4"
 # Secret Service over an encrypted session, the Secret portal in a sandbox; gpui_linux already
 # builds it with these features.
