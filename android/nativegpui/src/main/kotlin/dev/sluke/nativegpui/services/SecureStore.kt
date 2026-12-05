@@ -13,7 +13,6 @@ import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.ProviderException
-import java.security.UnrecoverableKeyException
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -27,8 +26,10 @@ import javax.crypto.spec.GCMParameterSpec
  * associated data, so a file renamed onto another item fails to decrypt. Files are written to
  * a temporary file and renamed into place.
  *
- * An item that no longer decrypts (the key was reset or invalidated, or the file is damaged or
- * swapped) is deleted and reads as missing. Calls block on Keystore and the disk: never on the
+ * An item that no longer decrypts (the key is gone or permanently invalidated, or the file is
+ * damaged or swapped) is deleted and reads as missing. Any other Keystore failure may pass, so
+ * it answers [AppServices.NO_KEYSTORE] and keeps the key and every item; see [KeyFailure].
+ * Calls block on Keystore and the disk: never on the
  * UI thread. Plaintext copies made here are zeroed after use.
  */
 internal class SecureStore(private val dir: File, private val keys: Keys) {
@@ -58,21 +59,13 @@ internal class SecureStore(private val dir: File, private val keys: Keys) {
 
     private fun saveLocked(service: String, account: String, secret: ByteArray): Int {
         val sealed = try {
-            val key = keys.key(create = true) ?: return AppServices.NO_KEYSTORE
-            try {
-                seal(key, aad(service, account), secret)
-            } catch (_: KeyPermanentlyInvalidatedException) {
-                keys.reset()
-                val fresh = keys.key(create = true) ?: return AppServices.NO_KEYSTORE
-                seal(fresh, aad(service, account), secret)
-            }
-        } catch (_: UnrecoverableKeyException) {
-            keys.reset()
-            return AppServices.NO_KEYSTORE
-        } catch (_: GeneralSecurityException) {
-            return AppServices.NO_KEYSTORE
-        } catch (_: ProviderException) {
-            return AppServices.NO_KEYSTORE
+            sealWithKey(aad(service, account), secret) ?: return AppServices.NO_KEYSTORE
+        } catch (error: GeneralSecurityException) {
+            return saveFailed(error)
+        } catch (error: ProviderException) {
+            return saveFailed(error)
+        } catch (error: IOException) {
+            return saveFailed(error)
         }
         return try {
             write(File(dir, fileName(service, account)), sealed)
@@ -80,6 +73,22 @@ internal class SecureStore(private val dir: File, private val keys: Keys) {
         } catch (_: IOException) {
             AppServices.FAILED
         }
+    }
+
+    /** Seals under the key, made first if needed, or a fresh one if it was invalidated. */
+    private fun sealWithKey(aad: ByteArray, secret: ByteArray): ByteArray? {
+        val key = keys.key(create = true) ?: return null
+        return try {
+            seal(key, aad, secret)
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            keys.reset()
+            keys.key(create = true)?.let { seal(it, aad, secret) }
+        }
+    }
+
+    private fun saveFailed(error: Exception): Int {
+        if (KeyFailure.of(error) == KeyFailure.INVALIDATED) keys.reset()
+        return AppServices.NO_KEYSTORE
     }
 
     private fun loadLocked(service: String, account: String): ByteArray {
@@ -94,24 +103,27 @@ internal class SecureStore(private val dir: File, private val keys: Keys) {
         val plain = try {
             val key = keys.key(create = false) ?: return discard(file)
             open(key, aad(service, account), sealed) ?: return discard(file)
-        } catch (_: AEADBadTagException) {
-            return discard(file)
-        } catch (_: KeyPermanentlyInvalidatedException) {
-            keys.reset()
-            return discard(file)
-        } catch (_: UnrecoverableKeyException) {
-            keys.reset()
-            return discard(file)
-        } catch (_: GeneralSecurityException) {
-            return status(AppServices.FAILED)
-        } catch (_: ProviderException) {
-            return status(AppServices.NO_KEYSTORE)
+        } catch (error: GeneralSecurityException) {
+            return loadFailed(file, error)
+        } catch (error: ProviderException) {
+            return loadFailed(file, error)
+        } catch (error: IOException) {
+            return loadFailed(file, error)
         }
         val answer = ByteArray(plain.size + 1)
         answer[0] = AppServices.OK.toByte()
         plain.copyInto(answer, 1)
         plain.fill(0)
         return answer
+    }
+
+    private fun loadFailed(file: File, error: Exception): ByteArray = when (KeyFailure.of(error)) {
+        KeyFailure.INVALIDATED -> {
+            keys.reset()
+            discard(file)
+        }
+        KeyFailure.UNREADABLE -> discard(file)
+        KeyFailure.UNAVAILABLE -> status(AppServices.NO_KEYSTORE)
     }
 
     private fun discard(file: File): ByteArray {
@@ -178,6 +190,30 @@ internal class SecureStore(private val dir: File, private val keys: Keys) {
         }
 
         private fun status(code: Int) = byteArrayOf(code.toByte())
+    }
+}
+
+/** What a failure of the key or the cipher means for the store. */
+internal enum class KeyFailure {
+    /** The key is gone for good: make a new one; what the old one sealed cannot be read. */
+    INVALIDATED,
+
+    /** This item does not decrypt under the key: its file is damaged or swapped. */
+    UNREADABLE,
+
+    /**
+     * Keystore cannot be used now. This may pass (`UnrecoverableKeyException` is reported as a
+     * transient Keystore daemon failure on some devices), so the key and every item stay.
+     */
+    UNAVAILABLE,
+    ;
+
+    companion object {
+        fun of(error: Exception): KeyFailure = when (error) {
+            is KeyPermanentlyInvalidatedException -> INVALIDATED
+            is AEADBadTagException -> UNREADABLE
+            else -> UNAVAILABLE
+        }
     }
 }
 
