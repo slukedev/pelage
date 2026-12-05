@@ -117,8 +117,8 @@ unknown field `colour`, expected one of `name`, `id`, `version`, ...
 | Document `extensions` | At least one; 1 to 32 lowercase letters, digits, `-`, `_`; no dot; not shared with another document type |
 | Document `uti` | A Uniform Type Identifier. Without it the app declares (exports) `<id>.<slug of name>` and owns it |
 | Icon paths | Relative to the manifest's directory, and inside it after resolving symlinks. Absolute paths and `..` that leave the directory are refused |
-| Icon PNGs | PNG, square, 1024 to 8192 pixels, file at most 64 MiB. Both limits are checked from the file size and the header before any pixel is decoded. Palette, grayscale, 16-bit and alpha PNGs are converted to 8-bit RGBA |
-| `linux_svg` | `.svg`, at most 4 MiB, UTF-8, an `<svg>` element, no DOCTYPE or entities, no scripts, no `foreignObject`, no remote or `file:` references |
+| Icon PNGs | PNG, square, 1024 to 4096 pixels, file at most 64 MiB. Both limits are checked from the file size and the header before any pixel is decoded. Palette, grayscale, 16-bit and alpha PNGs are converted to 8-bit RGBA |
+| `linux_svg` | `.svg`, at most 4 MiB, UTF-8, an `<svg>` root. No DOCTYPE or entity declarations, no processing instructions but the XML declaration, no scripts, `foreignObject` or event handler attributes. Links (`href`, `xlink:href`, `src`) and `url()` may only point at `#fragments` in the file; `@import` and backslashes are refused. A filter for your own icon, not a sanitizer for untrusted files |
 | `android_inset` | 0 to 36 dp. The default, 21, keeps the art in the 66 dp safe zone |
 
 ## Categories
@@ -317,6 +317,12 @@ you test with (the generator writes `0.0.0.0`).
 The MSIX manifest also declares a startup task (`windows.startupTask`), which
 `system::set_launch_at_login` turns on and off when the app runs packaged. It starts off, and
 its `TaskId` comes from the id: `com.example.field-notes` gives `ComExampleFieldNotesStartup`.
+
+It declares a toast activator too, as the Windows App SDK asks of a packaged app that posts
+notifications: a `windows.toastNotificationActivation` extension and a `windows.comServer` class
+that starts the exe with `----AppNotificationActivated:`. Both use one CLSID, a name-based (v5)
+UUID of the id in a fixed namespace, so it stays the same across runs and versions. Changing
+the id changes it.
 
 ### Linux
 

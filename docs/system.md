@@ -145,15 +145,22 @@ they have.
   for the current user. Windows does not deliver notifications to an elevated process.
 - Every notification is in one toast group, so `thread` has no effect. A body that would make
   the toast larger than Windows allows is cut and ends with an ellipsis.
+- A click on a notification while the app runs brings its front window forward. A click after
+  the app quit starts it again with `----AppNotificationActivated:` on its command line, and it
+  opens as usual; which notification was clicked is not reported. Under MSIX this needs the
+  toast activator that `native-gpui-app` declares ([app.md](app.md)).
 - The badge is an overlay icon on the taskbar button, up to 99, then `99+`.
 - `share` answers `Cancelled` when the user dismisses the sheet only on Windows 10 2004 and
-  later; before that a dismissed sheet reads as `Shared`.
+  later; before that a dismissed sheet reads as `Shared`. When Windows does not ask for the
+  content within 30 seconds, or the window closes first, it answers `Unavailable`.
 - Launch at login is the `Run` key for an unpackaged app and the package's startup task under
   MSIX (`native-gpui-app` declares one, [app.md](app.md)). One the user turned off in Task
   Manager reads `RequiresApproval`: only the user can turn it back on. Under MSIX, a policy that
   holds the task in the other state answers `Denied`.
 - Credential Manager holds at most 2,560 bytes per credential, so a larger secret is split
-  across numbered credentials. A reader sees the old secret or the new one, never a mix.
+  across numbered credentials under a random generation, with the secret's SHA-256 in the
+  first. Calls for one account run one at a time across the app's processes in a session. A
+  reader gets the old secret, the new one or `Failed`, never a mix.
 
 ### Linux
 
