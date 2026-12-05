@@ -5,6 +5,10 @@
 //! unsandboxed app tries the server first, as the portal has no app id for it and backends
 //! attribute its notifications to nothing; each falls back to the other. Neither has a
 //! subtitle, so it opens the body on its own line, nor a thread, which is dropped.
+//!
+//! The server numbers notifications itself, so the server path maps our ids to its numbers in
+//! memory: the most recent [`REMEMBERED_IDS`], for this process only. Its posts and withdrawals
+//! run one at a time, so two posts of one id cannot both miss the other's number.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -34,6 +38,8 @@ pub(super) enum Backend {
 
 static BACKEND: Mutex<Option<Backend>> = Mutex::new(None);
 static IDS: Mutex<IdMap> = Mutex::new(IdMap::new());
+/// Held across a server call and the [`IDS`] update that follows it.
+static SERVER_CALLS: futures_util::lock::Mutex<()> = futures_util::lock::Mutex::new(());
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -144,6 +150,7 @@ pub(super) async fn post(
                 .map(drop)
         }
         Backend::Server { markup } => {
+            let _serial = SERVER_CALLS.lock().await;
             let id = notification.id().as_str();
             let replaces = lock(&IDS).get(id).unwrap_or(0);
             let body = if markup { escape_markup(&text) } else { text };
@@ -198,6 +205,7 @@ pub(super) async fn withdraw(
             .await
             .map(drop),
         Backend::Server { .. } => {
+            let _serial = SERVER_CALLS.lock().await;
             let Some(server_id) = lock(&IDS).remove(id.as_str()) else {
                 return Ok(());
             };
