@@ -1,6 +1,7 @@
 //! App services: notifications, the app badge, sharing, the file manager, opening at login,
-//! keeping the display awake, asking for attention and secure storage, in one settings window
-//! built from native controls. A row the platform cannot offer is not shown; the last line names
+//! keeping the display awake, asking for attention, secure storage, the clipboard, dropped files,
+//! a tray item, taskbar progress and the system state, in one settings window built from native
+//! controls. A row the platform cannot offer is not shown; the last line names
 //! what is missing here.
 //!
 //! Run it with `cargo run --example app_services`; on iOS `scripts/ios/run.sh app_services`, on
@@ -12,14 +13,15 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Context, Render, ScrollHandle, SharedString, Task, Window, WindowBounds,
-    WindowOptions, div, prelude::*, px, size,
+    App, Bounds, Context, ExternalPaths, Render, ScrollHandle, SharedString, Subscription, Task,
+    Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
 };
 use pelage::core::sidebar::SidebarMetrics;
 use pelage::system::{
-    self, AppDirs, AppInfo, Attention, AwakeGuard, Capability, DeviceKind, LoginItemStatus,
-    Notification, NotificationId, NotificationPermission, Os, Secret, SecureStore, ShareItem,
-    ShareOutcome, SystemError, SystemInfo,
+    self, AppDirs, AppInfo, Attention, AwakeGuard, Capability, ClipboardContent, ClipboardOptions,
+    DeviceKind, LoginItemStatus, Notification, NotificationId, NotificationPermission, Os,
+    Reachability, Secret, SecureStore, ShareItem, ShareOutcome, SystemError, SystemInfo,
+    SystemState, TaskbarProgress, ThermalState, Tray, TrayEvent, TrayIcon, TrayItem, TrayMenuItem,
 };
 use pelage::{
     Alert, AlertRole, FormRow, FormSection, Haptic, LabelAlign, Toast, form_button_row, form_row,
@@ -32,6 +34,9 @@ const LINK: &str = "https://github.com/slukedev/pelage";
 const ACCOUNT: &str = "app-services-example";
 const BADGE_MAX: u32 = 99;
 const ATTENTION_DELAY: Duration = Duration::from_secs(5);
+const PROGRESS_STEP: u32 = 10;
+/// The tray icon's side in pixels: drawn at twice the 16-point size menu bars and tray areas use.
+const TRAY_ICON_SIDE: u32 = 32;
 
 /// The calls that run in the background. A button stays disabled while its call runs, so a
 /// second tap does nothing.
@@ -49,6 +54,11 @@ enum Op {
     SaveSecret,
     LoadSecret,
     DeleteSecret,
+    Copy,
+    Paste,
+    Drop,
+    Tray,
+    Progress,
 }
 
 impl Op {
@@ -67,6 +77,11 @@ impl Op {
             Op::SaveSecret => "save the secret",
             Op::LoadSecret => "load the secret",
             Op::DeleteSecret => "delete the secret",
+            Op::Copy => "copy",
+            Op::Paste => "paste",
+            Op::Drop => "take the dropped files",
+            Op::Tray => "show the tray item",
+            Op::Progress => "show the progress",
         }
     }
 }
@@ -88,6 +103,13 @@ struct Services {
     awake: Option<AwakeGuard>,
     secret: Zeroizing<String>,
     secret_status: Option<SharedString>,
+    /// What the last paste or drop held, described without its contents.
+    clipboard_status: Option<SharedString>,
+    tray: Option<TrayItem>,
+    progress: u32,
+    progress_shown: u32,
+    state: SystemState,
+    _state: Option<Subscription>,
 }
 
 impl Services {
@@ -130,7 +152,27 @@ impl Services {
             awake: None,
             secret: Zeroizing::new(String::new()),
             secret_status: None,
+            clipboard_status: None,
+            tray: None,
+            progress: 0,
+            progress_shown: 0,
+            state: SystemState::default(),
+            _state: None,
         };
+        if [Capability::Power, Capability::Network, Capability::Thermal]
+            .iter()
+            .any(|capability| system::supports(*capability))
+        {
+            let this = cx.entity().downgrade();
+            services._state = Some(system::observe_system_state(cx, move |state, cx| {
+                this.update(cx, |this, cx| {
+                    this.state = state;
+                    cx.notify();
+                })
+                .ok();
+            }));
+            services.state = system::system_state(cx);
+        }
         services.refresh(cx);
         services
     }
@@ -456,6 +498,121 @@ impl Services {
             this.update_in(cx, |this, window, cx| {
                 this.pending.remove(&Op::Attention);
                 system::request_attention(Attention::Informational, window, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    // The clipboard and dropped files. What was pasted or dropped is described by its kind and
+    // size, never shown or logged.
+
+    fn copy(&mut self, sensitive: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let content = if sensitive {
+            if self.secret.is_empty() {
+                return;
+            }
+            ClipboardContent::Text(self.secret.as_str().to_owned())
+        } else {
+            ClipboardContent::Url(LINK.to_owned())
+        };
+        if !self.begin(Op::Copy, cx) {
+            return;
+        }
+        let copied =
+            system::write_clipboard(content, ClipboardOptions::new().sensitive(sensitive), cx);
+        self.finish(Op::Copy, copied, window, cx, move |_, (), window, cx| {
+            let message = if sensitive {
+                "Secret copied"
+            } else {
+                "Link copied"
+            };
+            show_toast(Toast::new(message), window, cx);
+        });
+    }
+
+    fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.begin(Op::Paste, cx) {
+            return;
+        }
+        let pasted = system::read_clipboard(cx);
+        self.finish(Op::Paste, pasted, window, cx, |this, content, _, _| {
+            this.clipboard_status = Some(describe(content.as_ref()).into());
+        });
+    }
+
+    fn dropped(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.begin(Op::Drop, cx) {
+            return;
+        }
+        let files = system::dropped_files(paths, cx);
+        self.finish(Op::Drop, files, window, cx, |this, files, _, _| {
+            this.clipboard_status = Some(format!("Dropped {}", count(files.len(), "file")).into());
+        });
+    }
+
+    // The tray item and taskbar progress.
+
+    fn set_tray(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !on {
+            self.tray = None;
+            cx.notify();
+            return;
+        }
+        if self.tray.is_some() || !self.begin(Op::Tray, cx) {
+            return;
+        }
+        let tray = Tray::new(TrayIcon::png(tray_icon()).template(true))
+            .tooltip(self.app.name.clone())
+            .menu([
+                TrayMenuItem::action("show", format!("Show {}", self.app.name)),
+                TrayMenuItem::separator(),
+                TrayMenuItem::action("quit", "Quit"),
+            ]);
+        let shown = system::show_tray(tray, cx, |event, cx| match event {
+            TrayEvent::Action(id) if id == "quit" => cx.quit(),
+            _ => cx.activate(true),
+        });
+        self.finish(Op::Tray, shown, window, cx, |this, item, _, _| {
+            this.tray = Some(item);
+        });
+    }
+
+    /// As with the badge, one call runs at a time and the latest value goes next.
+    fn set_progress(&mut self, percent: u32, window: &mut Window, cx: &mut Context<Self>) {
+        self.progress = percent;
+        cx.notify();
+        if !self.busy(Op::Progress) {
+            self.push_progress(window, cx);
+        }
+    }
+
+    fn push_progress(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.progress == self.progress_shown || !self.begin(Op::Progress, cx) {
+            return;
+        }
+        let percent = self.progress;
+        let progress = if percent == 0 {
+            TaskbarProgress::Hidden
+        } else {
+            TaskbarProgress::Normal(f64::from(percent) / 100.)
+        };
+        let set = system::set_taskbar_progress(progress, window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let result = set.await;
+            this.update_in(cx, |this, window, cx| {
+                this.pending.remove(&Op::Progress);
+                match result {
+                    Ok(()) => {
+                        this.progress_shown = percent;
+                        this.push_progress(window, cx);
+                    }
+                    Err(error) => {
+                        this.progress = this.progress_shown;
+                        this.failed(Op::Progress, &error, window, cx);
+                    }
+                }
                 cx.notify();
             })
             .ok();
@@ -821,6 +978,141 @@ impl Services {
         )
     }
 
+    fn clipboard(&self, cx: &mut Context<Self>) -> Option<FormSection> {
+        if !system::supports(Capability::Clipboard) {
+            return None;
+        }
+        let status = self
+            .clipboard_status
+            .clone()
+            .unwrap_or_else(|| "Drop files on this window".into());
+        Some(
+            form_section()
+                .title("Clipboard")
+                .row(
+                    form_button_row(
+                        "copy-link",
+                        "Copy Link",
+                        cx.listener(|this, _: &(), window, cx| this.copy(false, window, cx)),
+                    )
+                    .enabled(!self.busy(Op::Copy)),
+                )
+                .row(
+                    form_button_row(
+                        "copy-secret",
+                        "Copy Secret Privately",
+                        cx.listener(|this, _: &(), window, cx| this.copy(true, window, cx)),
+                    )
+                    .enabled(!self.busy(Op::Copy) && !self.secret.is_empty()),
+                )
+                .row(
+                    form_button_row(
+                        "paste",
+                        "Paste",
+                        cx.listener(|this, _: &(), window, cx| this.paste(window, cx)),
+                    )
+                    .enabled(!self.busy(Op::Paste)),
+                )
+                .row(info_row(
+                    "clipboard-status",
+                    "Last Paste or Drop",
+                    status,
+                    self.host.os,
+                ))
+                .description("Copy Secret Privately copies the secret typed under Secure Storage."),
+        )
+    }
+
+    fn tray_and_progress(&self, cx: &mut Context<Self>) -> Option<FormSection> {
+        let mut rows = Vec::new();
+        if system::supports(Capability::Tray) {
+            rows.push(
+                form_row("tray", tray_label(self.host.os))
+                    .enabled(!self.busy(Op::Tray))
+                    .switch(
+                        self.tray.is_some(),
+                        cx.listener(|this, on: &bool, window, cx| this.set_tray(*on, window, cx)),
+                    ),
+            );
+        }
+        if system::supports(Capability::TaskbarProgress) {
+            let shown = if self.progress == 0 {
+                "Hidden".to_owned()
+            } else {
+                format!("{}%", self.progress)
+            };
+            let stepper = native_stepper("progress-stepper", f64::from(self.progress))
+                .range(0., 100.)
+                .increment(f64::from(PROGRESS_STEP))
+                .accessible_label(progress_label(self.host.os))
+                .on_change(cx.listener(|this, value: &f64, window, cx| {
+                    let percent = value.round().clamp(0., 100.) as u32;
+                    this.set_progress(percent, window, cx);
+                }));
+            let row = form_row("progress", progress_label(self.host.os));
+            rows.push(match self.host.os {
+                Os::Linux | Os::Windows => row.control(stepper),
+                _ => row.control(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(12.))
+                        .child(value_label("progress-value", &shown).tabular(true))
+                        .child(stepper),
+                ),
+            });
+        }
+        (!rows.is_empty()).then(|| form_section().title(tray_section(self.host.os)).rows(rows))
+    }
+
+    fn system_state(&self) -> Option<FormSection> {
+        let os = self.host.os;
+        let mut rows = Vec::new();
+        if system::supports(Capability::Power) {
+            let power = self.state.power;
+            rows.push(info_row(
+                "low-power",
+                "Low Power Mode",
+                yes_no(power.low_power_mode),
+                os,
+            ));
+            rows.push(info_row(
+                "on-battery",
+                "On Battery",
+                yes_no(power.on_battery),
+                os,
+            ));
+        }
+        if system::supports(Capability::Network) {
+            let network = self.state.network;
+            let reachability = match network.reachability {
+                Reachability::Online => "Online",
+                Reachability::Limited => "Limited",
+                Reachability::Offline => "Offline",
+                _ => "Unknown",
+            };
+            rows.push(info_row("network", "Network", reachability, os));
+            rows.push(info_row(
+                "metered",
+                "Metered",
+                yes_no(network.expensive),
+                os,
+            ));
+        }
+        if system::supports(Capability::Thermal) {
+            let thermal = match self.state.thermal {
+                ThermalState::Nominal => "Normal",
+                ThermalState::Fair => "Warm",
+                ThermalState::Serious => "Hot",
+                ThermalState::Critical => "Critical",
+                _ => "Unknown",
+            };
+            rows.push(info_row("thermal", "Temperature", thermal, os));
+        }
+        (!rows.is_empty()).then(|| form_section().title("System").rows(rows))
+    }
+
     /// One quiet line naming what this platform does not offer, or nothing.
     fn missing(&self) -> Option<FormSection> {
         let names: Vec<&str> = Capability::all()
@@ -849,6 +1141,9 @@ impl Render for Services {
             .sections(self.files(cx))
             .sections(self.general(cx))
             .sections(self.secure_storage(cx))
+            .sections(self.clipboard(cx))
+            .sections(self.tray_and_progress(cx))
+            .sections(self.system_state())
             .section(self.about())
             .sections(self.missing());
         native_root(
@@ -858,6 +1153,9 @@ impl Render for Services {
                 .pt(inset.top)
                 .pr(inset.right)
                 .pb(inset.bottom)
+                .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                    this.dropped(paths, window, cx)
+                }))
                 .child(native_scroll("page", &self.scroll).child(form)),
         )
         .title(self.app.name.clone())
@@ -976,6 +1274,8 @@ fn capability_name(capability: Capability) -> Option<&'static str> {
         Capability::KeepAwake => "keeping the screen on",
         Capability::RequestAttention => "attention requests",
         Capability::SecureStorage => "secure storage",
+        Capability::Tray => "a tray item",
+        Capability::TaskbarProgress => "taskbar progress",
         _ => return None,
     })
 }
@@ -1012,6 +1312,77 @@ fn names_a_thing(what: &str) -> bool {
         .any(|article| what.starts_with(article))
         && !what.contains(" is ")
         && !what.contains(';')
+}
+
+fn tray_label(os: Os) -> &'static str {
+    match os {
+        Os::MacOs => "Show in Menu Bar",
+        Os::Windows => "Show in Notification Area",
+        _ => "Show in Tray",
+    }
+}
+
+fn tray_section(os: Os) -> &'static str {
+    match os {
+        Os::MacOs => "Menu Bar and Dock",
+        _ => "Tray and Taskbar",
+    }
+}
+
+fn progress_label(os: Os) -> &'static str {
+    match os {
+        Os::MacOs => "Dock Progress",
+        Os::Linux => "Launcher Progress",
+        _ => "Taskbar Progress",
+    }
+}
+
+fn yes_no(value: Option<bool>) -> &'static str {
+    match value {
+        Some(true) => "Yes",
+        Some(false) => "No",
+        None => "Unknown",
+    }
+}
+
+fn count(n: usize, unit: &str) -> String {
+    if n == 1 {
+        format!("1 {unit}")
+    } else {
+        format!("{n} {unit}s")
+    }
+}
+
+/// The kind and size of what was pasted, never its contents.
+fn describe(content: Option<&ClipboardContent>) -> String {
+    match content {
+        None => "Nothing to paste".to_owned(),
+        Some(ClipboardContent::Text(text)) => {
+            format!("Text, {}", count(text.chars().count(), "character"))
+        }
+        Some(ClipboardContent::Url(_)) => "A link".to_owned(),
+        Some(ClipboardContent::Files(files)) => count(files.len(), "file"),
+        Some(ClipboardContent::Png(bytes)) => {
+            format!("An image, {} KB", bytes.len().div_ceil(1024))
+        }
+        Some(_) => "Something else".to_owned(),
+    }
+}
+
+/// A filled circle on transparency, black so macOS can tint it as a template image.
+fn tray_icon() -> Vec<u8> {
+    let side = TRAY_ICON_SIDE;
+    let centre = (side as f32 - 1.) / 2.;
+    let radius = side as f32 * 0.4;
+    let image = image::RgbaImage::from_fn(side, side, |x, y| {
+        let distance = ((x as f32 - centre).powi(2) + (y as f32 - centre).powi(2)).sqrt();
+        let alpha = (radius + 0.5 - distance).clamp(0., 1.);
+        image::Rgba([0, 0, 0, (alpha * 255.).round() as u8])
+    });
+    // An encoding failure leaves the bytes empty, which `show_tray` refuses as invalid input.
+    let mut png = std::io::Cursor::new(Vec::new());
+    let _ = image.write_to(&mut png, image::ImageFormat::Png);
+    png.into_inner()
 }
 
 fn saved_length(secret: &Secret) -> String {
