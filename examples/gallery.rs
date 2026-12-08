@@ -23,12 +23,13 @@ use pelage::tokens::{Appearance, SystemColor, accent, system_color, window_backg
 use pelage::{
     Alert, AlertRole, Animation, ControlSize, DateElements, Debounce, Easing, FormRow, FormSection,
     LabelAlign, Latest, LevelStyle, MenuCommand, MenuEntry, MenuOrigin, MenuSection, Motion,
-    NativeScroll, Spring, Theme, Toast, TrackingMode, animate, extend_menu, form_button_row,
-    form_row, form_section, install_menus, native_button, native_color_well, native_combo_box,
-    native_context_menu, native_date_picker, native_form, native_label, native_level,
-    native_progress, native_root, native_scroll, native_search_field, native_segmented,
-    native_slider, native_spinner, native_stepper, native_symbol, native_text_field, present_alert,
-    replace_about_row, show_toast, spawn_background, tokens, window_options,
+    NativeScroll, NativeStepper, Spring, Theme, Toast, TrackingMode, animate, extend_menu,
+    form_button_row, form_row, form_section, install_menus, native_button, native_color_well,
+    native_combo_box, native_context_menu, native_date_picker, native_form, native_label,
+    native_level, native_progress, native_root, native_scroll, native_search_field,
+    native_segmented, native_slider, native_spinner, native_stepper, native_symbol,
+    native_text_field, present_alert, replace_about_row, show_toast, spawn_background, tokens,
+    window_options,
 };
 
 actions!(gallery, [About, Open, Save]);
@@ -793,7 +794,9 @@ impl Gallery {
                         hstack()
                             .justify_end()
                             .gap(px(12.))
-                            .child(secondary(tabular(format!("{}", s.interval))))
+                            .when(!NativeStepper::SHOWS_VALUE, |row| {
+                                row.child(secondary(tabular(format!("{}", s.interval))))
+                            })
                             .child(
                                 native_stepper("interval", s.interval)
                                     .range(1., 120.)
