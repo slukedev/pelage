@@ -833,3 +833,123 @@ fn kotlin_mirrors_the_button_kinds() {
         );
     }
 }
+
+#[test]
+fn a_banner_sends_its_text_tone_and_button_and_drops_a_removed_button() {
+    use crate::controls::{BannerSeverity, native_banner};
+    let f = fixture();
+    let banner = native_banner("b", "No Internet Connection")
+        .button("Retry")
+        .suggested(true)
+        .severity(BannerSeverity::Warning);
+    assert_eq!(
+        f.frame(Kind::Banner, |props| components::write_banner(
+            &banner, props
+        )),
+        [
+            p(Prop::Title, "\"No Internet Connection\""),
+            p(Prop::ActionTitle, "\"Retry\""),
+            p(Prop::IsDefault, "true"),
+            p(Prop::Severity, "2"),
+        ]
+    );
+    assert!(
+        f.frame(Kind::Banner, |props| components::write_banner(
+            &banner, props
+        ))
+        .is_empty()
+    );
+    let plain = native_banner("b", "No Internet Connection")
+        .suggested(true)
+        .severity(BannerSeverity::Warning);
+    assert_eq!(
+        f.frame(Kind::Banner, |props| components::write_banner(
+            &plain, props
+        )),
+        [p(Prop::ActionTitle, "null")]
+    );
+}
+
+#[test]
+fn a_banner_is_measured_at_the_whole_width_it_was_given() {
+    use crate::controls::native_banner;
+    let banner = native_banner("b", "Offline").button("Retry");
+    assert_eq!(
+        components::banner_key(&banner, 359.6),
+        fields(&["360", "Offline", "Retry"])
+    );
+    assert_eq!(
+        components::banner_key(&native_banner("b", "Offline"), -4.),
+        fields(&["0", "Offline", ""])
+    );
+}
+
+#[test]
+fn a_status_page_maps_its_symbol_and_leaves_out_what_it_lacks() {
+    use crate::controls::native_status_page;
+    let f = fixture();
+    let page = native_status_page("s", "No Results Found")
+        .symbol("magnifyingglass")
+        .compact(true);
+    assert_eq!(
+        f.frame(Kind::StatusPage, |props| {
+            components::write_status_page(&page, props)
+        }),
+        [
+            p(Prop::Title, "\"No Results Found\""),
+            p(Prop::Symbol, "\"search\""),
+            p(Prop::Compact, "true"),
+        ]
+    );
+}
+
+#[test]
+fn a_split_button_reports_its_face_and_its_rows_apart() {
+    use crate::controls::native_split_button;
+    use crate::controls::split_button::FACE_CLICK;
+    use crate::platform::android::host::EventPayload;
+    let f = fixture();
+    let split = native_split_button("s", "Export")
+        .entries([
+            MenuEntry::item("PDF"),
+            MenuEntry::separator(),
+            MenuEntry::item("Image").submenu([MenuEntry::item("PNG")]),
+        ])
+        .enabled(false);
+    let first = f.frame(Kind::SplitButton, |props| {
+        components::write_split_button(&split, Some("Export"), props)
+    });
+    assert_eq!(
+        first,
+        [
+            p(Prop::Title, "\"Export\""),
+            p(Prop::Menu, "[PDF,-,Image[PNG]]"),
+            p(Prop::IsDefault, "false"),
+            p(Prop::ControlSize, "2"),
+            p(Prop::Enabled, "false"),
+            p(Prop::AccessibilityLabel, "\"Export\""),
+        ]
+    );
+    let read = components::split_read();
+    let event = |payload| NativeEvent {
+        node: 1,
+        channel: 0,
+        payload,
+    };
+    assert_eq!(
+        *read(&event(EventPayload::Tap)).downcast::<isize>().unwrap(),
+        FACE_CLICK
+    );
+    assert_eq!(
+        *read(&event(EventPayload::MenuPick(3)))
+            .downcast::<isize>()
+            .unwrap(),
+        3
+    );
+    assert!(
+        *read(&event(EventPayload::Cancel))
+            .downcast::<isize>()
+            .unwrap()
+            < FACE_CLICK
+    );
+}

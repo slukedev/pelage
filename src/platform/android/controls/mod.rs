@@ -12,6 +12,7 @@
 
 mod button;
 pub(crate) mod colors;
+mod components;
 mod image;
 mod label;
 mod popup;

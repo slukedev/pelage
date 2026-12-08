@@ -1,19 +1,25 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package dev.sluke.pelage.host
 
 import android.content.Context
 import android.text.format.DateFormat
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.SplitButtonDefaults
 import androidx.compose.material3.Typography
 import androidx.compose.material3.WavyProgressIndicatorDefaults
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.sluke.pelage.bridge.Kind
 import dev.sluke.pelage.feedback.FeedbackMetrics
+import dev.sluke.pelage.controls.BannerLayout
 import dev.sluke.pelage.controls.ButtonKind
 import dev.sluke.pelage.controls.ControlSize
 import dev.sluke.pelage.controls.DateKind
@@ -90,6 +96,8 @@ object Metrics {
             }
             Kind.LABEL -> label(text, fields)
             Kind.SYMBOL -> pack(24f, 24f)
+            Kind.BANNER -> banner(text, fields)
+            Kind.SPLIT_BUTTON -> splitButton(text, fields)
             else -> -1L
         }
     }
@@ -112,6 +120,13 @@ object Metrics {
 
         fun height(style: TextStyle): Float =
             ceil(measurer.measure("Ag", style, maxLines = 1).size.height / density.density)
+
+        /** The height of `text` wrapped to `width` dp, at most `lines` lines. */
+        fun wrapped(text: String, style: TextStyle, width: Float, lines: Int): Float {
+            val max = (width * density.density).toInt().coerceAtLeast(1)
+            val laid = measurer.measure(text, style, maxLines = lines, constraints = Constraints(maxWidth = max))
+            return ceil(laid.size.height / density.density)
+        }
     }
 
     /** The font resolver applies the context's bold text adjustment, so that keys it too. */
@@ -223,5 +238,31 @@ object Metrics {
             fields.getOrNull(3) == "1",
         )
         return pack(text.width(fields.getOrElse(0) { "" }, style), text.height(style))
+    }
+
+    /** A banner `width` dp wide: one row, or the button under up to three lines of text. */
+    private fun banner(text: Text, fields: List<String>): Long {
+        val width = fields.getOrNull(0)?.toFloatOrNull()?.takeIf { it > 0f } ?: return -1L
+        val title = fields.getOrElse(1) { "" }
+        val action = fields.getOrElse(2) { "" }
+        val body = typography.bodyMedium
+        val button = action.takeIf { it.isNotEmpty() }?.let { BannerLayout.buttonWidth(text.width(it, typography.labelLarge)) }
+        val stacked = BannerLayout.stacked(width, text.width(title, body), button)
+        val lines = text.wrapped(title, body, BannerLayout.textWidth(width, button, stacked), BannerLayout.LINES)
+        return pack(width, BannerLayout.height(lines, stacked, button != null))
+    }
+
+    /** Expressive's small split button: the leading half's padding, icon and text, the 2 dp gap and the trailing half. */
+    private fun splitButton(text: Text, fields: List<String>): Long {
+        val title = fields.getOrElse(0) { "" }
+        val symbol = fields.getOrElse(1) { "" }
+        val lead = SplitButtonDefaults.LeadingButtonContentPadding
+        val trail = SplitButtonDefaults.TrailingButtonContentPadding
+        val icon = if (symbol.isNotEmpty()) SplitButtonDefaults.LeadingIconSize.value + ButtonDefaults.IconSpacing.value else 0f
+        val leading = lead.calculateLeftPadding(LayoutDirection.Ltr).value + icon +
+            text.width(title, typography.labelLarge) + lead.calculateRightPadding(LayoutDirection.Ltr).value
+        val trailing = trail.calculateLeftPadding(LayoutDirection.Ltr).value + SplitButtonDefaults.TrailingIconSize.value +
+            trail.calculateRightPadding(LayoutDirection.Ltr).value
+        return pack(leading + SplitButtonDefaults.Spacing.value + trailing, TOUCH_TARGET)
     }
 }

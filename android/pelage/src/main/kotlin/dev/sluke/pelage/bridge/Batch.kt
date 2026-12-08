@@ -556,7 +556,7 @@ class BatchDecoder {
 // `NG_WRITE_GOLDEN=1 cargo test --lib android::batch` rewrites them.
 // BEGIN GENERATED
 object Wire {
-    const val VERSION = 1
+    const val VERSION = 2
     const val BATCH_MAGIC = 0x3142474e
     const val EVENT_MAGIC = 0x3145474e
     const val BATCH_HEADER_LEN = 24
@@ -651,6 +651,9 @@ object Kind {
     const val ALERT = 29
     const val SNACKBAR = 30
     const val TOP_APP_BAR = 31
+    const val BANNER = 32
+    const val STATUS_PAGE = 33
+    const val SPLIT_BUTTON = 34
     const val NAVIGATION = 40
     const val KEY_COMMANDS = 41
     const val A11Y_MIRROR = 42
@@ -658,7 +661,7 @@ object Kind {
 
     fun isKnown(value: Int): Boolean =
         when (value) {
-            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 40, 41, 42, 43 -> true
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 40, 41, 42, 43 -> true
             else -> false
         }
 }
@@ -732,12 +735,15 @@ object Prop {
     const val BUTTON_ROLES = 66
     const val CANCEL_INDEX = 67
     const val LEAVING = 68
+    const val ACTION_TITLE = 69
+    const val SEVERITY = 70
+    const val COMPACT = 71
     const val OPEN_SERIAL = 90
     const val ANCHOR = 91
 
     fun isKnown(value: Int): Boolean =
         when (value) {
-            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 90, 91 -> true
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 90, 91 -> true
             else -> false
         }
 }
@@ -969,6 +975,9 @@ fun propTypeOf(prop: Int): Int =
         Prop.BUTTON_ROLES -> PropType.STR_LIST
         Prop.CANCEL_INDEX -> PropType.I32
         Prop.LEAVING -> PropType.BOOL
+        Prop.ACTION_TITLE -> PropType.STR
+        Prop.SEVERITY -> PropType.I32
+        Prop.COMPACT -> PropType.BOOL
         Prop.OPEN_SERIAL -> PropType.I64
         Prop.ANCHOR -> PropType.F64_RANGE
         else -> -1
