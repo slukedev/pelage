@@ -256,8 +256,8 @@ object Metrics {
     private fun splitButton(text: Text, fields: List<String>): Long {
         val title = fields.getOrElse(0) { "" }
         val symbol = fields.getOrElse(1) { "" }
-        val lead = SplitButtonDefaults.LeadingButtonContentPadding
-        val trail = SplitButtonDefaults.TrailingButtonContentPadding
+        val lead = SplitButtonDefaults.SmallLeadingButtonContentPadding
+        val trail = SplitButtonDefaults.SmallTrailingButtonContentPadding
         val icon = if (symbol.isNotEmpty()) SplitButtonDefaults.LeadingIconSize.value + ButtonDefaults.IconSpacing.value else 0f
         val leading = lead.calculateLeftPadding(LayoutDirection.Ltr).value + icon +
             text.width(title, typography.labelLarge) + lead.calculateRightPadding(LayoutDirection.Ltr).value
