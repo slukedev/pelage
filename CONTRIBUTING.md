@@ -31,7 +31,7 @@ For Android, with the SDK and NDK installed:
 ```sh
 scripts/android/build.sh android_smoke --release           # prints the APK's path
 scripts/android/run.sh android_smoke <serial>
-(cd android && ./gradlew :nativegpui:lint :nativegpui:testDebugUnitTest)
+(cd android && ./gradlew :pelage:lint :pelage:testDebugUnitTest)
 ```
 
 Examples that need another platform or the `private-api` feature are skipped by the build.

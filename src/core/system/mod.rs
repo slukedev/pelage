@@ -1,10 +1,10 @@
-//! What `native_gpui::system` is asked for, and the checks every platform shares: app identity,
+//! What `pelage::system` is asked for, and the checks every platform shares: app identity,
 //! directories, notifications, sharing, keep awake and secure storage.
 //!
 //! Every app input is validated here, before any platform code runs, so a bad input is the same
 //! [`SystemError::InvalidInput`] on every platform and never reaches the OS.
 //!
-//! The module is private to the crate: apps see only what `native_gpui::system` re-exports.
+//! The module is private to the crate: apps see only what `pelage::system` re-exports.
 
 use std::fmt;
 
@@ -167,7 +167,7 @@ pub(crate) mod testing {
         pub(crate) fn new() -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
             let path = std::env::temp_dir().join(format!(
-                "native-gpui-system-{}-{}",
+                "pelage-system-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));

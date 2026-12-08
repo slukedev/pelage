@@ -1,4 +1,4 @@
-//! The pure half of `native_gpui::system` on Android: the status codes Kotlin's `AppServices`
+//! The pure half of `pelage::system` on Android: the status codes Kotlin's `AppServices`
 //! answers with, how its text answers are read, and how shared files are staged where its
 //! `FileProvider` can serve them. Compiled everywhere so the tests run on any host.
 
@@ -33,7 +33,7 @@ pub(crate) mod code {
     pub(crate) const NOT_FOUND: i32 = 7;
     /// Android Keystore cannot be used.
     pub(crate) const NO_KEYSTORE: i32 = 8;
-    /// `NativeGpuiActivity` never attached `AppServices`, so it has no context.
+    /// `PelageActivity` never attached `AppServices`, so it has no context.
     pub(crate) const NOT_ATTACHED: i32 = 9;
     /// No app can take what was shared.
     pub(crate) const NO_APP: i32 = 10;
@@ -51,9 +51,9 @@ pub(crate) fn error(status: i32) -> SystemError {
             "android.permission.POST_NOTIFICATIONS in the app's manifest".into(),
         ),
         code::NO_KEYSTORE => SystemError::Unavailable("Android Keystore".into()),
-        code::NOT_ATTACHED => SystemError::Unavailable(
-            "NativeGpuiActivity; AppServices was never attached to it".into(),
-        ),
+        code::NOT_ATTACHED => {
+            SystemError::Unavailable("PelageActivity; AppServices was never attached to it".into())
+        }
         code::NO_APP => SystemError::Unavailable("an app to share with".into()),
         code::FAILED => SystemError::Failed("Android refused the request".into()),
         other => SystemError::Failed(format!("unexpected answer {other} from AppServices")),
@@ -165,8 +165,8 @@ pub(crate) fn context_dirs(text: &str) -> Option<ContextDirs> {
 }
 
 /// The folder under the cache that the library's `FileProvider` serves, and nothing else.
-/// `res/xml/nativegpui_share_paths.xml` names the same folder.
-pub(crate) const SHARE_FOLDER: &str = "native-gpui-share";
+/// `res/xml/pelage_share_paths.xml` names the same folder.
+pub(crate) const SHARE_FOLDER: &str = "pelage-share";
 
 /// The most bytes one share copies.
 pub(crate) const SHARE_MAX_BYTES: u64 = 1024 * 1024 * 1024;

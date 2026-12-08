@@ -1,4 +1,4 @@
-//! `native_gpui::system` on macOS: `UNUserNotificationCenter`, the Dock tile's badge,
+//! `pelage::system` on macOS: `UNUserNotificationCenter`, the Dock tile's badge,
 //! `NSSharingServicePicker`, `NSWorkspace`, `SMAppService`, an `IOPMAssertion`,
 //! `NSApp.requestUserAttention` and the Keychain.
 //!

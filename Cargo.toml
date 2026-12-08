@@ -1,8 +1,8 @@
 [package]
-name = "native-gpui"
+name = "pelage"
 version = "0.1.0"
 edition = "2021"
-description = "Real AppKit controls, materials and macOS 26 liquid glass hosted inside a GPUI window"
+description = "Native controls, chrome and menus for GPUI apps on macOS, iOS, Windows, Linux and Android"
 license = "MIT"
 publish = false
 
@@ -10,7 +10,7 @@ publish = false
 members = ["crates/*"]
 
 [lib]
-name = "native_gpui"
+name = "pelage"
 path = "src/lib.rs"
 
 [features]
@@ -174,7 +174,7 @@ windows = { version = "0.62", features = [
 ] }
 # The `IIterable` of files a share hands to `DataPackage`; `windows` does not re-export it.
 windows-collections = "0.3"
-winui = { package = "native-gpui-winui", path = "crates/winui" }
+winui = { package = "pelage-winui", path = "crates/winui" }
 
 [dev-dependencies]
 log = "0.4"
@@ -225,7 +225,7 @@ required-features = ["gpui_macos/font-kit", "private-api"]
 name = "gallery"
 path = "examples/gallery.rs"
 
-# Every platform, like the gallery: `native_gpui::system` in a settings window.
+# Every platform, like the gallery: `pelage::system` in a settings window.
 [[example]]
 name = "app_services"
 path = "examples/app_services.rs"

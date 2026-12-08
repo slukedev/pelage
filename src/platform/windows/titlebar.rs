@@ -71,7 +71,7 @@ pub(crate) fn title_bar(window: &mut Window, cx: &App, pane: Option<NativeSideba
     };
     let tall = pane.is_some();
     let mut bar = div()
-        .id("native-gpui-title-bar")
+        .id("pelage-title-bar")
         .flex()
         .flex_row()
         .flex_none()
@@ -83,7 +83,7 @@ pub(crate) fn title_bar(window: &mut Window, cx: &App, pane: Option<NativeSideba
     if let Some(pane) = pane {
         bar = bar.child(
             div()
-                .id("native-gpui-pane-toggle")
+                .id("pelage-pane-toggle")
                 .occlude()
                 .flex()
                 .items_center()
@@ -121,7 +121,7 @@ pub(crate) fn title_bar(window: &mut Window, cx: &App, pane: Option<NativeSideba
         .when(smoke, |this| {
             this.child(
                 div()
-                    .id("native-gpui-title-smoke")
+                    .id("pelage-title-smoke")
                     .occlude()
                     .absolute()
                     .top_0()

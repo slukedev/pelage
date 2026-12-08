@@ -25,7 +25,7 @@ use gpui::{
     TouchPhase, UTF16Selection, UniformListScrollHandle, Window, WindowAppearance, WindowOptions,
     accesskit::Role, actions, canvas, div, fill, point, prelude::*, px, rgb, size, uniform_list,
 };
-use native_gpui::native_scroll;
+use pelage::native_scroll;
 use std::ops::Range;
 
 actions!(ios_smoke, [Backspace, Done]);

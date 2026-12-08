@@ -3,7 +3,7 @@ use std::time::Duration;
 use gpui::{
     App, Bounds, Context, Render, Window, WindowBounds, div, point, prelude::*, px, rgb, size,
 };
-use native_gpui::{
+use pelage::{
     ControlSize, LevelStyle, native_level, native_progress, native_root, native_spinner,
     window_options,
 };

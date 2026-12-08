@@ -3,7 +3,7 @@
 //!
 //! Pure Rust with no JNI types, so its tests run on any host. Kotlin's `bridge/Batch.kt` decodes the
 //! batch and `bridge/EventWriter.kt` writes the events; golden files under
-//! `android/nativegpui/src/test/resources/batch-golden/` are checked by both test suites, and the
+//! `android/pelage/src/test/resources/batch-golden/` are checked by both test suites, and the
 //! constant tables in `Batch.kt` are generated from this file (see [`kotlin_tables`]). Regenerate
 //! goldens and tables with `NG_WRITE_GOLDEN=1 cargo test --lib android::batch` (Rust side) and
 //! `NG_WRITE_GOLDEN=1` on the Kotlin unit tests (event goldens).

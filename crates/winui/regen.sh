@@ -12,7 +12,7 @@ set -euo pipefail
 
 WINAPPSDK_VERSION=2.7.0
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-CACHE="${WINUI_REGEN_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/native-gpui-winui/$WINAPPSDK_VERSION}"
+CACHE="${WINUI_REGEN_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/pelage-winui/$WINAPPSDK_VERSION}"
 WINMD="$CACHE/winmd"
 
 # SHA-256 of each 2.7.0 package as nuget.org serves it. A new version needs new hashes.

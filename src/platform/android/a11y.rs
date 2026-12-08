@@ -180,7 +180,7 @@ pub(crate) fn sync(window: &mut gpui::Window, cx: &mut gpui::App) {
     };
     WIRED.with_borrow_mut(|wired| wired.insert(window_id));
     let host = NativeHost::get(window, cx);
-    let key = hash_of("native-gpui.android.a11y");
+    let key = hash_of("pelage.android.a11y");
     host.window_node(key, Kind::A11yMirror);
     let read: NativeRead = Rc::new(|event: &NativeEvent| Box::new(event.clone()) as Box<dyn Any>);
     let held = native.clone();

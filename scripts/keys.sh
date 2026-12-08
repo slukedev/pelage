@@ -19,7 +19,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <plist version="1.0">
 <dict>
 	<key>CFBundleExecutable</key>		<string>Keys</string>
-	<key>CFBundleIdentifier</key>		<string>dev.cafekery.nativegpui.keys</string>
+	<key>CFBundleIdentifier</key>		<string>dev.cafekery.pelage.keys</string>
 	<key>CFBundleName</key>			<string>Keys</string>
 	<key>CFBundlePackageType</key>		<string>APPL</string>
 	<key>LSMinimumSystemVersion</key>	<string>26.0</string>
@@ -28,7 +28,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
-codesign --force --sign - --identifier dev.cafekery.nativegpui.keys "$app" 2>/dev/null || exit 1
+codesign --force --sign - --identifier dev.cafekery.pelage.keys "$app" 2>/dev/null || exit 1
 
 rm -rf "$dir"
 mkdir -p "$dir"

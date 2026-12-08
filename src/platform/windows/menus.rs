@@ -221,7 +221,7 @@ pub fn install_menus(cx: &mut App) {
     }
 }
 
-gpui::actions!(native_gpui, [ToggleSidebar]);
+gpui::actions!(pelage, [ToggleSidebar]);
 
 pub fn add_menu(title: &str, commands: impl IntoIterator<Item = MenuCommand>) {
     let rows = rows(commands);
@@ -370,7 +370,7 @@ pub(crate) fn flush(cx: &mut App) {
                     .or_insert_with(|| action.name().to_owned());
                 if owner != action.name() {
                     log::warn!(
-                        "native-gpui: {} is {owner}'s chord on Windows; {} goes without it",
+                        "pelage: {} is {owner}'s chord on Windows; {} goes without it",
                         accelerator.label,
                         action.name()
                     );
@@ -632,7 +632,7 @@ pub(crate) struct NativeMenuBar {
 
 pub(crate) fn menu_bar() -> NativeMenuBar {
     NativeMenuBar {
-        id: "native-gpui-menu-bar".into(),
+        id: "pelage-menu-bar".into(),
     }
 }
 

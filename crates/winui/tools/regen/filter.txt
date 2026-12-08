@@ -1,4 +1,4 @@
-// windows-bindgen 0.100 member-level filter for native-gpui-winui.
+// windows-bindgen 0.100 member-level filter for pelage-winui.
 // `Type::{}` emits a name-only shell, `Type::Member` selects members using
 // ABI names (get_X, put_X, add_X, remove_X). Types reached through selected
 // signatures (enums, structs, delegates) are pulled in automatically.
@@ -267,7 +267,7 @@ GetWindow
 GW_HWNDPREV
 E_FAIL
 
-// The native-gpui Windows realizer
+// The pelage Windows realizer
 Microsoft::UI::Content::IDesktopSiteBridge::MoveInZOrderAtBottom
 Microsoft::UI::Xaml::Automation::AutomationProperties::{SetName}
 Microsoft::UI::Xaml::Controls::BreadcrumbBar::{CreateInstance}

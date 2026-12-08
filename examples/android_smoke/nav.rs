@@ -10,11 +10,11 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, WindowAppearance, WindowOptions,
     accesskit::Role, actions, canvas, div, px, rgb,
 };
-use native_gpui::dialogs::{self, OpenOptions, SaveOptions};
-use native_gpui::sidebar::{
+use pelage::dialogs::{self, OpenOptions, SaveOptions};
+use pelage::sidebar::{
     NativeSidebar, SidebarItem, SidebarMetrics, SidebarOptions, sidebar_group, sidebar_item,
 };
-use native_gpui::{
+use pelage::{
     MenuCommand, MenuEntry, MenuSection, add_menu, extend_menu, install_menus, native_context_menu,
     native_root, native_scroll,
 };

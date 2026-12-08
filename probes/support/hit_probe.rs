@@ -4,11 +4,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use gpui::{App, AppContext, AsyncApp, Bounds, Render, Window, WindowBounds, point, px, size};
-use native_gpui::window_options;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_app_kit::NSView;
 use objc2_foundation::NSPoint;
+use pelage::window_options;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 const TRIES: usize = 12;

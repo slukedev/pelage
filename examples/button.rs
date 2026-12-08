@@ -1,7 +1,7 @@
 use gpui::{
     App, Bounds, Context, Render, Window, WindowBounds, div, point, prelude::*, px, rgb, size,
 };
-use native_gpui::{
+use pelage::{
     CheckState, TrackingMode, native_button, native_checkbox, native_radio, native_root,
     native_segmented, window_options,
 };

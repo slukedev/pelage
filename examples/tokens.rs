@@ -6,12 +6,6 @@ use gpui::{
     WindowBounds, WindowOptions, div, img, point, prelude::*, px, size,
 };
 use image::{Frame, RgbaImage};
-use native_gpui::tokens::{
-    self, Appearance, SymbolColor, SystemColor, SystemTheme, cache_stats, current_appearance,
-    sf_symbol_colored, small_system_font_size, system_color, system_font, system_font_family,
-    system_font_metrics, system_font_size, text_font_family,
-};
-use native_gpui::{ControlSize, native_root, native_switch};
 use objc2::AnyThread;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -21,6 +15,12 @@ use objc2_app_kit::{
     NSGraphicsContext, NSStringDrawing,
 };
 use objc2_foundation::{NSAttributedString, NSDictionary, NSPoint, NSSize, NSString};
+use pelage::tokens::{
+    self, Appearance, SymbolColor, SystemColor, SystemTheme, cache_stats, current_appearance,
+    sf_symbol_colored, small_system_font_size, system_color, system_font, system_font_family,
+    system_font_metrics, system_font_size, text_font_family,
+};
+use pelage::{ControlSize, native_root, native_switch};
 
 const SAMPLE: &str = "Handgloves 0123 xnxn";
 const SWATCH_COLS: usize = 6;
@@ -461,7 +461,7 @@ fn main() {
                     origin: point(px(1400.), px(880.)),
                     size: size(px(820.), px(400.)),
                 })),
-                ..native_gpui::window_options()
+                ..pelage::window_options()
             },
             |_window, cx| cx.new(Tokens::new),
         )

@@ -32,8 +32,8 @@
 //! Configure the app's identity once at launch, before anything else here:
 //!
 //! ```no_run
-//! # fn launch() -> Result<(), native_gpui::system::SystemError> {
-//! native_gpui::system::configure(native_gpui::app_info!())?;
+//! # fn launch() -> Result<(), pelage::system::SystemError> {
+//! pelage::system::configure(pelage::app_info!())?;
 //! # Ok(()) }
 //! ```
 
@@ -68,15 +68,15 @@ use crate::platform::macos::app_services as imp;
 use crate::platform::windows::app_services as imp;
 
 /// The app's identity from its crate: `CARGO_PKG_NAME` and `CARGO_PKG_VERSION`, overridden by
-/// `NATIVE_GPUI_APP_ID`, `NATIVE_GPUI_APP_NAME`, `NATIVE_GPUI_APP_VERSION` and
-/// `NATIVE_GPUI_APP_BUILD` when they are set at build time (`native-gpui-app`'s build helper sets
+/// `PELAGE_APP_ID`, `PELAGE_APP_NAME`, `PELAGE_APP_VERSION` and
+/// `PELAGE_APP_BUILD` when they are set at build time (`pelage-app`'s build helper sets
 /// them from `NativeApp.toml`, whose version can differ from the crate's). With no id
 /// set, the id is `app.` and the package name, lowercased, with other characters as `-`:
 /// package `my_notes` becomes `app.my-notes`. Set a real reverse-DNS id before shipping.
 ///
 /// ```no_run
-/// let info = native_gpui::app_info!();
-/// native_gpui::system::configure(info).expect("a valid app id");
+/// let info = pelage::app_info!();
+/// pelage::system::configure(info).expect("a valid app id");
 /// ```
 #[macro_export]
 macro_rules! app_info {
@@ -84,10 +84,10 @@ macro_rules! app_info {
         $crate::system::AppInfo::from_build(
             ::core::env!("CARGO_PKG_NAME"),
             ::core::env!("CARGO_PKG_VERSION"),
-            ::core::option_env!("NATIVE_GPUI_APP_ID"),
-            ::core::option_env!("NATIVE_GPUI_APP_NAME"),
-            ::core::option_env!("NATIVE_GPUI_APP_VERSION"),
-            ::core::option_env!("NATIVE_GPUI_APP_BUILD"),
+            ::core::option_env!("PELAGE_APP_ID"),
+            ::core::option_env!("PELAGE_APP_NAME"),
+            ::core::option_env!("PELAGE_APP_VERSION"),
+            ::core::option_env!("PELAGE_APP_BUILD"),
         )
     };
 }
@@ -105,7 +105,7 @@ pub fn supports(capability: Capability) -> bool {
 /// with the same info is fine; other info is [`SystemError::InvalidInput`], and so is info that
 /// breaks [`AppInfo`]'s rules.
 ///
-/// Configure a real reverse-DNS id, or use `native-gpui-app`'s build helper, which sets one
+/// Configure a real reverse-DNS id, or use `pelage-app`'s build helper, which sets one
 /// through [`app_info!`]. Without one, an app outside a bundle or package gets an id made from
 /// its executable's name, and two unrelated apps with the same name then share folders, secure
 /// store items and login items.
@@ -122,7 +122,7 @@ pub fn app_info() -> AppInfo {
         static LOGGED: Once = Once::new();
         LOGGED.call_once(|| {
             log::debug!(
-                "native_gpui::system: no app id configured and none from the OS; using one made \
+                "pelage::system: no app id configured and none from the OS; using one made \
                  from the executable's name. Call system::configure at launch."
             );
         });
@@ -348,13 +348,13 @@ mod tests {
     #[test]
     fn app_info_macro_reads_this_crates_package() {
         let info = crate::app_info!();
-        let version = option_env!("NATIVE_GPUI_APP_VERSION")
+        let version = option_env!("PELAGE_APP_VERSION")
             .filter(|version| !version.trim().is_empty())
             .unwrap_or(env!("CARGO_PKG_VERSION"));
         assert_eq!(info.version, version);
         assert_eq!(info.validate(), Ok(()));
-        if option_env!("NATIVE_GPUI_APP_ID").is_none() {
-            assert_eq!(info.id, "app.native-gpui");
+        if option_env!("PELAGE_APP_ID").is_none() {
+            assert_eq!(info.id, "app.pelage");
         }
     }
 

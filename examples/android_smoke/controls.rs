@@ -11,7 +11,7 @@ use gpui::{
     IntoElement, ParentElement, Pixels, Render, ScrollHandle, SharedString, Styled, Window,
     WindowOptions, canvas, div, px, rgb,
 };
-use native_gpui::{
+use pelage::{
     ButtonBezel, CheckState, ColorWellStyle, ControlSize, DateElements, LevelStyle, MenuEntry,
     TrackingMode, native_button, native_checkbox, native_color_well, native_combo_box,
     native_date_picker, native_label, native_level, native_path_control, native_popup,
@@ -20,7 +20,7 @@ use native_gpui::{
     native_symbol, native_text_field,
 };
 
-use native_gpui::core::theme::SystemColor;
+use pelage::core::theme::SystemColor;
 
 use super::Palette;
 

@@ -28,9 +28,9 @@ Take `gpui_platform` from this repository, as on iOS. Zed's has no Android branc
 
 ```toml
 [patch."https://github.com/zed-industries/zed"]
-gpui_macos = { git = "https://github.com/slukedev/NativeGPUI" }
-gpui_windows = { git = "https://github.com/slukedev/NativeGPUI" }
-gpui_platform = { git = "https://github.com/slukedev/NativeGPUI" }
+gpui_macos = { git = "https://github.com/slukedev/pelage" }
+gpui_windows = { git = "https://github.com/slukedev/pelage" }
+gpui_platform = { git = "https://github.com/slukedev/pelage" }
 ```
 
 Text on Android is `gpui_wgpu`'s, over the system's own font files; `font-kit` changes nothing
@@ -44,19 +44,19 @@ expands to nothing elsewhere:
 
 ```rust
 fn launch(cx: &mut gpui::App) {
-    cx.open_window(native_gpui::window_options(), |_, cx| cx.new(|_| Account { sync: true }))
+    cx.open_window(pelage::window_options(), |_, cx| cx.new(|_| Account { sync: true }))
         .unwrap();
     cx.activate(true);
 }
 
-native_gpui::android_main!(launch);
+pelage::android_main!(launch);
 
 fn main() {
     gpui_platform::application().run(launch);
 }
 ```
 
-`NativeGpuiActivity` loads the library and runs `launch` once its surface exists and the
+`PelageActivity` loads the library and runs `launch` once its surface exists and the
 system's primary font is loaded, so the first frame already has text. The theme feed starts
 before `launch`, so the first frame also has the right colours. One activity shows the newest
 open window, full screen. A window is not closed when the activity is recreated; the next
@@ -76,14 +76,14 @@ It prints the APK's path. For each ABI it builds the example with cargo-ndk, lin
 shared library that exports only `JNI_OnLoad`, fails if a `LOAD` segment is not 16 KB aligned or
 `JNI_OnLoad` is missing, and copies it into `android/sample/build/rust/<abi>/`. Then Gradle
 builds the `sample` app around it. `--release` optimizes the Rust library; the APK is always the
-debuggable variant signed with the debug key. The app id is `dev.sluke.nativegpui.<example>`;
+debuggable variant signed with the debug key. The app id is `dev.sluke.pelage.<example>`;
 `ANDROID_APP_ID_PREFIX` replaces the prefix.
 
 The Gradle project has two modules:
 
 | Module | What it is |
 |---|---|
-| `nativegpui` | The library: `NativeGpuiActivity`, the control layer and every composable, the theme feed and the JNI bridge. Declares one provider, not exported, for shared files, and `POST_NOTIFICATIONS` (see System services) |
+| `pelage` | The library: `PelageActivity`, the control layer and every composable, the theme feed and the JNI bridge. Declares one provider, not exported, for shared files, and `POST_NOTIFICATIONS` (see System services) |
 | `sample` | An app that packages one example's library, named by `-PngExample=<example>` |
 
 Both use compileSdk 37.2 and minSdk 31; the sample targets SDK 36. Versions are pinned in
@@ -94,14 +94,14 @@ Both use compileSdk 37.2 and minSdk 31; the sample targets SDK 36. Versions are 
 
 Use `android/sample` as the template:
 
-- **The library.** Depend on the `nativegpui` module, or on the AAR that
-  `./gradlew :nativegpui:assembleRelease` builds.
+- **The library.** Depend on the `pelage` module, or on the AAR that
+  `./gradlew :pelage:assembleRelease` builds.
 - **The Rust library.** Build your crate for `arm64-v8a`, and `x86_64` for the emulator, as
   `lib<name>.so`, exporting only `JNI_OnLoad`. A `cdylib` works, as does an executable linked
   with `-shared` and a version script, which is how `build.sh` keeps an example's `main`. Put
   each in `jniLibs` under its ABI and keep `abiFilters` to those two.
-- **The manifest.** Declare `dev.sluke.nativegpui.NativeGpuiActivity` as the sample does, with
-  its meta-data `dev.sluke.nativegpui.lib_name` set to `<name>`, every `configChanges` value it
+- **The manifest.** Declare `dev.sluke.pelage.PelageActivity` as the sample does, with
+  its meta-data `dev.sluke.pelage.lib_name` set to `<name>`, every `configChanges` value it
   lists (rotation, resizing and night mode are handled in place, never by recreation),
   `launchMode="singleTask"` (another app's launch intent then brings the app's own task forward
   instead of creating a second instance in the caller's task) and
@@ -161,7 +161,7 @@ uploads the captures and logs as `android-smoke`.
 | No storage permission | Files come through the Storage Access Framework only, one grant per pick |
 | `NG_*` launch extras in debuggable builds only | A release build takes nothing from its launch intent |
 | `POST_NOTIFICATIONS` in the library's manifest | `system::notify` works without manifest edits. Android asks the user only when the app calls `request_notification_permission`; an app that never notifies removes it with `<uses-permission android:name="android.permission.POST_NOTIFICATIONS" tools:node="remove" />`, and `notify` and the permission calls then answer `Unavailable` |
-| `ShareFileProvider`, not exported | Serves only `cache/native-gpui-share/`, where `system::share` stages files, by a read grant to the app the user picks. Its authority is `<applicationId>.nativegpui.share`; it is a subclass, so the app's own `FileProvider` does not clash with it |
+| `ShareFileProvider`, not exported | Serves only `cache/pelage-share/`, where `system::share` stages files, by a read grant to the app the user picks. Its authority is `<applicationId>.pelage.share`; it is a subclass, so the app's own `FileProvider` does not clash with it |
 
 - **Links.** `open_url` opens `http`, `https` and `mailto`; `open_url_allowing` takes the app's
   own list. `intent:`, `android-app:`, `file:`, `content:` and `javascript:` are refused whatever
@@ -337,7 +337,7 @@ again in Kotlin. `pick_color` shows a Material colour sheet.
 
 ### System services
 
-`native_gpui::system` goes through the library's `AppServices`, which `NativeGpuiActivity`
+`pelage::system` goes through the library's `AppServices`, which `PelageActivity`
 attaches in `onCreate`. Blocking work (Keystore, files, the notification service) runs on GPUI's
 background threads; the permission prompt, the share sheet and the screen flag on the UI thread.
 
@@ -349,16 +349,16 @@ background threads; the permission prompt, the share sheet and the screen flag o
   answers `Unavailable`), and `notification_permission` answers `NotDetermined` until the user
   has been asked, and while Android would still ask again. The small icon is the drawable
   `ic_stat_notify`: declare your own of that name, a white glyph on transparency, or let
-  `native-gpui-app` generate one ([app.md](app.md)).
+  `pelage-app` generate one ([app.md](app.md)).
 - **The badge** is `Unsupported`: launchers draw it from the app's notifications.
-- **Share** opens the system's share sheet. Files are copied into `cache/native-gpui-share/`
+- **Share** opens the system's share sheet. Files are copied into `cache/pelage-share/`
   (up to 1 GiB per share) and shared as `content://` URIs with a read grant. Copies stay an
   hour, for receivers that read late, and go at a later share or the next launch. Android does
   not report a dismissed sheet, so the answer is `Shared` once it shows.
 - **Keep awake** sets `FLAG_KEEP_SCREEN_ON` while any guard lives, again on every activity that
   resumes.
 - **Secure storage** encrypts each secret with AES-256-GCM under one Android Keystore key
-  (StrongBox where the device has it, no user authentication), into `no_backup/native-gpui-secure/`.
+  (StrongBox where the device has it, no user authentication), into `no_backup/pelage-secure/`.
   Files are named by a SHA-256 of service and account, which are also bound in as associated
   data, and written atomically. A secret whose key is gone or permanently invalidated, or whose
   file does not decrypt, is deleted and loads as `None`; any other Keystore failure (some

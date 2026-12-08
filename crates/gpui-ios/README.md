@@ -1,6 +1,6 @@
 # gpui_ios
 
-GPUI's platform for iOS (iPhone), written for NativeGPUI and modeled on zed's `gpui_macos`.
+GPUI's platform for iOS (iPhone), written for Pelage and modeled on zed's `gpui_macos`.
 Rendering, text, task dispatch, Keychain and thermal state come from zed's `gpui_apple` at the
 same revision as every other GPUI crate here (`90d8514059561f0e44af0a32e84e1c329cef3232`).
 Apps get it through `gpui_platform::application()`: the vendored `crates/gpui-platform` returns

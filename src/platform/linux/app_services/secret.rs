@@ -28,7 +28,7 @@ use super::bus::{self, Fault};
 use crate::core::system::{Secret, SystemError};
 
 /// The `xdg:schema` of this crate's items.
-pub(super) const SCHEMA: &str = "dev.nativegpui.Secret";
+pub(super) const SCHEMA: &str = "dev.pelage.Secret";
 const MISSING: &str = "a Secret Service (GNOME Keyring, KWallet or KeePassXC)";
 const UNEXPECTED: &str = "the Secret Service answered unexpectedly";
 

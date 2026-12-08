@@ -8,9 +8,6 @@ use gpui::{
     App, AppContext, AsyncApp, Bounds, Context, FocusHandle, MouseDownEvent, Render, Window,
     WindowBounds, WindowHandle, div, point, prelude::*, px, rgb, size,
 };
-use native_gpui::{
-    native_button, native_root, native_slider, native_switch, native_text_field, window_options,
-};
 use objc2::rc::Retained;
 use objc2::{DowncastTarget, MainThreadOnly};
 use objc2_app_kit::{
@@ -20,6 +17,9 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{
     MainThreadMarker, NSPoint, NSProcessInfo, NSRange, NSRect, NSSize, NSString,
+};
+use pelage::{
+    native_button, native_root, native_slider, native_switch, native_text_field, window_options,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -1295,7 +1295,7 @@ fn main() {
 
     gpui_platform::application().run(move |cx: &mut App| {
         if std::env::var("KEYS_MENUS").as_deref() != Ok("0") {
-            native_gpui::install_menus(cx);
+            pelage::install_menus(cx);
         }
         let handle = cx
             .open_window(

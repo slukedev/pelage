@@ -2,12 +2,6 @@ use gpui::{
     App, Bounds, Context, MouseButton, MouseDownEvent, Render, SharedString, Window, WindowBounds,
     div, point, prelude::*, px, rgb, size,
 };
-use native_gpui::surfaces::{
-    NativePopover, NativeSheet, PopoverOptions, ShareItem, SharePicker, SharePickerEvent,
-    SheetResponse, SurfaceAnchor, SurfaceEdge, native_anchor, present_popover,
-    present_share_picker, present_sheet, share_service_count,
-};
-use native_gpui::{native_root, window_options};
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
 use objc2_app_kit::{
@@ -15,6 +9,12 @@ use objc2_app_kit::{
     NSView, NSWindow, NSWindowStyleMask,
 };
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
+use pelage::surfaces::{
+    NativePopover, NativeSheet, PopoverOptions, ShareItem, SharePicker, SharePickerEvent,
+    SheetResponse, SurfaceAnchor, SurfaceEdge, native_anchor, present_popover,
+    present_share_picker, present_sheet, share_service_count,
+};
+use pelage::{native_root, window_options};
 
 fn rect(x: f64, y: f64, width: f64, height: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
@@ -147,7 +147,7 @@ impl Surfaces {
     }
 
     fn share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let items = vec![ShareItem::Url("https://example.com/native-gpui".into())];
+        let items = vec![ShareItem::Url("https://example.com/pelage".into())];
         let services = share_service_count(&items);
         if services == 0 {
             println!("no share services for these items; the picker would open empty");

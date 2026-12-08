@@ -22,7 +22,7 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 log="$out/ios-$example.log"
 shot="$out/ios-$example.png"
-bundle_id="${IOS_BUNDLE_ID_PREFIX:-dev.sluke.nativegpui}.${example//_/-}"
+bundle_id="${IOS_BUNDLE_ID_PREFIX:-dev.sluke.pelage}.${example//_/-}"
 
 bundle_args=("$example" --sim --release)
 [[ -n ${SMOKE_BINARY:-} ]] && bundle_args+=(--binary "$SMOKE_BINARY")

@@ -5,7 +5,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
 target=${CARGO_TARGET_DIR:-target}
-rlib=$target/release/libnative_gpui.rlib
+rlib=$target/release/libpelage.rlib
 if ! built=$(cargo build --release --lib --message-format=json 2>/dev/null); then
   echo "surface: cargo build --release --lib failed; surface state unknown" >&2
   exit 1
@@ -25,7 +25,7 @@ trap 'rm -rf "$out"' EXIT
 
 check() {
   rustc --edition 2021 --emit=metadata \
-    --extern "native_gpui=$rlib" "${search[@]}" \
+    --extern "pelage=$rlib" "${search[@]}" \
     --out-dir "$out" "scripts/surface/$1.rs" 2>&1
 }
 

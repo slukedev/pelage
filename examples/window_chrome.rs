@@ -8,16 +8,6 @@ use gpui::{
     App, Bounds, Context, MouseButton, Pixels, Render, Size, Window, WindowBounds, div, point,
     prelude::*, px, rgb, size,
 };
-use native_gpui::sidebar::{NativeSidebar, SidebarOptions, sidebar_item};
-use native_gpui::window_chrome::{
-    Cursor, ToolbarItem, ToolbarSegment, ToolbarSelection, ToolbarStyle, WindowLevel, chrome_host,
-    corner_radius, corner_radius_readback, current_cursor_description, cursor_region, native_rect,
-    native_screen_rect, native_window_rect, restore_window_flags, set_corner_radius, set_toolbar,
-    set_toolbar_search_active, set_window_flags, supports_corner_radius, system_corner_radius,
-    titlebar_band, toolbar_description, toolbar_item_view, traffic_light_inset, window_flags,
-    window_level,
-};
-use native_gpui::{MenuEntry, native_root, tokens, window_options};
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
 use objc2_app_kit::{
@@ -28,6 +18,16 @@ use objc2_app_kit::{
 use objc2_foundation::{
     MainThreadMarker, NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSString, NSTimer,
 };
+use pelage::sidebar::{NativeSidebar, SidebarOptions, sidebar_item};
+use pelage::window_chrome::{
+    Cursor, ToolbarItem, ToolbarSegment, ToolbarSelection, ToolbarStyle, WindowLevel, chrome_host,
+    corner_radius, corner_radius_readback, current_cursor_description, cursor_region, native_rect,
+    native_screen_rect, native_window_rect, restore_window_flags, set_corner_radius, set_toolbar,
+    set_toolbar_search_active, set_window_flags, supports_corner_radius, system_corner_radius,
+    titlebar_band, toolbar_description, toolbar_item_view, traffic_light_inset, window_flags,
+    window_level,
+};
+use pelage::{MenuEntry, native_root, tokens, window_options};
 
 fn dir() -> std::path::PathBuf {
     std::env::var_os("WCHROME_DIR")

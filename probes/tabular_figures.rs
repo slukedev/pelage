@@ -9,8 +9,8 @@ use gpui::{
     App, AsyncApp, Bounds, Context, Font, FontFeatures, FontWeight, Pixels, Render, SharedString,
     TextRun, Window, WindowBounds, div, point, prelude::*, px, size,
 };
-use native_gpui::tokens::{system_font, system_font_tabular};
-use native_gpui::window_options;
+use pelage::tokens::{system_font, system_font_tabular};
+use pelage::window_options;
 
 const REPEATS: usize = 10;
 const SIZE: Pixels = px(14.);

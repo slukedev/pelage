@@ -2,11 +2,11 @@ use gpui::{
     App, Bounds, Context, Hsla, Render, Window, WindowBounds, div, hsla, point, prelude::*, px,
     rgb, size,
 };
-use native_gpui::{
+use objc2_foundation::{NSDate, NSISO8601DateFormatter, NSTimeZone};
+use pelage::{
     ColorWellStyle, DateElements, DatePickerStyle, native_color_well, native_date_picker,
     native_path_control, native_root, native_stepper, window_options,
 };
-use objc2_foundation::{NSDate, NSISO8601DateFormatter, NSTimeZone};
 
 const START: f64 = 1_788_091_200.;
 

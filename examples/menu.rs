@@ -1,7 +1,7 @@
 use gpui::{
     App, Bounds, Context, Hsla, Render, Window, WindowBounds, div, point, prelude::*, px, rgb, size,
 };
-use native_gpui::{
+use pelage::{
     MenuEntry, MenuOrigin, native_context_menu, native_popup, native_root, window_options,
 };
 

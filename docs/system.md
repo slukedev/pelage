@@ -1,14 +1,14 @@
 # App services
 
-`native_gpui::system` is one API for what an app needs from the system around it:
+`pelage::system` is one API for what an app needs from the system around it:
 notifications, the app badge, sharing, revealing a file, launch at login, keeping the display
 awake, asking for attention, secure storage, the app's folders, and who the app is and what it
 runs on. App code needs no `cfg`.
 
 ```rust
-use native_gpui::system::{self, Capability, Notification, Secret, SecureStore};
+use pelage::system::{self, Capability, Notification, Secret, SecureStore};
 
-system::configure(native_gpui::app_info!())?;             // once, at launch
+system::configure(pelage::app_info!())?;             // once, at launch
 if system::supports(Capability::Share) { /* show the Share row */ }
 let posted = system::notify(Notification::new("Backup done").body("12 notes saved."), cx);
 let saved = SecureStore::for_app().save("sync", Secret::from(token), cx);
@@ -34,9 +34,9 @@ let saved = SecureStore::for_app().save("sync", Secret::from(token), cx);
 ## Identity
 
 Call `configure(app_info!())` once at launch, before any other call here. `app_info!()` reads
-the crate's `CARGO_PKG_NAME` and `CARGO_PKG_VERSION`, overridden by `NATIVE_GPUI_APP_ID`,
-`NATIVE_GPUI_APP_NAME`, `NATIVE_GPUI_APP_VERSION` and `NATIVE_GPUI_APP_BUILD`, which
-`native-gpui-app`'s build helper sets from `NativeApp.toml` ([app.md](app.md)). Without an id
+the crate's `CARGO_PKG_NAME` and `CARGO_PKG_VERSION`, overridden by `PELAGE_APP_ID`,
+`PELAGE_APP_NAME`, `PELAGE_APP_VERSION` and `PELAGE_APP_BUILD`, which
+`pelage-app`'s build helper sets from `NativeApp.toml` ([app.md](app.md)). Without an id
 the macro makes `app.<package name>`; set a real reverse-DNS id before shipping.
 
 Without `configure`, `app_info()` asks the OS: the bundle on macOS and iOS, the package on
@@ -160,13 +160,13 @@ the two states `notify` can post in.
 - A click on a notification while the app runs brings its front window forward. A click after
   the app quit starts it again with `----AppNotificationActivated:` on its command line, and it
   opens as usual; which notification was clicked is not reported. Under MSIX this needs the
-  toast activator that `native-gpui-app` declares ([app.md](app.md)).
+  toast activator that `pelage-app` declares ([app.md](app.md)).
 - The badge is an overlay icon on the taskbar button, up to 99, then `99+`.
 - `share` answers `Cancelled` when the user dismisses the sheet only on Windows 10 2004 and
   later; before that a dismissed sheet reads as `Shared`. When Windows does not ask for the
   content within 30 seconds, or the window closes first, it answers `Unavailable`.
 - Launch at login is the `Run` key for an unpackaged app and the package's startup task under
-  MSIX (`native-gpui-app` declares one, [app.md](app.md)). One the user turned off in Task
+  MSIX (`pelage-app` declares one, [app.md](app.md)). One the user turned off in Task
   Manager reads `RequiresApproval`: only the user can turn it back on. Under MSIX, a policy that
   holds the task in the other state answers `Denied`.
 - Credential Manager holds at most 2,560 bytes per credential, so a larger secret is split
@@ -223,10 +223,10 @@ the two states `notify` can post in.
   them is withdrawn.
 - The notification's small icon is the drawable `ic_stat_notify`. The library's is a bell; an
   app replaces it with its own of that name, a white glyph on transparency.
-  `native-gpui-app` generates one from the app's icon ([app.md](app.md)).
+  `pelage-app` generates one from the app's icon ([app.md](app.md)).
 - The subtitle is the notification's sub text in its header.
 - Android does not report a dismissed share sheet, so `share` answers `Shared` once the sheet
-  shows. Shared files are copied into `cache/native-gpui-share/`, which only the library's
+  shows. Shared files are copied into `cache/pelage-share/`, which only the library's
   `FileProvider` serves, by a read grant to the app the user picks, so the app may change or
   delete its own file once shared. Copies stay an hour, for apps that read them late (a mail
   draft), and are removed by a later share or the next launch.

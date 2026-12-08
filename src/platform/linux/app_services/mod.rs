@@ -1,4 +1,4 @@
-//! `native_gpui::system` on Linux, through the session bus: xdg-desktop-portal where it has the
+//! `pelage::system` on Linux, through the session bus: xdg-desktop-portal where it has the
 //! service, the freedesktop service a desktop provides where it does not.
 //!
 //! Every D-Bus call runs on the background executor, and every task ends: method calls time out

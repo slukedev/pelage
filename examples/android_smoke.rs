@@ -15,7 +15,7 @@ use gpui::{
     Window, WindowAppearance, WindowOptions, accesskit::Role, canvas, div, prelude::FluentBuilder,
     px, rgb,
 };
-use native_gpui::{native_root, native_scroll, native_switch};
+use pelage::{native_root, native_scroll, native_switch};
 
 #[path = "android_smoke/controls.rs"]
 mod controls;
@@ -261,7 +261,7 @@ fn launch(cx: &mut App) {
     cx.activate(true);
 }
 
-native_gpui::android_main!(launch);
+pelage::android_main!(launch);
 
 fn main() {
     gpui_platform::application().run(launch);

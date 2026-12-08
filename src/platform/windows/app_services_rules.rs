@@ -1,4 +1,4 @@
-//! `native_gpui::system` on Windows: the decisions that need no Windows call, kept apart so
+//! `pelage::system` on Windows: the decisions that need no Windows call, kept apart so
 //! their tests run on any host.
 
 #![cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -13,7 +13,7 @@ use crate::core::system::{
 
 /// The group every notification is posted in. Windows replaces a notification only when both
 /// its tag and its group match, so one group keeps "same id replaces" true whatever the thread.
-pub(crate) const NOTIFICATION_GROUP: &str = "native-gpui";
+pub(crate) const NOTIFICATION_GROUP: &str = "pelage";
 
 /// The longest toast payload, in UTF-8 bytes: the Windows App SDK refuses payloads over 5 KB.
 /// UTF-8 is never shorter than UTF-16, so a payload within it fits either way.
@@ -507,7 +507,7 @@ pub(crate) fn matches_header(header: &Header, len: usize, digest: &[u8; DIGEST_L
 /// The name of the session-wide mutex that serializes writers of the credential `target`
 /// across processes, from the target's SHA-256 (a target can be longer than an object name).
 pub(crate) fn lock_name(target_digest: &[u8; DIGEST_LEN]) -> String {
-    let mut name = String::from("Local\\native-gpui.secure-store.");
+    let mut name = String::from("Local\\pelage.secure-store.");
     for byte in target_digest {
         name.push_str(&format!("{byte:02x}"));
     }
@@ -891,7 +891,7 @@ mod tests {
     #[test]
     fn lock_names_are_session_local_and_short() {
         let name = lock_name(&[0x0F; DIGEST_LEN]);
-        assert!(name.starts_with("Local\\native-gpui.secure-store."));
+        assert!(name.starts_with("Local\\pelage.secure-store."));
         assert!(name.ends_with(&"0f".repeat(DIGEST_LEN)));
         assert!(name.len() < 260);
         assert!(!name["Local\\".len()..].contains('\\'));

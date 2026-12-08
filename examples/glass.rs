@@ -2,7 +2,7 @@ use gpui::{
     App, Bounds, Context, Div, Render, SharedString, Window, WindowBounds, div, hsla, point,
     prelude::*, px, rgb, size,
 };
-use native_gpui::{Glass, glass, glass_container, native_root, window_options};
+use pelage::{Glass, glass, glass_container, native_root, window_options};
 
 const W: f32 = 940.;
 const H: f32 = 520.;

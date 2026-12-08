@@ -8,8 +8,8 @@ use std::process::ExitCode;
 
 use gpui::{Context, Render, Window, div, prelude::*, px};
 use hit_probe::{centre_in, class_of, covers, fail, find, gpui_view, hit_rows, report_due};
-use native_gpui::{glass, glass_container, native_root, native_switch};
 use objc2_foundation::NSPoint;
+use pelage::{glass, glass_container, native_root, native_switch};
 
 struct Probe {
     frames: usize,

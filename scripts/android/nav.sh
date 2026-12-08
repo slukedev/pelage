@@ -21,8 +21,8 @@ source "$here/env.sh"
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 adb=(adb -s "$serial")
-package="${ANDROID_APP_ID_PREFIX:-dev.sluke.nativegpui}.android_smoke"
-activity="$package/dev.sluke.nativegpui.NativeGpuiActivity"
+package="${ANDROID_APP_ID_PREFIX:-dev.sluke.pelage}.android_smoke"
+activity="$package/dev.sluke.pelage.PelageActivity"
 log="$out/android-nav.log"
 dump=/data/local/tmp/ng-nav.xml
 
@@ -39,7 +39,7 @@ finish() {
   "${adb[@]}" logcat -d -v threadtime >"$log" 2>/dev/null || true
   if (( status != 0 )); then
     printf 'nav: failed; the last lines from the app:\n' >&2
-    grep -E "gpui|nativegpui|smoke: nav|AndroidRuntime|DEBUG" "$log" | tail -n 80 >&2 || true
+    grep -E "gpui|pelage|smoke: nav|AndroidRuntime|DEBUG" "$log" | tail -n 80 >&2 || true
   fi
   "${adb[@]}" shell wm size reset >/dev/null 2>&1 || true
   "${adb[@]}" shell wm density reset >/dev/null 2>&1 || true
@@ -175,8 +175,8 @@ tap_label() {
 "${adb[@]}" shell cmd uimode night no >/dev/null
 "${adb[@]}" logcat -c
 # The library's touch routing lines, for diagnosing a stream that went the wrong way.
-"${adb[@]}" shell setprop log.tag.nativegpui DEBUG >/dev/null 2>&1 || true
-"${adb[@]}" logcat -v brief -s gpui:I nativegpui:D ImeTracker:I >"$applog" 2>/dev/null &
+"${adb[@]}" shell setprop log.tag.pelage DEBUG >/dev/null 2>&1 || true
+"${adb[@]}" logcat -v brief -s gpui:I pelage:D ImeTracker:I >"$applog" 2>/dev/null &
 logger=$!
 "${adb[@]}" shell am start -W -S -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
   -n "$activity" --es NG_SMOKE_PAGE nav >/dev/null

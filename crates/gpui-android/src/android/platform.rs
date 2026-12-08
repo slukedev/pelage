@@ -506,7 +506,7 @@ impl Platform for AndroidPlatform {
         Some(Rc::new(AndroidGestures))
     }
 
-    /// Menus become hardware keyboard shortcuts in the NativeGPUI realizer.
+    /// Menus become hardware keyboard shortcuts in the Pelage realizer.
     fn set_menus(&self, _menus: Vec<Menu>, _keymap: &Keymap) {}
 
     fn set_dock_menu(&self, _menu: Vec<MenuItem>, _keymap: &Keymap) {}

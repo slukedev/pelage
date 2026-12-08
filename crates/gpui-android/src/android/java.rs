@@ -1,4 +1,4 @@
-//! Calls from Rust into Kotlin. Every callee is a `@Keep` method on `NativeGpuiActivity`,
+//! Calls from Rust into Kotlin. Every callee is a `@Keep` method on `PelageActivity`,
 //! resolved once to a `JMethodID` when the activity registers and called only on the UI thread.
 //! A Java exception is described, cleared and logged; it never stays pending into the next call.
 

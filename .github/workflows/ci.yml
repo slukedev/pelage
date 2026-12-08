@@ -68,8 +68,8 @@ jobs:
       # The device target compiles; nothing is signed or run for it here.
       - run: cargo build --locked --release --target aarch64-apple-ios --lib
       # The vendored gpui crates are checked upstream; ours and gpui_ios are gated here.
-      - run: cargo clippy --locked --release --target aarch64-apple-ios-sim --all-targets -p native-gpui -p gpui_ios -- -D warnings
-      - run: cargo doc --locked --no-deps --target aarch64-apple-ios-sim -p native-gpui -p gpui_ios
+      - run: cargo clippy --locked --release --target aarch64-apple-ios-sim --all-targets -p pelage -p gpui_ios -- -D warnings
+      - run: cargo doc --locked --no-deps --target aarch64-apple-ios-sim -p pelage -p gpui_ios
         env:
           RUSTDOCFLAGS: -D warnings
 
@@ -135,10 +135,10 @@ jobs:
           key: ${{ runner.os }}
           save-if: ${{ github.event_name == 'push' }}
       # The vendored gpui crates are checked upstream; ours and the WinUI bindings are gated here.
-      - run: cargo build --locked --release --examples -p native-gpui -p native-gpui-winui
-      - run: cargo test --locked --release --lib -p native-gpui -p native-gpui-winui
-      - run: cargo clippy --locked --release --all-targets -p native-gpui -p native-gpui-winui -- -D warnings
-      - run: cargo doc --locked --no-deps -p native-gpui -p native-gpui-winui
+      - run: cargo build --locked --release --examples -p pelage -p pelage-winui
+      - run: cargo test --locked --release --lib -p pelage -p pelage-winui
+      - run: cargo clippy --locked --release --all-targets -p pelage -p pelage-winui -- -D warnings
+      - run: cargo doc --locked --no-deps -p pelage -p pelage-winui
         env:
           RUSTDOCFLAGS: -D warnings
 
@@ -252,9 +252,9 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --release --all-targets -- -D warnings
       - run: cargo test --locked --release --lib
-      - run: cargo test --locked -p native-gpui-app
-      - run: cargo clippy --locked -p native-gpui-app --all-targets -- -D warnings
-      - run: cargo doc --locked --no-deps -p native-gpui -p native-gpui-app
+      - run: cargo test --locked -p pelage-app
+      - run: cargo clippy --locked -p pelage-app --all-targets -- -D warnings
+      - run: cargo doc --locked --no-deps -p pelage -p pelage-app
         env:
           RUSTDOCFLAGS: -D warnings
       - run: cargo build --locked --release --examples
@@ -307,10 +307,10 @@ jobs:
       - name: Clippy for Android
         run: |
           for target in aarch64-linux-android x86_64-linux-android; do
-            cargo clippy --locked --release --target "$target" -p native-gpui -p gpui_android \
+            cargo clippy --locked --release --target "$target" -p pelage -p gpui_android \
               --lib --tests --example "$SMOKE_EXAMPLE" --example gallery -- -D warnings
           done
-      - run: cargo doc --locked --no-deps --target x86_64-linux-android -p native-gpui -p gpui_android
+      - run: cargo doc --locked --no-deps --target x86_64-linux-android -p pelage -p gpui_android
         env:
           RUSTDOCFLAGS: -D warnings
       - run: cargo test --locked --release -p gpui_android
@@ -320,7 +320,7 @@ jobs:
           cache-read-only: false
       - name: Library lint, unit tests and release build
         working-directory: android
-        run: ./gradlew --no-daemon :nativegpui:lint :nativegpui:testDebugUnitTest :nativegpui:assembleRelease
+        run: ./gradlew --no-daemon :pelage:lint :pelage:testDebugUnitTest :pelage:assembleRelease
       - name: Build the smoke APK
         id: apk
         run: |

@@ -1,6 +1,6 @@
 # Architecture
 
-NativeGPUI lets one GPUI app look and behave like it belongs on macOS, iOS, Windows, Linux and Android. GPUI owns layout, state and rendering of app content. Each platform owns the pixels and behavior of its controls wherever that platform allows it.
+Pelage lets one GPUI app look and behave like it belongs on macOS, iOS, Windows, Linux and Android. GPUI owns layout, state and rendering of app content. Each platform owns the pixels and behavior of its controls wherever that platform allows it.
 
 ## ADR-001: Shared core, per-platform realizers
 
@@ -95,7 +95,7 @@ A fourth realizer in `src/platform/ios`, hosting UIKit views over the GPUI view 
 
 ### Decision
 
-A fifth realizer in `src/platform/android`, hosting Material 3 Expressive Compose controls over GPUI's surface, on a new GPUI platform crate, `crates/gpui-android`, and a Kotlin library, `android/nativegpui`. The vendored `crates/gpui-platform` returns it on Android. Phones, foldables and tablets; minSdk 31, targetSdk 36, compileSdk 37.2.
+A fifth realizer in `src/platform/android`, hosting Material 3 Expressive Compose controls over GPUI's surface, on a new GPUI platform crate, `crates/gpui-android`, and a Kotlin library, `android/pelage`. The vendored `crates/gpui-platform` returns it on Android. Phones, foldables and tablets; minSdk 31, targetSdk 36, compileSdk 37.2.
 
 One `ComponentActivity` holds GPUI's `SurfaceView` and a single `ComposeView` above it. That one composition draws every hosted control at the frame GPUI laid it out. Rust sends a frame's changes as one batch through one JNI call, and Kotlin sends control events back the same way. GPUI's frame runs inside Compose's frame clock (`withFrameNanos`). GPUI lays out and paints on the UI thread and hands a copy of the scene to the window's render thread, which acquires, encodes and presents, at most one frame drawing and one waiting, the newest winning; the UI thread never blocks on the GPU, so input is handled within a frame however slow presenting is. A frame's control batch is applied on the vsync after its pixels are drawn, so controls follow the content around them.
 
@@ -127,7 +127,7 @@ One `ComponentActivity` holds GPUI's `SurfaceView` and a single `ComposeView` ab
 ### Consequences
 
 - Apps call the same builders; `native_switch(..)` is Material 3 Expressive's `Switch` on Android.
-- Apps patch `gpui_platform` as on iOS and add one line, `native_gpui::android_main!(launch);`, which expands to nothing elsewhere. They package with the Gradle project in `android/` or their own, using the `nativegpui` library. See [docs/android.md](docs/android.md).
+- Apps patch `gpui_platform` as on iOS and add one line, `pelage::android_main!(launch);`, which expands to nothing elsewhere. They package with the Gradle project in `android/` or their own, using the `pelage` library. See [docs/android.md](docs/android.md).
 - `crates/gpui-android` joins the crates that move to a new zed rev together.
 - The Kotlin library is part of the framework: a Gradle wrapper, AGP, Kotlin and a pinned Compose BOM (material3 1.5.0). The batch and event formats carry a protocol version, and golden files shared by the Rust and Kotlin tests keep both sides in step.
 - Material 3 Expressive APIs that material3 1.5.0 marks experimental are opted into per file inside the library. App code never sees the opt-in.
@@ -151,7 +151,7 @@ One `ComponentActivity` holds GPUI's `SurfaceView` and a single `ComposeView` ab
 
 Two parts, apart from the controls.
 
-`native_gpui::system`, a facade like `dialogs`, over a pure core in `src/core/system` and one `app_services` module per platform. The core validates every input and owns every decision that needs no OS: id and text rules, the folder layout, badge clamping, share requests that parse links and resolve paths. It is crate-private; only what `native_gpui::system` re-exports is public. The platform module makes the OS calls. Every call that can block returns a `Task` that settles on the background executor or through the OS's own callback. `supports(Capability)` answers, without I/O, what the platform cannot do at all, and those calls answer `SystemError::Unsupported`.
+`pelage::system`, a facade like `dialogs`, over a pure core in `src/core/system` and one `app_services` module per platform. The core validates every input and owns every decision that needs no OS: id and text rules, the folder layout, badge clamping, share requests that parse links and resolve paths. It is crate-private; only what `pelage::system` re-exports is public. The platform module makes the OS calls. Every call that can block returns a `Task` that settles on the background executor or through the OS's own callback. `supports(Capability)` answers, without I/O, what the platform cannot do at all, and those calls answer `SystemError::Unsupported`.
 
 | Concern | macOS | iOS | Windows | Linux | Android |
 |---|---|---|---|---|---|
@@ -159,7 +159,7 @@ Two parts, apart from the controls.
 | Launch at login | `SMAppService` | none | `Run` key or MSIX `StartupTask` | autostart entry or Background portal | none |
 | Secure storage | Keychain | Keychain | Credential Manager | Secret Service, encrypted session | Keystore AES-GCM |
 
-`crates/native-gpui-app`, a workspace crate with no GPUI dependency. It reads and validates `NativeApp.toml` and writes every platform's icons and packaging files deterministically, from `build.rs` or as a command. Its build helper sets the `NATIVE_GPUI_APP_*` variables that `app_info!()` reads, so the running app and its packages agree on who it is. [docs/system.md](docs/system.md) and [docs/app.md](docs/app.md) have the details.
+`crates/pelage-app`, a workspace crate with no GPUI dependency. It reads and validates `NativeApp.toml` and writes every platform's icons and packaging files deterministically, from `build.rs` or as a command. Its build helper sets the `PELAGE_APP_*` variables that `app_info!()` reads, so the running app and its packages agree on who it is. [docs/system.md](docs/system.md) and [docs/app.md](docs/app.md) have the details.
 
 ### Options considered
 
@@ -174,7 +174,7 @@ Two parts, apart from the controls.
 - Each platform's pure decisions sit in their own files, compiled with `cfg(test)` on every host, so `cargo test --lib` on Linux covers the macOS, iOS, Windows and Android mappings.
 - macOS notifications and login items need an app bundle; Windows notifications need the Windows App Runtime; the Linux services need a session bus. Each answers `Unavailable` without them.
 - The Android library declares `POST_NOTIFICATIONS`, a `FileProvider` for shared files and a default notification icon, which apps can remove or replace.
-- `native-gpui-app` is tested and linted in CI on Linux; its golden files change with any change to a generated format.
+- `pelage-app` is tested and linted in CI on Linux; its golden files change with any change to a generated format.
 
 ## Layout
 
@@ -206,7 +206,7 @@ src/
     mod.rs            the realizer contract
     interim.rs        GPUI's prompt, where WinUI cannot show an alert
     shell_dialogs.rs  GPUI's own file panels (macOS, Windows)
-    */app_services    native_gpui::system per platform; their pure rules (macos/app_services/rules.rs,
+    */app_services    pelage::system per platform; their pure rules (macos/app_services/rules.rs,
                       ios/app_services_rules.rs, windows/app_services_rules.rs,
                       android/app_services_plan.rs) are tested on any host
     macos/            AppKitSurface, NativeHost = Host<AppKitSurface>, controls/, chrome/, materials/,
@@ -226,7 +226,7 @@ src/
                       semantics mirror), dialogs and picks (SAF answers), scroll;
                       rules.rs, batch.rs and the controls' props are pure, tested on any host;
                       see docs/android.md
-crates/native-gpui-app  NativeApp.toml: validation, icons (.icns, .ico, PNG sets), Info.plist, MSIX and
+crates/pelage-app  NativeApp.toml: validation, icons (.icns, .ico, PNG sets), Info.plist, MSIX and
                       application manifests, .res, desktop entry, AppStream, Android resources; the
                       build.rs helper; no GPUI dependency
 crates/winui          WinUI 3 bindings, the island host and the Windows App SDK bootstrap
@@ -239,7 +239,7 @@ crates/gpui-android  GPUI's Android platform: JNI entry, ALooper dispatcher, Sur
                       fonts; hooks for the realizer
 crates/gpui-platform  vendored zed gpui_platform with iOS and Android branches
 crates/gpui-windows   vendored zed gpui_windows + patches (island z-order, message filter)
-android/              the Gradle project: nativegpui (the Kotlin library: NativeGpuiActivity, the
+android/              the Gradle project: pelage (the Kotlin library: PelageActivity, the
                       ComposeView control layer, Material 3 Expressive composables, navigation/,
                       menus/, dialogs/, links/, the InputConnection, theme feed, services/:
                       notifications, share sheet and FileProvider, Keystore secure store)
@@ -320,7 +320,7 @@ are GPUI-drawn except on iOS and Android and hold native controls, each named by
 - A `Secret` is zeroized on drop, prints as redacted and has no `Display`. Secrets live in the Keychain (this device only, after first unlock, never synced; an unsigned macOS build falls back to the login keychain, which stays on the Mac), Credential Manager (local machine), the Secret Service over an encrypted session (plain sessions are refused), or files encrypted with AES-256-GCM under an Android Keystore key in `no_backup/`, named by a hash of service and account.
 - Shared and revealed paths are canonicalized off the UI thread, and must be regular files to share; the resolved path is what reaches the OS. On Android shared files are staged in one cache folder, the only one the library's non-exported `FileProvider` serves, by a read grant.
 - A Linux autostart entry quotes and escapes the executable's path for `Exec`; the Background portal gets an argument list, never a shell string. Nothing shells out.
-- `native-gpui-app` escapes every value for its format (XML, plist, desktop entry, `.rc`, Java properties), reads icons only inside the manifest's folder after resolving symlinks, checks PNG and SVG limits before decoding, and writes only inside the output folder, refusing a directory there that links elsewhere.
+- `pelage-app` escapes every value for its format (XML, plist, desktop entry, `.rc`, Java properties), reads icons only inside the manifest's folder after resolving symlinks, checks PNG and SVG limits before decoding, and writes only inside the output folder, refusing a directory there that links elsewhere.
 - CI runs `cargo deny` (advisories and licenses) on every push.
 
 ## Deployment (Windows)

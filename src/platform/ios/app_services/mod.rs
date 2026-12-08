@@ -1,4 +1,4 @@
-//! `native_gpui::system` on iOS: notifications and the badge through
+//! `pelage::system` on iOS: notifications and the badge through
 //! `UNUserNotificationCenter`, the share sheet, keep awake through the idle timer, and the
 //! Keychain. Revealing files and launching at login have no iOS counterpart; asking for
 //! attention is a no-op, as on every phone.

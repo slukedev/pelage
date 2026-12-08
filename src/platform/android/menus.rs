@@ -46,7 +46,7 @@ thread_local! {
 }
 
 fn node_key() -> u64 {
-    hash_of("native-gpui.android.key-commands")
+    hash_of("pelage.android.key-commands")
 }
 
 fn changed(edit: impl FnOnce(&mut Vec<Menu>)) {

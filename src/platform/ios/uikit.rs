@@ -18,7 +18,7 @@ pub(crate) fn guard<R>(run: impl FnOnce() -> R) -> R {
     match catch_unwind(AssertUnwindSafe(run)) {
         Ok(value) => value,
         Err(_) => {
-            eprintln!("native-gpui: panic in a UIKit callback; aborting");
+            eprintln!("pelage: panic in a UIKit callback; aborting");
             std::process::abort()
         }
     }

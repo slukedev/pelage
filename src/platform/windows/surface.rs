@@ -355,7 +355,7 @@ impl Shared {
     fn close_islands(&self) {
         let islands: Vec<_> = match self.islands.try_borrow_mut() {
             Ok(mut islands) => islands.drain().map(|(_, island)| island).collect(),
-            Err(_) => return log::warn!("native-gpui: islands busy at teardown"),
+            Err(_) => return log::warn!("pelage: islands busy at teardown"),
         };
         for island in islands {
             if let Some(island) = island

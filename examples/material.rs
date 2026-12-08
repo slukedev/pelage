@@ -2,7 +2,7 @@ use gpui::{
     App, Bounds, Context, Render, Window, WindowBounds, WindowOptions, div, point, prelude::*, px,
     rgb, rgba, size,
 };
-use native_gpui::{Material, RawMaterial, material, native_root, window_options};
+use pelage::{Material, RawMaterial, material, native_root, window_options};
 
 const WIN_X: f32 = 120.;
 const WIN_Y: f32 = 160.;

@@ -1,6 +1,6 @@
 # gpui_android
 
-GPUI's platform for Android phones, foldables and tablets, written for NativeGPUI and modeled on
+GPUI's platform for Android phones, foldables and tablets, written for Pelage and modeled on
 `crates/gpui-ios`. Rendering and text come from zed's `gpui_wgpu` at the same revision as every
 other GPUI crate here (`90d8514059561f0e44af0a32e84e1c329cef3232`). Apps get it through
 `gpui_platform::application()`: the vendored `crates/gpui-platform` returns `AndroidPlatform` on
@@ -9,8 +9,8 @@ Android. Licensed under Apache-2.0 (`LICENSE-APACHE`). minSdk 31.
 ## Lifecycle
 
 Android owns the process and the UI thread's loop. The app's library is loaded by
-`NativeGpuiActivity` (the Kotlin library in `android/nativegpui`), and its `JNI_OnLoad`, written
-by `native_gpui::android_main!(launch)`, calls [`on_load`], which registers
+`PelageActivity` (the Kotlin library in `android/pelage`), and its `JNI_OnLoad`, written
+by `pelage::android_main!(launch)`, calls [`on_load`], which registers
 `NativeBridge`'s native methods with `RegisterNatives`. The first activity's `nativeStart` builds
 the app with `Application::run_embedded`; `Platform::run` returns at once and GPUI's launch
 callback runs when that activity's surface exists and the system's primary font family is

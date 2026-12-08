@@ -12,7 +12,7 @@ use objc2::rc::Retained;
 use objc2_app_kit::{NSSwitch, NSView};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use native_gpui::{native_root, native_switch, tokens, window_options};
+use pelage::{native_root, native_switch, tokens, window_options};
 
 const FRAMES: u32 = 75;
 // Handlers are dispatched on a later turn, never inline, so a read cannot be adjacent to its click.

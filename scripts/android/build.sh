@@ -8,7 +8,7 @@
 #
 # Each ABI's library is built with cargo-ndk, checked for 16 KB page alignment and copied into
 # android/sample/build/rust/<abi>/, then Gradle packages the sample app around it as
-# <prefix>.<example> (prefix: $ANDROID_APP_ID_PREFIX, default dev.sluke.nativegpui). Without
+# <prefix>.<example> (prefix: $ANDROID_APP_ID_PREFIX, default dev.sluke.pelage). Without
 # --abi both device (arm64-v8a) and emulator (x86_64) libraries are built.
 #
 # Cargo builds an example as an executable. Linking it with -shared and a version script that

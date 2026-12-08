@@ -6,10 +6,10 @@ plugins {
 // lib<example>.so into build/rust/<abi>/ and passes -PngExample=<example>.
 val ngExample = providers.gradleProperty("ngExample").orElse("android_smoke").get()
 require(Regex("[a-z0-9_]{1,64}").matches(ngExample)) { "ngExample must be an example's name" }
-val appIdPrefix = providers.environmentVariable("ANDROID_APP_ID_PREFIX").orElse("dev.sluke.nativegpui").get()
+val appIdPrefix = providers.environmentVariable("ANDROID_APP_ID_PREFIX").orElse("dev.sluke.pelage").get()
 
 android {
-    namespace = "dev.sluke.nativegpui.sample"
+    namespace = "dev.sluke.pelage.sample"
     compileSdk {
         version = release(37) { minorApiLevel = 2 }
     }
@@ -47,5 +47,5 @@ android {
 kotlin { jvmToolchain(21) }
 
 dependencies {
-    implementation(project(":nativegpui"))
+    implementation(project(":pelage"))
 }

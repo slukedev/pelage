@@ -1,7 +1,7 @@
 use gpui::{
     App, Bounds, Context, Div, Render, Window, WindowBounds, div, point, prelude::*, px, rgb, size,
 };
-use native_gpui::{GlassRecipe, custom_glass, glass, native_root, window_options};
+use pelage::{GlassRecipe, custom_glass, glass, native_root, window_options};
 
 const STRIPE: f32 = 8.;
 const PITCH: f32 = 160.;

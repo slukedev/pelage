@@ -1,4 +1,4 @@
-//! `native_gpui::system` on iOS: the decisions that need no UIKit, kept apart so their tests run
+//! `pelage::system` on iOS: the decisions that need no UIKit, kept apart so their tests run
 //! on any host. What iOS shares with macOS is in `platform::apple::app_services::rules`.
 
 #![cfg_attr(not(target_os = "ios"), allow(dead_code))]

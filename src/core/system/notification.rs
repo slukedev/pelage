@@ -120,7 +120,7 @@ pub fn generate_notification_id() -> NotificationId {
 /// A notification to post with [`notify`](crate::system::notify):
 ///
 /// ```
-/// # use native_gpui::system::Notification;
+/// # use pelage::system::Notification;
 /// let done = Notification::new("Export finished")
 ///     .body("notes.pdf is in Downloads")
 ///     .thread("exports");

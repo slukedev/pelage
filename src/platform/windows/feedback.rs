@@ -63,7 +63,7 @@ pub(crate) fn present_alert(
     let slots = DialogSlots::of(&roles);
     if slots.left_out > 0 {
         log::warn!(
-            "native-gpui: ContentDialog shows three buttons; {} of {:?}'s are left out",
+            "pelage: ContentDialog shows three buttons; {} of {:?}'s are left out",
             slots.left_out,
             alert.title
         );
@@ -212,7 +212,7 @@ impl Drop for Open {
 /// GPUI's prompt in place of the dialog; the gallery smoke fails on this line.
 fn prompt(alert: Alert, window: &mut Window, cx: &mut App) -> Task<Option<usize>> {
     log::warn!(
-        "native-gpui: {:?} is GPUI's prompt, not a ContentDialog",
+        "pelage: {:?} is GPUI's prompt, not a ContentDialog",
         alert.title
     );
     interim::present_alert(alert, window, cx)
@@ -445,7 +445,7 @@ impl NativeElement for ToastBar {
                                     AutomationNotificationKind::Other,
                                     AutomationNotificationProcessing::ImportantMostRecent,
                                     &title,
-                                    "NativeGpuiToast",
+                                    "PelageToast",
                                 )
                             });
                         report("toast.announce", raised);

@@ -7,9 +7,6 @@ use gpui::{
     App, Bounds, Context, Modifiers, Render, Window, WindowBounds, div, point, prelude::*, px, rgb,
     size,
 };
-use native_gpui::{
-    MenuEntry, MenuOrigin, MenuView, native_context_menu, native_popup, native_root, window_options,
-};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{MainThreadOnly, sel};
@@ -21,6 +18,9 @@ use objc2_app_kit::{
 use objc2_foundation::{
     MainThreadMarker, NSObject, NSPoint, NSProcessInfo, NSRect, NSRunLoop, NSRunLoopCommonModes,
     NSSize, NSString, NSTimer,
+};
+use pelage::{
+    MenuEntry, MenuOrigin, MenuView, native_context_menu, native_popup, native_root, window_options,
 };
 
 const SYMBOLS: &[&str] = &[

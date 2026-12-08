@@ -1,6 +1,6 @@
 # Linux
 
-Linux has no way to embed GTK 4 widgets in another toolkit's window, so NativeGPUI draws every
+Linux has no way to embed GTK 4 widgets in another toolkit's window, so Pelage draws every
 control with GPUI to libadwaita 1.9's spec (GNOME 50), with Breeze 6.8's deltas on KDE, and
 reaches the desktop through xdg-desktop-portal. Values and sources are in
 `src/platform/linux/tokens/`.
@@ -9,9 +9,9 @@ reaches the desktop through xdg-desktop-portal. Values and sources are in
 
 ```rust
 gpui_platform::application().run(|cx| {
-    native_gpui::tokens::init(cx);     // theme feed: portal settings into `Theme`
-    native_gpui::install_menus(cx);    // primary menu, Ctrl+Q, Ctrl+W, F9
-    cx.open_window(native_gpui::window_options(), |window, cx| { /* ... */ });
+    pelage::tokens::init(cx);     // theme feed: portal settings into `Theme`
+    pelage::install_menus(cx);    // primary menu, Ctrl+Q, Ctrl+W, F9
+    cx.open_window(pelage::window_options(), |window, cx| { /* ... */ });
 });
 ```
 
@@ -19,7 +19,7 @@ Wrap the window's content in `native_root(..)`. It draws the decorations, the he
 (`.title`, `.subtitle`, `.header_start`, `.header_end`, Linux only), the sidebar, sets the
 system font and handles Tab, Shift+Tab and Return for the default button.
 
-`native-gpui` depends on `gpui_linux` with `x11` and `wayland`, so an app gets both windowing
+`pelage` depends on `gpui_linux` with `x11` and `wayland`, so an app gets both windowing
 backends without naming them.
 
 ## What is native
@@ -31,7 +31,7 @@ backends without naming them.
 | Window | Client-side decorations with an Adwaita header bar on GNOME (`button-layout` decides the controls); server-side on KDE |
 | Menus | One primary menu at the header bar's end; About last; chords bound with Ctrl for ⌘; Show Sidebar (F9) in a window with a sidebar |
 | Sidebar | `AdwNavigationSplitView`-style pane: neutral selection, sections, badges, disclosure, drag to resize, overlay below 400 px |
-| Dialogs | `native_gpui::dialogs`: FileChooser, OpenURI (`http`, `https`, `mailto` only), Screenshot `PickColor` |
+| Dialogs | `pelage::dialogs`: FileChooser, OpenURI (`http`, `https`, `mailto` only), Screenshot `PickColor` |
 | Alerts | `AdwAlertDialog`: a floating sheet over the dimmed window, 300 to 372 px wide (600 when the window is 360 px tall or less), responses side by side or stacked when they do not fit. Cancel reads first and the default response last, as suggested; destructive responses are red. Focus starts on the default response and stays in the dialog; Escape answers Cancel, arrows and Tab move between responses |
 | Toasts | `AdwToast` in an `AdwToastOverlay`: a 46 px pill 24 px above the bottom, at least 426 px wide with a button, always with Dismiss. The shared queue times it and pauses while hovered |
 | Forms | `AdwPreferencesPage` of `AdwPreferencesGroup` boxed lists in an `AdwClamp` (600, easing from 400): action, switch, combo (popover with a check), entry and password entry (floating title), expander (revealer and turning arrow) and button rows. Rows are 50 px plus `list > row` padding, separated by `card_shade`; Up and Down move between a list's rows, Space and Enter activate |
@@ -73,7 +73,7 @@ spinner ask for frames only while on screen.
 
 ## App services
 
-`native_gpui::system` reaches the desktop over the session bus. Notifications go through the
+`pelage::system` reaches the desktop over the session bus. Notifications go through the
 Notification portal or a notification server; there is no permission to ask for, so the answer
 is `Granted` whenever one answers, and the subtitle becomes the body's first line. `share` is
 `Unsupported`. The badge is a Unity `LauncherEntry` signal that the dock may show or not.

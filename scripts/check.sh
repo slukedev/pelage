@@ -9,7 +9,7 @@
 #            With the Android rustup targets and ANDROID_NDK_HOME, also clippy for Android; with
 #            the SDK and a JDK too, the Kotlin library's unit tests and lint.
 #   Windows: clippy (run from Git Bash). The WinUI smoke runs in CI, where the runtime is installed.
-#   Linux and Windows: also the packaging crate (crates/native-gpui-app): its tests and clippy.
+#   Linux and Windows: also the packaging crate (crates/pelage-app): its tests and clippy.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
@@ -46,7 +46,7 @@ formatting() {
 
 own_docs() {
   touch src/lib.rs
-  RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p native-gpui -p native-gpui-app 2>&1 |
+  RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p pelage -p pelage-app 2>&1 |
     grep -vE '^\s*(Documenting|Finished|Generated|Compiling|Checking)|future version of Rust|future-incompat'
   return "${PIPESTATUS[0]}"
 }
@@ -110,7 +110,7 @@ ios() {
   step 'iOS simulator examples build' cargo build --release --target aarch64-apple-ios-sim --examples
   step 'iOS device library builds'    cargo build --release --target aarch64-apple-ios --lib
   step 'iOS clippy'                   cargo clippy --release --target aarch64-apple-ios-sim \
-                                        --all-targets -p native-gpui -p gpui_ios -- -D warnings
+                                        --all-targets -p pelage -p gpui_ios -- -D warnings
 }
 
 android_targets=(aarch64-linux-android x86_64-linux-android)
@@ -137,7 +137,7 @@ has_jdk() {
 
 kotlin_checks() {
   (cd android && ANDROID_HOME=$1 ANDROID_SDK_ROOT=$1 ./gradlew --no-daemon --quiet \
-    :nativegpui:testDebugUnitTest :nativegpui:lint)
+    :pelage:testDebugUnitTest :pelage:lint)
 }
 
 android() {
@@ -148,7 +148,7 @@ android() {
     return
   fi
   step 'Android clippy'               cargo clippy --locked --release --target aarch64-linux-android \
-                                        -p native-gpui -p gpui_android --lib --tests \
+                                        -p pelage -p gpui_android --lib --tests \
                                         --example android_smoke -- -D warnings
   local sdk
   if ! sdk=$(android_sdk) || ! has_jdk; then
@@ -163,8 +163,8 @@ portable() {
   step 'formatting'                   formatting
   step 'clippy'                       cargo clippy --release --all-targets -- -D warnings
   step 'unit tests'                   cargo test --release --lib
-  step 'packaging tests'              cargo test -p native-gpui-app
-  step 'packaging clippy'             cargo clippy -p native-gpui-app --all-targets -- -D warnings
+  step 'packaging tests'              cargo test -p pelage-app
+  step 'packaging clippy'             cargo clippy -p pelage-app --all-targets -- -D warnings
   step 'docs resolve'                 own_docs
   step 'no warnings in src/, examples/ or probes/' own_warnings
 }

@@ -9,8 +9,7 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
 }
 
 fn golden_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("android/nativegpui/src/test/resources/batch-golden")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("android/pelage/src/test/resources/batch-golden")
 }
 
 fn writing_goldens() -> bool {
@@ -388,7 +387,7 @@ const END_MARKER: &str = "// END GENERATED";
 #[test]
 fn kotlin_tables_in_batch_kt_are_current() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("android/nativegpui/src/main/kotlin/dev/sluke/nativegpui/bridge/Batch.kt");
+        .join("android/pelage/src/main/kotlin/dev/sluke/pelage/bridge/Batch.kt");
     let source = std::fs::read_to_string(&path)
         .unwrap()
         .replace("\r\n", "\n");

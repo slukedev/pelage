@@ -7,11 +7,9 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, WindowOptions, canvas, div,
     prelude::FluentBuilder, px,
 };
-use native_gpui::core::sidebar::SidebarMetrics;
-use native_gpui::tokens::{SystemColor, system_color};
-use native_gpui::{
-    Alert, AlertRole, Haptic, Toast, haptic, native_root, present_alert, show_toast,
-};
+use pelage::core::sidebar::SidebarMetrics;
+use pelage::tokens::{SystemColor, system_color};
+use pelage::{Alert, AlertRole, Haptic, Toast, haptic, native_root, present_alert, show_toast};
 
 use super::steps;
 

@@ -1,4 +1,4 @@
-//! One `NativeGpuiActivity` as Rust sees it: its Kotlin callbacks, its latest configuration and
+//! One `PelageActivity` as Rust sees it: its Kotlin callbacks, its latest configuration and
 //! its `SurfaceView`'s native window. Kotlin addresses it by a handle from [`register`].
 
 use super::java::ActivityRef;

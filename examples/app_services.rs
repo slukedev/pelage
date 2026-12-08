@@ -15,20 +15,20 @@ use gpui::{
     App, Bounds, Context, Render, ScrollHandle, SharedString, Task, Window, WindowBounds,
     WindowOptions, div, prelude::*, px, size,
 };
-use native_gpui::core::sidebar::SidebarMetrics;
-use native_gpui::system::{
+use pelage::core::sidebar::SidebarMetrics;
+use pelage::system::{
     self, AppDirs, AppInfo, Attention, AwakeGuard, Capability, DeviceKind, LoginItemStatus,
     Notification, NotificationId, NotificationPermission, Os, Secret, SecureStore, ShareItem,
     ShareOutcome, SystemError, SystemInfo,
 };
-use native_gpui::{
+use pelage::{
     Alert, AlertRole, FormRow, FormSection, Haptic, LabelAlign, Toast, form_button_row, form_row,
     form_section, haptic, install_menus, native_form, native_label, native_root, native_scroll,
     native_stepper, present_alert, show_toast, tokens, window_options,
 };
 use zeroize::Zeroizing;
 
-const LINK: &str = "https://github.com/slukedev/NativeGPUI";
+const LINK: &str = "https://github.com/slukedev/pelage";
 const ACCOUNT: &str = "app-services-example";
 const BADGE_MAX: u32 = 99;
 const ATTENTION_DELAY: Duration = Duration::from_secs(5);
@@ -883,9 +883,9 @@ fn info_row(
     }
 }
 
-fn value_label(id: &'static str, text: &str) -> native_gpui::NativeLabel {
+fn value_label(id: &'static str, text: &str) -> pelage::NativeLabel {
     native_label(id, text)
-        .color(native_gpui::tokens::SystemColor::SecondaryLabel)
+        .color(pelage::tokens::SystemColor::SecondaryLabel)
         .align(LabelAlign::Right)
 }
 
@@ -1032,13 +1032,13 @@ fn main() {
     gpui_platform::application().run(launch);
 }
 
-native_gpui::android_main!(launch);
+pelage::android_main!(launch);
 
 fn launch(cx: &mut App) {
     // A real app's NativeApp.toml sets its id and name, and `app_info!()` alone is enough. An
     // example shares its package's, so it names itself here.
-    let mut info = native_gpui::app_info!();
-    info.id = "dev.sluke.nativegpui.app-services".into();
+    let mut info = pelage::app_info!();
+    info.id = "dev.sluke.pelage.app-services".into();
     info.name = "App Services".into();
     if let Err(error) = system::configure(info) {
         log::warn!("app_services: configure: {error}");

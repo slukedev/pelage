@@ -4,11 +4,11 @@ use gpui::{
     App, Bounds, Context, Render, SharedString, Window, WindowBounds, WindowOptions, div, point,
     prelude::*, px, rgb, size,
 };
-use native_gpui::sidebar::{
+use pelage::sidebar::{
     NativeSidebar, SidebarItem, SidebarMetrics, SidebarOptions, sidebar_group, sidebar_item,
 };
-use native_gpui::tokens::{SystemColor, system_color};
-use native_gpui::{native_root, tokens, window_options};
+use pelage::tokens::{SystemColor, system_color};
+use pelage::{native_root, tokens, window_options};
 
 const WIN_W: f32 = 1000.;
 const WIN_H: f32 = 640.;
