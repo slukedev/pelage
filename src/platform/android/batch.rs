@@ -107,7 +107,8 @@ use crate::core::value::{CheckState, Layer, NativeValue};
 #[cfg(test)]
 mod tests;
 
-pub(crate) const PROTOCOL_VERSION: u16 = 1;
+/// 2 added the text view, tabs and link kinds and the `Lines` prop.
+pub(crate) const PROTOCOL_VERSION: u16 = 2;
 pub(crate) const BATCH_MAGIC: u32 = u32::from_le_bytes(*b"NGB1");
 pub(crate) const EVENT_MAGIC: u32 = u32::from_le_bytes(*b"NGE1");
 pub(crate) const BATCH_HEADER_LEN: usize = 24;
@@ -226,6 +227,12 @@ wire_enum! {
         Snackbar = 30,
         /// A flexible top app bar that collapses as content scrolls under it.
         TopAppBar = 31,
+        /// A multi-line outlined text field that scrolls past its `Lines`.
+        TextView = 32,
+        /// Material's primary tab row.
+        Tabs = 33,
+        /// A text button in the link colour, with the link role.
+        Link = 34,
         /// The window's sidebar as a Material list-detail; Kotlin draws it beside or under the page.
         Navigation = 40,
         /// The app's menu commands, as hardware keyboard shortcuts and Meta+/'s list.
@@ -328,6 +335,8 @@ wire_enum! {
         CancelIndex = 67,
         /// The node is on its way out: play the exit motion, then wait to be removed.
         Leaving = 68,
+        /// Visible lines of a text view, 1 to 40.
+        Lines = 69,
         /// Bumped each time the app asks a menu to open; Kotlin opens it once per new value.
         OpenSerial = 90,
         /// Where a menu opens, x (start) and y (end) in dp from the node's origin.
@@ -345,7 +354,7 @@ impl Prop {
             | Destructive | Expanded | Activatable | Leaving => PropType::Bool,
             ControlSize | FontWeight | ButtonKind | Checked | SelectedIndex | TrackingMode
             | Ticks | LevelStyle | MenuOrigin | Style | DateElements | Align | RowStyle
-            | CancelIndex => PropType::I32,
+            | CancelIndex | Lines => PropType::I32,
             TextGeneration | ImageHandle | OpenSerial => PropType::I64,
             FontSize | Width | Square | CornerRadius => PropType::F32,
             Value | Increment | WarningValue | CriticalValue => PropType::F64,
