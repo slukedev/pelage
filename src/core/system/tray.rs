@@ -53,6 +53,7 @@ impl TrayIcon {
 
     /// The icon's pixels as straight (not premultiplied) RGBA. Decoding is slow next to a
     /// frame: call it off the UI thread.
+    #[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
     pub(crate) fn decode(&self) -> Result<RgbaIcon, SystemError> {
         let image = image::load_from_memory_with_format(&self.png, image::ImageFormat::Png)
             .map_err(|_| SystemError::InvalidInput("the tray icon is not a valid PNG"))?
@@ -76,6 +77,7 @@ impl fmt::Debug for TrayIcon {
 
 /// A decoded tray icon: `width * height` pixels, four bytes each, row by row from the top.
 #[derive(Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 pub(crate) struct RgbaIcon {
     pub(crate) width: u32,
     pub(crate) height: u32,
