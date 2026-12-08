@@ -4,6 +4,7 @@
 //! Every D-Bus call runs on the background executor, and every task ends: method calls time out
 //! after 5 s, and requests that may prompt the user after 2 minutes.
 
+mod activation;
 mod autostart;
 mod awake;
 mod badge;
@@ -26,7 +27,7 @@ use crate::core::system::{
     ShareRequest, SystemError, SystemInfo, XdgEnv, app_info_from_exe, normalize_os_app_id,
     xdg_dirs,
 };
-use crate::system::AwakeToken;
+use crate::system::{AwakeToken, Instance};
 
 pub(crate) fn supports(capability: Capability) -> bool {
     match capability {
@@ -38,6 +39,10 @@ pub(crate) fn supports(capability: Capability) -> bool {
         Capability::KeepAwake => true,
         Capability::RequestAttention => true,
         Capability::SecureStorage => true,
+        Capability::NotificationActions => true,
+        // Neither the portal nor the notification specification has a reply field, and there
+        // is no settings page to open.
+        Capability::NotificationReplies | Capability::NotificationSettings => false,
     }
 }
 
@@ -196,6 +201,35 @@ pub(crate) fn withdraw_notification(id: NotificationId, cx: &App) -> Task<Result
         )
         .await
     })
+}
+
+pub(crate) fn withdraw_all_notifications(cx: &App) -> Task<Result<(), SystemError>> {
+    let executor = cx.background_executor().clone();
+    cx.background_executor().spawn(async move {
+        bus::within(
+            &executor,
+            bus::CALL_TIMEOUT * 6,
+            "the notification service",
+            async {
+                let connection = bus::session().await?;
+                let backend = notify::backend(&connection).await?;
+                notify::withdraw_all(&connection, backend).await
+            },
+        )
+        .await
+    })
+}
+
+pub(crate) fn open_notification_settings(_: &Window, _: &App) -> Task<Result<(), SystemError>> {
+    Task::ready(Err(SystemError::Unsupported))
+}
+
+pub(crate) fn listen_for_activations(cx: &App) {
+    activation::listen(cx);
+}
+
+pub(crate) fn single_instance(app_id: &str) -> Result<Instance, SystemError> {
+    activation::single_instance(app_id)
 }
 
 /// Fire and forget: the signal is sent, and the dock shows it or not.
@@ -376,6 +410,9 @@ mod tests {
         assert!(supports(Capability::KeepAwake));
         assert!(supports(Capability::RequestAttention));
         assert!(supports(Capability::SecureStorage));
+        assert!(supports(Capability::NotificationActions));
+        assert!(!supports(Capability::NotificationReplies));
+        assert!(!supports(Capability::NotificationSettings));
     }
 
     #[test]

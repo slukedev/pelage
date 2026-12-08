@@ -6,6 +6,9 @@
 //! attribute its notifications to nothing; each falls back to the other. Neither has a
 //! subtitle, so it opens the body on its own line, nor a thread, which is dropped.
 //!
+//! Buttons go to both as actions, and a click on the notification itself as the `default`
+//! action; neither backend has a reply field, so a reply action is a button.
+//!
 //! The server numbers notifications itself, so the server path maps our ids to its numbers in
 //! memory: the most recent [`REMEMBERED_IDS`], for this process only. Its posts and withdrawals
 //! run one at a time, so two posts of one id cannot both miss the other's number.
@@ -16,11 +19,11 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use ashpd::zbus::{self, zvariant};
 
 use super::bus::{self, Fault, PORTAL_DESTINATION, PORTAL_PATH};
-use crate::core::system::{NotificationId, PreparedNotification, SystemError};
+use crate::core::system::{NotificationAction, NotificationId, PreparedNotification, SystemError};
 
-const PORTAL_INTERFACE: &str = "org.freedesktop.portal.Notification";
-const SERVER_NAME: &str = "org.freedesktop.Notifications";
-const SERVER_PATH: &str = "/org/freedesktop/Notifications";
+pub(super) const PORTAL_INTERFACE: &str = "org.freedesktop.portal.Notification";
+pub(super) const SERVER_NAME: &str = "org.freedesktop.Notifications";
+pub(super) const SERVER_PATH: &str = "/org/freedesktop/Notifications";
 const MISSING: &str = "a notification service (xdg-desktop-portal or a notification server such as GNOME Shell \
      or Plasma)";
 
@@ -32,8 +35,9 @@ const REMEMBERED_IDS: usize = 256;
 pub(super) enum Backend {
     /// `org.freedesktop.portal.Notification` at this interface version.
     Portal { version: u32 },
-    /// `org.freedesktop.Notifications`; `markup` when its body takes markup.
-    Server { markup: bool },
+    /// `org.freedesktop.Notifications`; `markup` when its body takes markup, `actions` when it
+    /// shows actions.
+    Server { markup: bool, actions: bool },
 }
 
 static BACKEND: Mutex<Option<Backend>> = Mutex::new(None);
@@ -118,6 +122,7 @@ async fn probe_server(connection: &zbus::Connection) -> Option<Result<Backend, S
             let capabilities: Vec<String> = message.body().deserialize().unwrap_or_default();
             Some(Ok(Backend::Server {
                 markup: capabilities.iter().any(|c| c == "body-markup"),
+                actions: capabilities.iter().any(|c| c == "actions"),
             }))
         }
         Err(error) if bus::fault(&error) == Fault::Missing => None,
@@ -136,9 +141,10 @@ pub(super) async fn post(
     let text = body_text(notification.subtitle(), notification.body());
     let result = match backend {
         Backend::Portal { version } => {
-            let options =
+            let mut options =
                 portal_options(notification.title(), &text, notification.sound(), version);
-            connection
+            add_portal_actions(&mut options, notification.actions());
+            let posted = connection
                 .call_method(
                     Some(PORTAL_DESTINATION),
                     PORTAL_PATH,
@@ -147,15 +153,23 @@ pub(super) async fn post(
                     &(notification.id().as_str(), options),
                 )
                 .await
-                .map(drop)
+                .map(drop);
+            if posted.is_ok() {
+                lock(&IDS).insert(notification.id().as_str(), 0);
+            }
+            posted
         }
-        Backend::Server { markup } => {
+        Backend::Server { markup, actions } => {
             let _serial = SERVER_CALLS.lock().await;
             let id = notification.id().as_str();
             let replaces = lock(&IDS).get(id).unwrap_or(0);
             let body = if markup { escape_markup(&text) } else { text };
             let hints = server_hints(app_id, notification.sound());
-            let actions: Vec<&str> = Vec::new();
+            let actions = if actions {
+                server_actions(notification.actions())
+            } else {
+                Vec::new()
+            };
             let reply = connection
                 .call_method(
                     Some(SERVER_NAME),
@@ -194,16 +208,19 @@ pub(super) async fn withdraw(
     id: &NotificationId,
 ) -> Result<(), SystemError> {
     let result = match backend {
-        Backend::Portal { .. } => connection
-            .call_method(
-                Some(PORTAL_DESTINATION),
-                PORTAL_PATH,
-                Some(PORTAL_INTERFACE),
-                "RemoveNotification",
-                &(id.as_str(),),
-            )
-            .await
-            .map(drop),
+        Backend::Portal { .. } => {
+            lock(&IDS).remove(id.as_str());
+            connection
+                .call_method(
+                    Some(PORTAL_DESTINATION),
+                    PORTAL_PATH,
+                    Some(PORTAL_INTERFACE),
+                    "RemoveNotification",
+                    &(id.as_str(),),
+                )
+                .await
+                .map(drop)
+        }
         Backend::Server { .. } => {
             let _serial = SERVER_CALLS.lock().await;
             let Some(server_id) = lock(&IDS).remove(id.as_str()) else {
@@ -230,6 +247,74 @@ pub(super) async fn withdraw(
             Err(bus::bus_error(&error, MISSING))
         }
     }
+}
+
+/// Removes every notification this process posted and still remembers. Neither backend can
+/// list or remove all of an app's notifications, so ones posted by an earlier run, or more than
+/// [`REMEMBERED_IDS`] ago, stay.
+pub(super) async fn withdraw_all(
+    connection: &zbus::Connection,
+    backend: Backend,
+) -> Result<(), SystemError> {
+    let ids: Vec<String> = lock(&IDS).ids().map(str::to_owned).collect();
+    for id in ids {
+        if let Ok(id) = NotificationId::new(id) {
+            withdraw(connection, backend, &id).await?;
+        }
+    }
+    Ok(())
+}
+
+/// The app's id for a notification the server numbered `server_id`, when this process
+/// posted it.
+pub(super) fn our_id(server_id: u32) -> Option<String> {
+    (server_id != 0)
+        .then(|| lock(&IDS).id_of(server_id).map(str::to_owned))
+        .flatten()
+}
+
+/// Forgets a notification the server closed.
+pub(super) fn forget_server_id(server_id: u32) {
+    if server_id == 0 {
+        return;
+    }
+    let mut ids = lock(&IDS);
+    if let Some(id) = ids.id_of(server_id).map(str::to_owned) {
+        ids.remove(&id);
+    }
+}
+
+/// `Notify`'s actions: `default` for the notification itself, then each button's id and
+/// title.
+pub(super) fn server_actions(actions: &[NotificationAction]) -> Vec<&str> {
+    let mut list = vec!["default", ""];
+    for action in actions {
+        list.push(action.id());
+        list.push(action.title());
+    }
+    list
+}
+
+/// The portal's `default-action` and `buttons`: the notification itself reports `default`,
+/// each button its id.
+pub(super) fn add_portal_actions<'a>(
+    options: &mut HashMap<&'static str, zvariant::Value<'a>>,
+    actions: &'a [NotificationAction],
+) {
+    options.insert("default-action", zvariant::Value::from("default"));
+    if actions.is_empty() {
+        return;
+    }
+    let buttons: Vec<HashMap<&str, zvariant::Value<'a>>> = actions
+        .iter()
+        .map(|action| {
+            HashMap::from([
+                ("label", zvariant::Value::from(action.title())),
+                ("action", zvariant::Value::from(action.id())),
+            ])
+        })
+        .collect();
+    options.insert("buttons", zvariant::Value::from(buttons));
 }
 
 /// Whether the service answered with an error, rather than the call failing on the way.
@@ -322,6 +407,19 @@ impl IdMap {
         self.order.push_back((id.to_owned(), server));
     }
 
+    /// Our id for the server's number; the portal path records 0, which matches nothing.
+    pub(super) fn id_of(&self, server: u32) -> Option<&str> {
+        self.order
+            .iter()
+            .rev()
+            .find(|&&(_, number)| number == server && server != 0)
+            .map(|(key, _)| key.as_str())
+    }
+
+    pub(super) fn ids(&self) -> impl Iterator<Item = &str> {
+        self.order.iter().map(|(key, _)| key.as_str())
+    }
+
     pub(super) fn remove(&mut self, id: &str) -> Option<u32> {
         let index = self.order.iter().position(|(key, _)| key == id)?;
         self.order.remove(index).map(|(_, server)| server)
@@ -402,6 +500,51 @@ mod tests {
         assert_eq!(ids.get("id-0"), None);
         assert_eq!(ids.get("id-9"), None);
         assert_eq!(ids.get("id-10"), Some(10));
+    }
+
+    #[test]
+    fn server_numbers_map_back_to_our_ids() {
+        let mut ids = IdMap::new();
+        ids.insert("a", 7);
+        ids.insert("portal", 0);
+        assert_eq!(ids.id_of(7), Some("a"));
+        assert_eq!(ids.id_of(0), None);
+        assert_eq!(ids.id_of(8), None);
+        assert_eq!(ids.ids().collect::<Vec<_>>(), ["a", "portal"]);
+    }
+
+    #[test]
+    fn server_actions_lead_with_default_then_each_button() {
+        let actions = [
+            NotificationAction::button("open", "Open"),
+            NotificationAction::reply("reply", "Reply"),
+        ];
+        assert_eq!(
+            server_actions(&actions),
+            ["default", "", "open", "Open", "reply", "Reply"]
+        );
+        assert_eq!(server_actions(&[]), ["default", ""]);
+    }
+
+    #[test]
+    fn portal_buttons_carry_label_and_action() {
+        let actions = [NotificationAction::destructive("delete", "Delete")];
+        let mut options = portal_options("T", "", true, 2);
+        add_portal_actions(&mut options, &actions);
+        assert_eq!(
+            options.get("default-action"),
+            Some(&zvariant::Value::from("default"))
+        );
+        let zvariant::Value::Array(buttons) = options.get("buttons").unwrap() else {
+            panic!("buttons is an array");
+        };
+        assert_eq!(buttons.len(), 1);
+        let without = {
+            let mut options = portal_options("T", "", true, 2);
+            add_portal_actions(&mut options, &[]);
+            options
+        };
+        assert!(!without.contains_key("buttons"));
     }
 
     #[test]
