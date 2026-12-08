@@ -12,3 +12,5 @@ Patches:
 - `0001` composites child windows above GPUI's content.
 - `0002` adds a message filter that runs before TranslateMessage and
   DispatchMessage.
+- `0003` loads GPU vendor libraries from the application and System32
+  folders only, never the default search path.
