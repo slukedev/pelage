@@ -4,6 +4,7 @@
 //! in `app_services_rules`.
 
 mod badge;
+mod instance;
 mod lifecycle;
 mod notify;
 mod secure;
@@ -33,7 +34,7 @@ use crate::core::system::{
 };
 use crate::platform::windows::app_services_rules::{os_version, package_app_info};
 use crate::platform::windows::surface::gpui_hwnd;
-use crate::system::AwakeToken;
+use crate::system::{AwakeToken, Instance};
 
 /// `LOCALE_NAME_MAX_LENGTH`, in UTF-16 units with the terminating NUL.
 const LOCALE_NAME_MAX_LENGTH: usize = 85;
@@ -47,7 +48,10 @@ pub(crate) fn supports(capability: Capability) -> bool {
         | Capability::LaunchAtLogin
         | Capability::KeepAwake
         | Capability::RequestAttention
-        | Capability::SecureStorage => true,
+        | Capability::SecureStorage
+        | Capability::NotificationActions
+        | Capability::NotificationReplies
+        | Capability::NotificationSettings => true,
     }
 }
 
@@ -180,6 +184,48 @@ pub(crate) fn notify(
 
 pub(crate) fn withdraw_notification(id: NotificationId, cx: &App) -> Task<Result<(), SystemError>> {
     notify::withdraw(id, cx)
+}
+
+pub(crate) fn withdraw_all_notifications(cx: &App) -> Task<Result<(), SystemError>> {
+    notify::withdraw_all(cx)
+}
+
+/// The Notifications page of Settings, which lists every app.
+pub(crate) fn open_notification_settings(_: &Window, cx: &App) -> Task<Result<(), SystemError>> {
+    cx.background_executor()
+        .spawn(async { open_settings_page("ms-settings:notifications") })
+}
+
+fn open_settings_page(uri: &str) -> Result<(), SystemError> {
+    use ::windows::Win32::UI::Shell::ShellExecuteW;
+    use ::windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use ::windows::core::{HSTRING, w};
+
+    // SAFETY: NUL-terminated strings that live through the call; no parent window.
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            &HSTRING::from(uri),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
+    // Per the documentation, anything above 32 is success.
+    if result.0 as isize > 32 {
+        Ok(())
+    } else {
+        Err(SystemError::Failed("ShellExecuteW failed".into()))
+    }
+}
+
+pub(crate) fn listen_for_activations(cx: &App) {
+    notify::listen(cx);
+}
+
+pub(crate) fn single_instance(app_id: &str) -> Result<Instance, SystemError> {
+    instance::single_instance(app_id)
 }
 
 pub(crate) fn set_badge(
