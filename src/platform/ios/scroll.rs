@@ -4,11 +4,14 @@
 //! deceleration, the rubber band, the bounce and the status bar tap are UIKit's own. GPUI draws
 //! the content at UIKit's offset: `ScrollHandle` takes the part within the content, a translation
 //! the rubber band past an edge. The scroll view itself is empty and clear, above the content so
-//! its indicators show, and passes every touch through.
+//! its indicators show, and passes every touch through. A pull to refresh is the scroll view's own
+//! `UIRefreshControl`, its spinner in the gap the rubber band opens above the content.
 
 use std::cell::{Cell, RefCell};
+use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
 
+use block2::RcBlock;
 use gpui::{
     AnyElement, App, AsyncWindowContext, Axis, Bounds, ContentMask, DispatchPhase, Edges, Element,
     ElementId, EntityId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
@@ -21,14 +24,16 @@ use objc2::{ClassType, DefinedClass, MainThreadOnly, Message, define_class, msg_
 use objc2_core_foundation::{CGPoint, CGSize};
 use objc2_foundation::{MainThreadMarker, NSObject};
 use objc2_ui_kit::{
-    UIEdgeInsets, UIEvent, UIGestureRecognizer, UIGestureRecognizerDelegate, UIResponder,
-    UIScrollView, UIScrollViewDelegate, UITouch, UIView,
+    UIAction, UIControlEvents, UIEdgeInsets, UIEvent, UIGestureRecognizer,
+    UIGestureRecognizerDelegate, UIRefreshControl, UIResponder, UIScrollView, UIScrollViewDelegate,
+    UITouch, UIView,
 };
 
 use crate::controls::scroll::{Content, NativeScroll, scrolling_div};
 use crate::core::scroll::{self, Candidate, ScrollAxes};
 use crate::core::value::{Layer, element_key};
-use crate::platform::ios::host::{NativeHost, restack_generation};
+use crate::platform::ios::host::{NativeHost, defer, restack_generation};
+use crate::platform::ios::plan::{Pull, refresh_spins};
 use crate::platform::ios::uikit::{gpui_view, guard};
 
 thread_local! {
@@ -47,6 +52,8 @@ pub(crate) fn yield_to_inner() {
         CLAIMED.set(true);
     }
 }
+
+type RefreshHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// One scroll's state, shared by its GPUI element and its UIKit views.
 struct Shared {
@@ -74,6 +81,9 @@ struct Shared {
     hosted_scroller: RefCell<ObjcWeak<UIScrollView>>,
     /// The hosted scroll views over this one, as of a restack generation and this one's frame.
     inner: RefCell<Option<InnerScrollers>>,
+    /// The app's latest refresh handler; `None` takes the refresh control away.
+    on_refresh: RefCell<Option<RefreshHandler>>,
+    pull: Cell<Pull>,
 }
 
 struct InnerScrollers {
@@ -101,6 +111,8 @@ impl Shared {
             gpui_allows: Cell::new(None),
             inner: RefCell::new(None),
             hosted_scroller: RefCell::new(ObjcWeak::default()),
+            on_refresh: RefCell::new(None),
+            pull: Cell::new(Pull::Idle),
         });
         LIVE.with_borrow_mut(|live| {
             live.retain(|scroll| scroll.strong_count() > 0);
@@ -154,6 +166,29 @@ impl Shared {
             }
         });
         mine.is_some() && scroll::pan_owner(&candidates, axis) == mine
+    }
+
+    /// The refresh control fired: its spinner keeps going until the app's handler has run, a
+    /// turn later, and the frame after it says whether it is still refreshing.
+    fn pulled(self: &Rc<Self>) {
+        let Some((cx, view)) = self.wake.try_borrow().ok().and_then(|wake| wake.clone()) else {
+            return;
+        };
+        self.pull.set(Pull::Pulled);
+        let shared = Rc::downgrade(self);
+        defer(&cx, move |window, cx| {
+            let Some(shared) = shared.upgrade() else {
+                return;
+            };
+            let handler = shared.on_refresh.borrow().clone();
+            if let Some(handler) = handler {
+                handler(window, cx);
+            }
+            if shared.pull.get() == Pull::Pulled {
+                shared.pull.set(Pull::Answered);
+            }
+            cx.notify(view);
+        });
     }
 
     fn on_screen(&self) -> bool {
@@ -507,6 +542,7 @@ impl Element for ScrollElement {
         shared
             .scrolls_to_top
             .set(scroll.scrolls_to_top_or_default());
+        *shared.on_refresh.borrow_mut() = scroll.on_refresh.take();
         let content = std::mem::replace(&mut scroll.content, Content::Children(Vec::new()));
         let padded = matches!(content, Content::Children(_));
         let mut child = match content {
@@ -558,7 +594,7 @@ impl Element for ScrollElement {
             (Some(written), _) if written != current => shared.push.set(Some(current)),
             (_, Some(proxy)) => {
                 let placement = scroll::place(
-                    to_point(proxy.contentOffset()),
+                    to_point(shown_offset(&proxy)),
                     to_edges(proxy.adjustedContentInset()),
                     to_f64(handle.max_offset()),
                 );
@@ -647,7 +683,11 @@ impl Element for ScrollElement {
             Proxy::new(mtm, &shared, &gpui)
         });
         let relayout = configure(&proxy, &shared, bounds, window, yielded);
-        let moving = proxy.isDragging() || proxy.isDecelerating() || proxy.isScrollAnimating();
+        sync_refresh(&proxy, &shared, self.scroll.refreshing);
+        let moving = proxy.isDragging()
+            || proxy.isDecelerating()
+            || proxy.isScrollAnimating()
+            || animating(&proxy);
         *shared.proxy.borrow_mut() = Some(proxy);
         // While UIKit moves the content, GPUI draws on its own display link and reads the offset
         // then: steadier than drawing from UIKit's callbacks. It stops the frame UIKit settles.
@@ -700,14 +740,13 @@ fn configure(
         window.fully_visible_bounds().bottom().to_f64(),
         proxy.safeAreaInsets().bottom,
     );
-    let inset = UIEdgeInsets {
-        top: 0.,
-        left: 0.,
-        bottom: keyboard,
-        right: 0.,
-    };
-    if proxy.contentInset() != inset {
-        proxy.setContentInset(inset);
+    // Only the bottom is ours: a refresh control may hold the top open while it spins.
+    let held = proxy.contentInset();
+    if held.bottom != keyboard {
+        proxy.setContentInset(UIEdgeInsets {
+            bottom: keyboard,
+            ..held
+        });
     }
 
     let insets = to_edges(proxy.adjustedContentInset());
@@ -735,6 +774,70 @@ fn configure(
     let relayout = shared.insets.get() != insets;
     shared.insets.set(insets);
     relayout
+}
+
+/// Gives the scroll view a refresh control while the app has a handler, and spins it while a pull
+/// waits for the app or the app says it is refreshing.
+fn sync_refresh(proxy: &Proxy, shared: &Rc<Shared>, refreshing: bool) {
+    let held = proxy.refreshControl();
+    if shared.on_refresh.borrow().is_none() {
+        if let Some(control) = held {
+            if control.isRefreshing() {
+                control.endRefreshing();
+            }
+            proxy.setRefreshControl(None);
+        }
+        shared.pull.set(Pull::Idle);
+        return;
+    }
+    let control = held.unwrap_or_else(|| {
+        let mtm = MainThreadMarker::from(proxy);
+        let control = UIRefreshControl::init(UIRefreshControl::alloc(mtm));
+        let weak = Rc::downgrade(shared);
+        let fired = RcBlock::new(move |_: NonNull<UIAction>| {
+            guard(|| {
+                if let Some(shared) = weak.upgrade() {
+                    shared.pulled();
+                }
+            })
+        });
+        // SAFETY: the block is valid for the call, and UIKit copies it into the action.
+        let action = unsafe { UIAction::actionWithHandler(RcBlock::as_ptr(&fired), mtm) };
+        control.addAction_forControlEvents(&action, UIControlEvents::ValueChanged);
+        proxy.setRefreshControl(Some(&control));
+        control
+    });
+    let (spins, pull) = refresh_spins(shared.pull.get(), refreshing);
+    shared.pull.set(pull);
+    if spins != control.isRefreshing() {
+        if spins {
+            control.beginRefreshing();
+        } else {
+            control.endRefreshing();
+        }
+    }
+}
+
+/// Whether Core Animation is moving the scroll view's bounds, as UIKit does when a refresh ends.
+fn animating(proxy: &Proxy) -> bool {
+    proxy
+        .layer()
+        .animationKeys()
+        .is_some_and(|keys| keys.count() > 0)
+}
+
+/// The offset on screen. UIKit animates the end of a refresh with Core Animation, which moves
+/// only the presentation layer: reading it there keeps GPUI's content with the spinner, where the
+/// model value would jump. Without an animation the model value is current and the presentation
+/// a frame behind, so it is read only then.
+fn shown_offset(proxy: &Proxy) -> CGPoint {
+    if !animating(proxy) {
+        return proxy.contentOffset();
+    }
+    // SAFETY: reading a layer's presentation copy on the main thread has no other requirement.
+    unsafe { proxy.layer().presentationLayer() }
+        .map(|shown| shown.bounds().origin)
+        .unwrap_or_else(|| proxy.contentOffset())
 }
 
 /// [`hosted_inside`], scanned again only when hosted views were restacked or this one moved.
