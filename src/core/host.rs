@@ -428,13 +428,13 @@ impl<S: Surface> Host<S> {
         let state = &mut *self.0.borrow_mut();
         let generation = state.generation;
 
-        let mut retired = Vec::new();
+        let mut retired = HashSet::new();
         let surface = &state.surface;
         state.slots.retain(|key, slot| {
             let keep = slot.generation == generation;
             if !keep {
                 surface.remove(&slot.clip);
-                retired.push(*key);
+                retired.insert(*key);
             }
             keep
         });
@@ -446,7 +446,7 @@ impl<S: Surface> Host<S> {
                 .retain(|_, entry| !retired.contains(&entry.owner));
         }
 
-        let created = std::mem::take(&mut state.created);
+        let created: HashSet<u64> = std::mem::take(&mut state.created).into_iter().collect();
         if !created.is_empty() || state.order != state.last_order {
             restack(state, &created);
         }
@@ -468,7 +468,7 @@ impl<S: Surface> Slot<'_, Host<S>> {
     }
 }
 
-fn restack<S: Surface>(state: &HostState<S>, created: &[u64]) {
+fn restack<S: Surface>(state: &HostState<S>, created: &HashSet<u64>) {
     let surface = &state.surface;
     let new = |key: &u64| created.contains(key);
     let order = &state.order;
