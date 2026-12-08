@@ -230,6 +230,12 @@ path = "examples/gallery.rs"
 name = "app_services"
 path = "examples/app_services.rs"
 
+# Every platform: a small, complete app on the shared API, and its tests.
+[[example]]
+name = "reading_list"
+path = "examples/reading_list.rs"
+test = true
+
 # Windows only: gpui_windows is a dependency there alone.
 [[example]]
 name = "fluent_gallery"
