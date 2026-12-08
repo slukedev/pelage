@@ -306,7 +306,7 @@ Microsoft::UI::Xaml::IUIElement::{add_PointerEntered, remove_PointerEntered, add
 
 // App notifications (Microsoft.Windows.AppNotifications, in the Foundation package)
 Microsoft::Windows::AppNotifications::AppNotificationManager::{Default, IsSupported}
-Microsoft::Windows::AppNotifications::IAppNotificationManager::{Register, Show, get_Setting, RemoveByTagAndGroupAsync, add_NotificationInvoked, remove_NotificationInvoked}
+Microsoft::Windows::AppNotifications::IAppNotificationManager::{Register, Show, get_Setting, RemoveByTagAndGroupAsync, RemoveAllAsync, add_NotificationInvoked, remove_NotificationInvoked}
 // `AppNotification(payload)` is a plain factory method also named CreateInstance: the class entry
 // marks it activatable, the factory entry selects the constructor.
 Microsoft::Windows::AppNotifications::AppNotification::CreateInstance
@@ -314,3 +314,9 @@ Microsoft::Windows::AppNotifications::IAppNotificationFactory::CreateInstance
 Microsoft::Windows::AppNotifications::IAppNotification::{put_Tag, put_Group}
 Microsoft::Windows::AppNotifications::AppNotificationSetting
 Microsoft::Windows::AppNotifications::AppNotificationActivatedEventArgs::{}
+Microsoft::Windows::AppNotifications::IAppNotificationActivatedEventArgs::{get_Argument, get_UserInput}
+// The activation a process started with, so a launch by a notification click reports it
+Microsoft::Windows::AppLifecycle::AppInstance::GetCurrent
+Microsoft::Windows::AppLifecycle::IAppInstance::GetActivatedEventArgs
+Microsoft::Windows::AppLifecycle::AppActivationArguments::{}
+Microsoft::Windows::AppLifecycle::IAppActivationArguments::{get_Kind, get_Data}

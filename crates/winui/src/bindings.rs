@@ -63,6 +63,79 @@ unsafe impl Send for AcrylicBrush {}
 unsafe impl Sync for AcrylicBrush {}
 #[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AppActivationArguments(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    AppActivationArguments,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl windows_core::RuntimeType for AppActivationArguments {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IAppActivationArguments>();
+}
+unsafe impl windows_core::Interface for AppActivationArguments {
+    type Vtable = <IAppActivationArguments as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID = <IAppActivationArguments as windows_core::Interface>::IID;
+}
+impl core::ops::Deref for AppActivationArguments {
+    type Target = IAppActivationArguments;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+impl windows_core::RuntimeName for AppActivationArguments {
+    const NAME: &'static str = "Microsoft.Windows.AppLifecycle.AppActivationArguments";
+}
+unsafe impl Send for AppActivationArguments {}
+unsafe impl Sync for AppActivationArguments {}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AppInstance(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    AppInstance,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl AppInstance {
+    pub fn GetCurrent() -> windows_core::Result<Self> {
+        Self::IAppInstanceStatics(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).GetCurrent)(
+                windows_core::Interface::as_raw(this),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        })
+    }
+    fn IAppInstanceStatics<R, F: FnOnce(&IAppInstanceStatics) -> windows_core::Result<R>>(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<AppInstance, IAppInstanceStatics> =
+            windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+}
+impl windows_core::RuntimeType for AppInstance {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IAppInstance>();
+}
+unsafe impl windows_core::Interface for AppInstance {
+    type Vtable = <IAppInstance as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID = <IAppInstance as windows_core::Interface>::IID;
+}
+impl core::ops::Deref for AppInstance {
+    type Target = IAppInstance;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+impl windows_core::RuntimeName for AppInstance {
+    const NAME: &'static str = "Microsoft.Windows.AppLifecycle.AppInstance";
+}
+unsafe impl Send for AppInstance {}
+unsafe impl Sync for AppInstance {}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AppNotification(windows_core::IUnknown);
 windows_core::imp::interface_hierarchy!(
     AppNotification,
@@ -2382,6 +2455,65 @@ impl<
         }
     }
 }
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ExtendedActivationKind(pub i32);
+impl ExtendedActivationKind {
+    pub const Launch: Self = Self(0);
+    pub const Search: Self = Self(1);
+    pub const ShareTarget: Self = Self(2);
+    pub const File: Self = Self(3);
+    pub const Protocol: Self = Self(4);
+    pub const FileOpenPicker: Self = Self(5);
+    pub const FileSavePicker: Self = Self(6);
+    pub const CachedFileUpdater: Self = Self(7);
+    pub const ContactPicker: Self = Self(8);
+    pub const Device: Self = Self(9);
+    pub const PrintTaskSettings: Self = Self(10);
+    pub const CameraSettings: Self = Self(11);
+    pub const RestrictedLaunch: Self = Self(12);
+    pub const AppointmentsProvider: Self = Self(13);
+    pub const Contact: Self = Self(14);
+    pub const LockScreenCall: Self = Self(15);
+    pub const VoiceCommand: Self = Self(16);
+    pub const LockScreen: Self = Self(17);
+    pub const PickerReturned: Self = Self(1000);
+    pub const WalletAction: Self = Self(1001);
+    pub const PickFileContinuation: Self = Self(1002);
+    pub const PickSaveFileContinuation: Self = Self(1003);
+    pub const PickFolderContinuation: Self = Self(1004);
+    pub const WebAuthenticationBrokerContinuation: Self = Self(1005);
+    pub const WebAccountProvider: Self = Self(1006);
+    pub const ComponentUI: Self = Self(1007);
+    pub const ProtocolForResults: Self = Self(1009);
+    pub const ToastNotification: Self = Self(1010);
+    pub const Print3DWorkflow: Self = Self(1011);
+    pub const DialReceiver: Self = Self(1012);
+    pub const DevicePairing: Self = Self(1013);
+    pub const UserDataAccountsProvider: Self = Self(1014);
+    pub const FilePickerExperience: Self = Self(1015);
+    pub const LockScreenComponent: Self = Self(1016);
+    pub const ContactPanel: Self = Self(1017);
+    pub const PrintWorkflowForegroundTask: Self = Self(1018);
+    pub const GameUIProvider: Self = Self(1019);
+    pub const StartupTask: Self = Self(1020);
+    pub const CommandLineLaunch: Self = Self(1021);
+    pub const BarcodeScannerProvider: Self = Self(1022);
+    pub const PrintSupportJobUI: Self = Self(1023);
+    pub const PrintSupportSettingsUI: Self = Self(1024);
+    pub const PhoneCallActivation: Self = Self(1025);
+    pub const VpnForeground: Self = Self(1026);
+    pub const Push: Self = Self(5000);
+    pub const AppNotification: Self = Self(5001);
+}
+impl windows_core::imp::TypeKind for ExtendedActivationKind {
+    type TypeKind = windows_core::imp::CopyType;
+}
+impl windows_core::RuntimeType for ExtendedActivationKind {
+    const SIGNATURE: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"enum(Microsoft.Windows.AppLifecycle.ExtendedActivationKind;i4)",
+    );
+}
 pub type FARPROC = Option<unsafe extern "system" fn() -> isize>;
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -3063,6 +3195,97 @@ pub struct IAcrylicBrushFactory_Vtbl {
     ) -> windows_core::HRESULT,
 }
 windows_core::imp::define_interface!(
+    IAppActivationArguments,
+    IAppActivationArguments_Vtbl,
+    0x14f99eaf_1580_5062_bdc8_d5d1c31138fb
+);
+impl windows_core::RuntimeType for IAppActivationArguments {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+}
+impl IAppActivationArguments {
+    pub fn Kind(&self) -> windows_core::Result<ExtendedActivationKind> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).Kind)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub fn Data(&self) -> windows_core::Result<windows_core::IInspectable> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).Data)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+}
+#[repr(C)]
+pub struct IAppActivationArguments_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub Kind: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut ExtendedActivationKind,
+    ) -> windows_core::HRESULT,
+    pub Data: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IAppInstance,
+    IAppInstance_Vtbl,
+    0x75766ae4_0239_5a26_b9da_d5bfc75a4866
+);
+impl windows_core::RuntimeType for IAppInstance {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+}
+impl IAppInstance {
+    pub fn GetActivatedEventArgs(&self) -> windows_core::Result<AppActivationArguments> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetActivatedEventArgs)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+}
+#[repr(C)]
+pub struct IAppInstance_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    UnregisterKey: usize,
+    RedirectActivationToAsync: usize,
+    pub GetActivatedEventArgs: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IAppInstanceStatics,
+    IAppInstanceStatics_Vtbl,
+    0x4f414b25_8330_5a9b_bbc1_8229d479649d
+);
+impl windows_core::RuntimeType for IAppInstanceStatics {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+}
+#[repr(C)]
+pub struct IAppInstanceStatics_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub GetCurrent: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
     IAppNotification,
     IAppNotification_Vtbl,
     0x373a6917_4116_5657_936a_15f99afdd667
@@ -3114,9 +3337,45 @@ impl windows_core::RuntimeType for IAppNotificationActivatedEventArgs {
     const SIGNATURE: windows_core::imp::ConstBuffer =
         windows_core::imp::ConstBuffer::for_interface::<Self>();
 }
+impl IAppNotificationActivatedEventArgs {
+    pub fn Argument(&self) -> windows_core::Result<String> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).Argument)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| {
+                let hstring: windows_core::HSTRING = core::mem::transmute(result__);
+                hstring.to_string_lossy()
+            })
+        }
+    }
+    pub fn UserInput(
+        &self,
+    ) -> windows_core::Result<windows_collections::IMap<windows_core::HSTRING, windows_core::HSTRING>>
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).UserInput)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+}
 #[repr(C)]
 pub struct IAppNotificationActivatedEventArgs_Vtbl {
     pub base__: windows_core::IInspectable_Vtbl,
+    pub Argument: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub UserInput: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
 }
 windows_core::imp::define_interface!(
     IAppNotificationFactory,
@@ -3230,6 +3489,16 @@ impl IAppNotificationManager {
             .and_then(|| windows_core::imp::Type::from_abi(result__))
         }
     }
+    pub fn RemoveAllAsync(&self) -> windows_core::Result<windows_future::IAsyncAction> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).RemoveAllAsync)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
 }
 #[repr(C)]
 pub struct IAppNotificationManager_Vtbl {
@@ -3259,6 +3528,11 @@ pub struct IAppNotificationManager_Vtbl {
     pub RemoveByTagAndGroupAsync: unsafe extern "system" fn(
         *mut core::ffi::c_void,
         *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    RemoveByGroupAsync: usize,
+    pub RemoveAllAsync: unsafe extern "system" fn(
         *mut core::ffi::c_void,
         *mut *mut core::ffi::c_void,
     ) -> windows_core::HRESULT,
