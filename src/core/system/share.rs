@@ -492,4 +492,41 @@ mod tests {
         };
         assert!(!message.contains("secret-plans"), "{message}");
     }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        proptest! {
+            /// Whatever the app allows and however the link is written, a link that passes is
+            /// a parsed URL with an allowed scheme that is never one of the refused ones, and
+            /// it parses back to itself.
+            #[test]
+            fn a_passed_link_is_standard_and_allowed(
+                scheme in prop_oneof![
+                    Just("https"), Just("FILE"), Just("Data"), Just("javascript"),
+                    Just("intent"), Just("content"), Just("android-app"), Just("vbscript"),
+                    Just("notes"), Just(" https"), Just("\u{a0}file"),
+                ],
+                rest in "[:/a-zA-Z0-9%@.?#&=\\\\ ]{0,24}",
+            ) {
+                let allowed = [
+                    "https", "file", "data", "javascript", "intent", "content", "android-app",
+                    "vbscript", "notes",
+                ];
+                let url = format!("{scheme}{rest}");
+                if let Ok(request) = ShareRequest::new(vec![ShareItem::Url(url)], &allowed) {
+                    let [ShareItem::Url(shared)] = request.items() else {
+                        panic!("one link in, one link out");
+                    };
+                    let parsed = Url::parse(shared).unwrap();
+                    prop_assert!(allowed.contains(&parsed.scheme()));
+                    prop_assert!(!NEVER_SHARED_SCHEMES.contains(&parsed.scheme()));
+                    prop_assert_eq!(parsed.as_str(), shared.as_str());
+                    prop_assert!(shared.len() <= SHARE_URL_MAX_BYTES);
+                }
+            }
+        }
+    }
 }
