@@ -1,14 +1,19 @@
 //! `pelage::system` on Windows: Windows App SDK notifications, a taskbar overlay badge,
 //! `DataTransferManager` sharing, the shell's folder view, the `Run` key or a package's
-//! `StartupTask`, power requests, `FlashWindowEx` and Credential Manager. The pure decisions are
-//! in `app_services_rules`.
+//! `StartupTask`, power requests, `FlashWindowEx`, Credential Manager, the clipboard, a
+//! notification area icon, taskbar progress and WinRT's power and network state. The pure
+//! decisions are in `app_services_rules` and `integration_rules`.
 
 mod badge;
+mod clipboard;
 mod instance;
 mod lifecycle;
 mod notify;
+mod progress;
 mod secure;
 mod share;
+mod state;
+mod tray;
 
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
@@ -28,13 +33,13 @@ use ::windows::Win32::UI::Shell::{
 use gpui::{App, Task, Window};
 
 use crate::core::system::{
-    AppDirs, AppInfo, Attention, Capability, LoginItemStatus, NotificationId,
+    AppDirs, AppInfo, Attention, Capability, ClipboardWrite, LoginItemStatus, NotificationId,
     NotificationPermission, PreparedNotification, RevealRequest, Secret, ShareOutcome,
-    ShareRequest, SystemError, SystemInfo, windows_dirs,
+    ShareRequest, SystemError, SystemInfo, TaskbarProgress, Tray, windows_dirs,
 };
 use crate::platform::windows::app_services_rules::{os_version, package_app_info};
 use crate::platform::windows::surface::gpui_hwnd;
-use crate::system::{AwakeToken, Instance};
+use crate::system::{AwakeToken, Instance, PlatformTray, StateUpdates, StateWatch, TrayEvents};
 
 /// `LOCALE_NAME_MAX_LENGTH`, in UTF-16 units with the terminating NUL.
 const LOCALE_NAME_MAX_LENGTH: usize = 85;
@@ -49,9 +54,18 @@ pub(crate) fn supports(capability: Capability) -> bool {
         | Capability::KeepAwake
         | Capability::RequestAttention
         | Capability::SecureStorage
+        | Capability::Clipboard
+        | Capability::ClipboardImages
+        | Capability::ClipboardFiles
+        | Capability::ClipboardChanges
+        | Capability::Tray
+        | Capability::TaskbarProgress
+        | Capability::Power
+        | Capability::Network
         | Capability::NotificationActions
         | Capability::NotificationReplies
         | Capability::NotificationSettings => true,
+        Capability::Thermal => false,
     }
 }
 
@@ -298,4 +312,35 @@ pub(crate) fn secure_delete(
 ) -> Task<Result<bool, SystemError>> {
     cx.background_executor()
         .spawn(async move { secure::delete_secret(&service, &account) })
+}
+
+pub(crate) fn write_clipboard(write: ClipboardWrite, cx: &App) -> Result<(), SystemError> {
+    clipboard::write(write, cx)
+}
+
+pub(crate) fn clipboard_change_count() -> Result<u64, SystemError> {
+    clipboard::change_count()
+}
+
+pub(crate) fn show_tray(
+    tray: Tray,
+    events: TrayEvents,
+    cx: &App,
+) -> Task<Result<Box<dyn PlatformTray>, SystemError>> {
+    tray::show(tray, events, cx)
+}
+
+pub(crate) fn set_taskbar_progress(
+    progress: TaskbarProgress,
+    window: &Window,
+    _: &App,
+) -> Task<Result<(), SystemError>> {
+    Task::ready(progress::set(progress, window))
+}
+
+pub(crate) fn watch_system_state(
+    updates: StateUpdates,
+    cx: &App,
+) -> Result<StateWatch, SystemError> {
+    state::watch(updates, cx)
 }

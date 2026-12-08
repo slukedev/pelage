@@ -21,7 +21,8 @@ private-api = []
 self-contained = []
 
 [dependencies]
-# Activations from the OS wait for the app's handler on a channel (`system::on_activation`).
+# Carries activations from the OS (`system::on_activation`), the tray's events and the system
+# state's changes from platform callbacks to the UI thread.
 futures-channel = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 gpui = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232" }
@@ -134,7 +135,7 @@ log = { version = "0.4", default-features = false, features = ["std"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 # Without x11 and wayland gpui_linux has no windowing backend: named here so apps get both.
 gpui_linux = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232", features = ["x11", "wayland"] }
-ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings", "file_chooser", "open_uri", "screenshot", "background"] }
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings", "file_chooser", "open_uri", "screenshot", "background", "network_monitor", "power_profile_monitor"] }
 futures-channel = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 # The local zone from TZ or /etc/localtime, rules from /usr/share/zoneinfo; UTC if neither exists.
@@ -146,6 +147,10 @@ log = "0.4"
 # builds it with these features.
 oo7 = { version = "0.6", default-features = false, features = ["async-std", "native_crypto"] }
 unicode-segmentation = "1.10"
+# The tray's StatusNotifierItem and its menu, served on the session bus. The same zbus ashpd and
+# oo7 use; named here for its `interface` macro.
+zbus = { version = "5", default-features = false, features = ["async-io"] }
+serde = { version = "1", features = ["derive"] }
 # Asks X11 whether a window manager runs; without one nothing else draws a close button.
 x11rb = { version = "0.13", default-features = false }
 
@@ -157,8 +162,10 @@ windows = { version = "0.62", features = [
     "ApplicationModel",
     "ApplicationModel_DataTransfer",
     "Foundation",
+    "Networking_Connectivity",
     "Storage",
     "Storage_Streams",
+    "System_Power",
     "UI",
     "UI_ViewManagement",
     "Wdk_System_SystemServices",
@@ -173,7 +180,11 @@ windows = { version = "0.62", features = [
     "Win32_Storage_FileSystem",
     "Win32_Storage_Packaging_Appx",
     "Win32_System_Com",
+    "Win32_System_DataExchange",
     "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
     "Win32_System_Pipes",
     "Win32_System_Power",
     "Win32_System_Registry",

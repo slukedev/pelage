@@ -47,7 +47,7 @@ pub(super) fn set(count: Option<u32>, window: &Window) -> Result<(), SystemError
         .map_err(|error| os_error("ITaskbarList3.SetOverlayIcon", error.code().0))
 }
 
-fn taskbar() -> Result<ITaskbarList3, SystemError> {
+pub(super) fn taskbar() -> Result<ITaskbarList3, SystemError> {
     TASKBAR.with_borrow_mut(|slot| {
         if let Some(taskbar) = slot {
             return Ok(taskbar.clone());
@@ -65,7 +65,7 @@ fn taskbar() -> Result<ITaskbarList3, SystemError> {
 }
 
 /// An icon this module made, destroyed on drop.
-struct Icon(HICON);
+pub(super) struct Icon(pub(super) HICON);
 
 impl Drop for Icon {
     fn drop(&mut self) {
@@ -105,14 +105,20 @@ impl Drop for MemoryDc {
     }
 }
 
-/// A top-down 32 bits per pixel DIB section and its pixels.
+/// A top-down 32 bits per pixel DIB section, `size` square, and its pixels.
 fn dib(size: usize) -> Result<(GdiObject, *mut u32), SystemError> {
-    let side = i32::try_from(size).map_err(|_| SystemError::Failed("badge size".to_owned()))?;
+    dib_sized(size, size)
+}
+
+fn dib_sized(width: usize, height: usize) -> Result<(GdiObject, *mut u32), SystemError> {
+    let side = |length: usize| {
+        i32::try_from(length).map_err(|_| SystemError::Failed("icon size".to_owned()))
+    };
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: side,
-            biHeight: -side,
+            biWidth: side(width)?,
+            biHeight: -side(height)?,
             biPlanes: 1,
             biBitCount: 32,
             biCompression: BI_RGB.0,
@@ -147,14 +153,37 @@ impl Icon {
         let ink = text_coverage(size, label)?;
         let pixels = badge_pixels(size, &ink);
 
-        let (color, bits) = dib(size)?;
-        // SAFETY: `bits` points to the DIB's `size * size` pixels, which nothing else touches.
+        Self::from_pixels(size, size, &pixels)
+    }
+
+    /// An icon from `width * height` straight-alpha BGRA words (`0xAARRGGBB`), top row first.
+    pub(super) fn from_pixels(
+        width: usize,
+        height: usize,
+        pixels: &[u32],
+    ) -> Result<Self, SystemError> {
+        if pixels.len() != width * height {
+            return Err(SystemError::Failed("icon size".to_owned()));
+        }
+        let (color, bits) = dib_sized(width, height)?;
+        // SAFETY: `bits` points to the DIB's `width * height` pixels, which nothing else
+        // touches.
         unsafe { std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits, pixels.len()) };
-        let side = i32::try_from(size).map_err(|_| SystemError::Failed("badge size".to_owned()))?;
+        let side = |length: usize| {
+            i32::try_from(length).map_err(|_| SystemError::Failed("icon size".to_owned()))
+        };
         // A monochrome mask of zeros: the colour bitmap's alpha decides what shows.
-        let mask_bits = vec![0u8; size.div_ceil(16) * 2 * size];
-        // SAFETY: `mask_bits` holds one word-aligned row of bits per line for `side` lines.
-        let mask = unsafe { CreateBitmap(side, side, 1, 1, Some(mask_bits.as_ptr().cast())) };
+        let mask_bits = vec![0u8; width.div_ceil(16) * 2 * height];
+        // SAFETY: `mask_bits` holds one word-aligned row of bits per line for `height` lines.
+        let mask = unsafe {
+            CreateBitmap(
+                side(width)?,
+                side(height)?,
+                1,
+                1,
+                Some(mask_bits.as_ptr().cast()),
+            )
+        };
         if mask.is_invalid() {
             return Err(SystemError::Failed("CreateBitmap failed".to_owned()));
         }

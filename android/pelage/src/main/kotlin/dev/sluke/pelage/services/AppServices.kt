@@ -1,11 +1,14 @@
 package dev.sluke.pelage.services
 
 import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -44,6 +47,9 @@ object AppServices {
     const val PENDING = -1
 
     private const val TAG = "pelage"
+
+    // ClipDescription.EXTRA_IS_SENSITIVE, which needs API 33 to name.
+    private const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
 
     /** Joins the fields of a text answer; none of them holds it. */
     private const val SEPARATOR = '\u001f'
@@ -259,6 +265,32 @@ object AppServices {
         if (!onMain()) return FAILED
         val activity = current?.activity ?: return NO_ACTIVITY
         return ShareSheet.share(activity, text, files?.split('\n')?.filter { it.isNotEmpty() }.orEmpty())
+    }
+
+    /**
+     * Copies [text] as plain text. A sensitive copy carries `ClipDescription.EXTRA_IS_SENSITIVE`,
+     * so Android 13 and later hide it in the copy confirmation and the keyboard's suggestions;
+     * earlier releases ignore the key. Any thread.
+     */
+    @JvmStatic
+    @Keep
+    fun writeClipboard(text: String, sensitive: Boolean): Int {
+        val ctx = context ?: return NOT_ATTACHED
+        val clipboard = ctx.getSystemService(ClipboardManager::class.java) ?: return FAILED
+        val clip = ClipData.newPlainText("", text)
+        if (sensitive) {
+            clip.description.extras = PersistableBundle().apply {
+                putBoolean(EXTRA_IS_SENSITIVE, true)
+            }
+        }
+        return try {
+            clipboard.setPrimaryClip(clip)
+            OK
+        } catch (error: RuntimeException) {
+            // Not described: the message could quote the clip.
+            Log.w(TAG, "writeClipboard failed")
+            FAILED
+        }
     }
 
     /** One more keep-awake guard: the screen stays on while any is held. UI thread. */

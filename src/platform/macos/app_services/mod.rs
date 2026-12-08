@@ -1,12 +1,14 @@
 //! `pelage::system` on macOS: `UNUserNotificationCenter`, the Dock tile's badge,
 //! `NSSharingServicePicker`, `NSWorkspace`, `SMAppService`, an `IOPMAssertion`,
-//! `NSApp.requestUserAttention` and the Keychain.
+//! `NSApp.requestUserAttention`, the Keychain, the pasteboard, an `NSStatusItem`, Dock tile
+//! progress, and `NSProcessInfo`, `NWPathMonitor` and IOKit for the system state.
 //!
 //! AppKit runs on the main thread, where GPUI calls in. What can block (the Keychain, the
 //! login items daemon, the file system) runs on the background executor, and the
 //! notification center's completion handlers, which arrive on any queue, only send on a
 //! channel.
 
+mod integration;
 mod keychain;
 mod login;
 mod notifications;
@@ -33,6 +35,9 @@ use crate::core::system::{
 use crate::platform::apple::app_services::rules::{BundleFields, bundle_app_info, os_version};
 use crate::system::AwakeToken;
 
+pub(crate) use integration::{
+    clipboard_change_count, set_taskbar_progress, show_tray, watch_system_state, write_clipboard,
+};
 pub(crate) use keychain::{secure_delete, secure_load, secure_save};
 pub(crate) use login::{launch_at_login, set_launch_at_login};
 pub(crate) use notifications::{
@@ -54,6 +59,15 @@ pub(crate) fn supports(capability: Capability) -> bool {
         | Capability::KeepAwake
         | Capability::RequestAttention
         | Capability::SecureStorage
+        | Capability::Clipboard
+        | Capability::ClipboardImages
+        | Capability::ClipboardFiles
+        | Capability::ClipboardChanges
+        | Capability::Tray
+        | Capability::TaskbarProgress
+        | Capability::Power
+        | Capability::Network
+        | Capability::Thermal
         | Capability::NotificationActions
         | Capability::NotificationReplies
         | Capability::NotificationSettings => true,

@@ -4,6 +4,7 @@
 //! attention is a no-op, as on every phone.
 
 mod awake;
+mod integration;
 mod notifications;
 mod share;
 
@@ -30,6 +31,10 @@ use crate::platform::apple::app_services::rules::{
 use crate::platform::ios::app_services_rules::device_kind;
 use crate::system::AwakeToken;
 
+pub(crate) use integration::{
+    clipboard_change_count, set_taskbar_progress, show_tray, watch_system_state, write_clipboard,
+};
+
 pub(crate) fn supports(capability: Capability) -> bool {
     match capability {
         Capability::Notifications
@@ -37,12 +42,21 @@ pub(crate) fn supports(capability: Capability) -> bool {
         | Capability::Share
         | Capability::KeepAwake
         | Capability::SecureStorage
+        | Capability::Clipboard
+        | Capability::ClipboardImages
+        | Capability::ClipboardChanges
+        | Capability::Power
+        | Capability::Network
+        | Capability::Thermal
         | Capability::NotificationActions
         | Capability::NotificationReplies
         | Capability::NotificationSettings => true,
         Capability::RevealInFileManager
         | Capability::LaunchAtLogin
-        | Capability::RequestAttention => false,
+        | Capability::RequestAttention
+        | Capability::ClipboardFiles
+        | Capability::Tray
+        | Capability::TaskbarProgress => false,
     }
 }
 
