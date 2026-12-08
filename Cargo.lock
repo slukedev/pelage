@@ -4230,6 +4230,7 @@ dependencies = [
  "oo7",
  "parking_lot",
  "pelage-winui",
+ "proptest",
  "raw-window-handle",
  "unicode-segmentation",
  "url",

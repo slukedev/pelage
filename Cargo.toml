@@ -180,6 +180,8 @@ winui = { package = "pelage-winui", path = "crates/winui" }
 log = "0.4"
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232", features = ["font-kit"] }
 parking_lot = "0.12"
+# Property tests for the parsers and diffs in `core`; the revision zed's gpui already locks.
+proptest = { git = "https://github.com/proptest-rs/proptest", rev = "3dca198a8fef1b32e3a66f1e1897c955b4dc5b5b" }
 
 # Without x11 and wayland gpui_linux has no windowing backend and every window is headless.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
