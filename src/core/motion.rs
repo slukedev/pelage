@@ -219,7 +219,7 @@ impl Motion {
 
     /// The vocabulary of the platform this was built for.
     pub const fn native() -> Motion {
-        if cfg!(target_os = "macos") {
+        if cfg!(any(target_os = "macos", target_os = "ios")) {
             Self::APPLE
         } else if cfg!(target_os = "windows") {
             Self::FLUENT
