@@ -25,6 +25,7 @@ import dev.sluke.pelage.controls.ControlSize
 import dev.sluke.pelage.controls.DateKind
 import dev.sluke.pelage.controls.Dates
 import dev.sluke.pelage.controls.Levels
+import dev.sluke.pelage.controls.TextViews
 import dev.sluke.pelage.controls.WellStyle
 import dev.sluke.pelage.controls.buttonHeight
 import dev.sluke.pelage.controls.buttonTextStyle
@@ -83,6 +84,9 @@ object Metrics {
             Kind.SPINNER -> spinnerSize(fields.firstOrNull()?.toIntOrNull() ?: 2).value.let { pack(it, it) }
             Kind.LEVEL -> level(fields)
             Kind.TEXT_FIELD, Kind.SECURE_FIELD, Kind.SEARCH_FIELD, Kind.COMBO_BOX -> field(text, fields)
+            Kind.TEXT_VIEW -> textView(text, fields)
+            Kind.TABS -> tabs(text, fields)
+            Kind.LINK -> link(text, fields)
             Kind.POPUP -> popup(text, fields)
             Kind.DATE_PICKER -> date(context, text, fields)
             Kind.COLOR_WELL -> if (fields.firstOrNull()?.toIntOrNull() == WellStyle.EXPANDED) {
@@ -196,6 +200,31 @@ object Metrics {
         val size = fields.getOrNull(0)?.toIntOrNull() ?: ControlSize.REGULAR
         val style = fieldTextStyle(typography, size, fields.getOrNull(1)?.toFloatOrNull())
         return pack(280f, maxOf(56f, text.height(style) + 32f))
+    }
+
+    /** An outlined field as tall as its lines of text, with the same 16 dp above and below. */
+    private fun textView(text: Text, fields: List<String>): Long {
+        val size = fields.getOrNull(0)?.toIntOrNull() ?: ControlSize.REGULAR
+        val style = fieldTextStyle(typography, size, fields.getOrNull(1)?.toFloatOrNull())
+        val lines = TextViews.lines(fields.getOrNull(2)?.toIntOrNull() ?: 4)
+        return pack(280f, maxOf(56f, lines * text.height(style) + 32f))
+    }
+
+    /** Equal tabs as wide as the widest title and its 16 dp sides, at least Material's 90 dp. */
+    private fun tabs(text: Text, fields: List<String>): Long {
+        val titles = fields.getOrElse(0) { "" }.split('\u001e').filter { it.isNotEmpty() }
+        val symbols = fields.getOrElse(1) { "" }.split('\u001e').filter { it.isNotEmpty() }
+        val count = maxOf(titles.size, symbols.size, 1)
+        val widest = titles.maxOfOrNull { text.width(it, typography.titleSmall) } ?: 24f
+        val height = if (symbols.isNotEmpty() && titles.isNotEmpty()) 64f else TOUCH_TARGET
+        return pack(count * maxOf(90f, 16f + widest + 16f), height)
+    }
+
+    /** The title in body text with 4 dp each side, in a 48 dp touch target. */
+    private fun link(text: Text, fields: List<String>): Long {
+        val size = fields.getOrNull(1)?.toIntOrNull() ?: ControlSize.REGULAR
+        val style = fieldTextStyle(typography, size, null)
+        return pack(4f + text.width(fields.getOrElse(0) { "" }, style) + 4f, maxOf(TOUCH_TARGET, text.height(style)))
     }
 
     private fun popup(text: Text, fields: List<String>): Long {

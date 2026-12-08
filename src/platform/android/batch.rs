@@ -107,7 +107,9 @@ use crate::core::value::{CheckState, Layer, NativeValue};
 #[cfg(test)]
 mod tests;
 
-pub(crate) const PROTOCOL_VERSION: u16 = 2;
+/// 2 added the text view, tabs and link kinds and the `Lines` prop; 3 the banner, status page
+/// and split button kinds and the `ActionTitle`, `Severity` and `Compact` props.
+pub(crate) const PROTOCOL_VERSION: u16 = 3;
 pub(crate) const BATCH_MAGIC: u32 = u32::from_le_bytes(*b"NGB1");
 pub(crate) const EVENT_MAGIC: u32 = u32::from_le_bytes(*b"NGE1");
 pub(crate) const BATCH_HEADER_LEN: usize = 24;
@@ -226,13 +228,19 @@ wire_enum! {
         Snackbar = 30,
         /// A flexible top app bar that collapses as content scrolls under it.
         TopAppBar = 31,
+        /// A multi-line outlined text field that scrolls past its `Lines`.
+        TextView = 32,
+        /// Material's primary tab row.
+        Tabs = 33,
+        /// A text button in the link colour, with the link role.
+        Link = 34,
         /// A tonal strip about the whole view, with at most one button; Rust sizes its frame as it
         /// slides open, and Kotlin draws it against the frame's bottom edge.
-        Banner = 32,
+        Banner = 35,
         /// An empty state filling its frame: a symbol, a title, a description and one action.
-        StatusPage = 33,
+        StatusPage = 36,
         /// Material 3 Expressive's split button: a leading action and a trailing menu button.
-        SplitButton = 34,
+        SplitButton = 37,
         /// The window's sidebar as a Material list-detail; Kotlin draws it beside or under the page.
         Navigation = 40,
         /// The app's menu commands, as hardware keyboard shortcuts and Meta+/'s list.
@@ -335,12 +343,14 @@ wire_enum! {
         CancelIndex = 67,
         /// The node is on its way out: play the exit motion, then wait to be removed.
         Leaving = 68,
+        /// Visible lines of a text view, 1 to 40.
+        Lines = 69,
         /// The label of a banner's or status page's one button; null for none.
-        ActionTitle = 69,
+        ActionTitle = 70,
         /// 0 informational, 1 success, 2 warning, 3 error.
-        Severity = 70,
+        Severity = 71,
         /// The smaller variant, for a pane narrower than the window.
-        Compact = 71,
+        Compact = 72,
         /// Bumped each time the app asks a menu to open; Kotlin opens it once per new value.
         OpenSerial = 90,
         /// Where a menu opens, x (start) and y (end) in dp from the node's origin.
@@ -358,7 +368,7 @@ impl Prop {
             | Destructive | Expanded | Activatable | Leaving | Compact => PropType::Bool,
             ControlSize | FontWeight | ButtonKind | Checked | SelectedIndex | TrackingMode
             | Ticks | LevelStyle | MenuOrigin | Style | DateElements | Align | RowStyle
-            | CancelIndex | Severity => PropType::I32,
+            | CancelIndex | Lines | Severity => PropType::I32,
             TextGeneration | ImageHandle | OpenSerial => PropType::I64,
             FontSize | Width | Square | CornerRadius => PropType::F32,
             Value | Increment | WarningValue | CriticalValue => PropType::F64,

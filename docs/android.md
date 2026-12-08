@@ -194,6 +194,7 @@ uploads the captures and logs as `android-smoke`.
 | `native_spinner` | `LoadingIndicator`, its shapes morphing; with a fraction, `CircularWavyProgressIndicator` |
 | `native_level` | A rating is a row of Material Symbols stars; other levels a linear meter coloured by its thresholds |
 | `native_text_field` and kin | `OutlinedTextField` on `TextFieldState`, `OutlinedSecureTextField`, a search field with the Search IME action, and an exposed dropdown menu on an editable field for a combo box. The IME action submits and moves to the next hosted field |
+| `native_text_view`, `native_tabs`, `native_link` | A multi-line `OutlinedTextField` as tall as its lines, Material's `PrimaryTabRow`, and underlined primary text with a `LinkAnnotation`, so TalkBack reads a link |
 | `native_popup` | An exposed dropdown menu: a read-only field showing the selected row. `pull_down(true)` is a button that opens the menu. Submenus open in place with a back row, as Android's popup menus do |
 | `native_color_well` | A swatch that opens a sheet of Material's palette |
 | `native_date_picker` | Field-like buttons opening Material's date and time picker dialogs; `Graphical` shows the calendar inline |

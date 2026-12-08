@@ -12,6 +12,7 @@ pub(crate) mod date_picker;
 pub(crate) mod entry;
 mod image;
 mod label;
+mod link;
 pub(crate) mod menu;
 mod path_control;
 mod progress;

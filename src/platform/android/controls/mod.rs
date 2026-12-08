@@ -24,9 +24,11 @@ mod small;
 #[cfg(target_os = "android")]
 mod switch;
 pub(crate) mod symbols;
+mod tabs;
 #[cfg(test)]
 mod tests;
 mod text_field;
+mod text_view;
 mod toggles;
 
 use gpui::{Length, Style, relative};

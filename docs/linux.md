@@ -26,7 +26,7 @@ backends without naming them.
 
 | Area | Linux |
 |---|---|
-| Controls | GPUI-drawn `GtkButton`, check and radio, `AdwToggleGroup`, `GtkSwitch`, `GtkScale`, `GtkSpinButton`, `GtkEntry` (password, search, combo), dropdown, popover menus, `GtkProgressBar`, `AdwSpinner`, `GtkLevelBar`, overlay scroll bars, Nautilus path bar, `GtkCalendar` popover, colour palette |
+| Controls | GPUI-drawn `GtkButton`, check and radio, `AdwToggleGroup`, `GtkSwitch`, `GtkScale`, `GtkSpinButton`, `GtkEntry` (password, search, combo), `GtkTextView` with an overlay scroll indicator, `AdwInlineViewSwitcher` tabs, `button.link`, dropdown, popover menus, `GtkProgressBar`, `AdwSpinner`, `GtkLevelBar`, overlay scroll bars, Nautilus path bar, `GtkCalendar` popover, colour palette |
 | Text | Real editing on GPUI's input handler: IME composition, clipboard and primary selection, word movement, undo, password peek |
 | Window | Client-side decorations with an Adwaita header bar on GNOME (`button-layout` decides the controls); server-side on KDE |
 | Menus | One primary menu at the header bar's end; About last; chords bound with Ctrl for ⌘; Show Sidebar (F9) in a window with a sidebar |
