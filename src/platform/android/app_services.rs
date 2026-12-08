@@ -37,22 +37,32 @@ use crate::core::system::{
     NotificationPermission, PreparedNotification, RevealRequest, Secret, ShareOutcome,
     ShareRequest, SystemError, SystemInfo, android_dirs,
 };
+use crate::core::system::{ClipboardContent, ClipboardWrite, TaskbarProgress, Tray};
 use crate::platform::android::app_services_plan::{
     self as plan, ContextDirs, code, deleted, done, error, loaded, permission,
 };
-use crate::system::AwakeToken;
+use crate::system::{AwakeToken, PlatformTray, StateUpdates, StateWatch, TrayEvents};
 
 pub(crate) fn supports(capability: Capability) -> bool {
     match capability {
         Capability::Notifications
         | Capability::Share
         | Capability::KeepAwake
-        | Capability::SecureStorage => true,
+        | Capability::SecureStorage
+        | Capability::Clipboard => true,
         // Launchers draw badges from the app's notifications; there is no count to set.
         Capability::Badge
         | Capability::RevealInFileManager
         | Capability::LaunchAtLogin
-        | Capability::RequestAttention => false,
+        | Capability::RequestAttention
+        | Capability::ClipboardImages
+        | Capability::ClipboardFiles
+        | Capability::ClipboardChanges
+        | Capability::Tray
+        | Capability::TaskbarProgress
+        | Capability::Power
+        | Capability::Network
+        | Capability::Thermal => false,
     }
 }
 
@@ -391,6 +401,50 @@ fn wipe(env: &Env<'_>, array: &JByteArray<'_>) {
 
 /// The binary name of the Kotlin object Rust calls.
 const SERVICES: &jni::strings::JNIStr = jni_str!("dev.sluke.pelage.services.AppServices");
+
+/// Text and links through `AppServices.writeClipboard`, which marks a sensitive copy with
+/// `EXTRA_IS_SENSITIVE`; GPUI's own write never does. Images and files are not offered.
+pub(crate) fn write_clipboard(write: ClipboardWrite, _: &App) -> Result<(), SystemError> {
+    let sensitive = write.options().is_sensitive();
+    let text = match write.into_content() {
+        ClipboardContent::Text(text) | ClipboardContent::Url(text) => text,
+        _ => return Err(SystemError::Unsupported),
+    };
+    let status = call_int("writeClipboard", |env, class| {
+        let text = env.new_string(&text)?;
+        env.call_static_method(
+            class,
+            jni_str!("writeClipboard"),
+            jni_sig!("(Ljava/lang/String;Z)I"),
+            &[JValue::Object(&text), JValue::Bool(sensitive)],
+        )
+    })?;
+    done(status)
+}
+
+pub(crate) fn clipboard_change_count() -> Result<u64, SystemError> {
+    Err(SystemError::Unsupported)
+}
+
+pub(crate) fn show_tray(
+    _: Tray,
+    _: TrayEvents,
+    _: &App,
+) -> Task<Result<Box<dyn PlatformTray>, SystemError>> {
+    Task::ready(Err(SystemError::Unsupported))
+}
+
+pub(crate) fn set_taskbar_progress(
+    _: TaskbarProgress,
+    _: &Window,
+    _: &App,
+) -> Task<Result<(), SystemError>> {
+    Task::ready(Err(SystemError::Unsupported))
+}
+
+pub(crate) fn watch_system_state(_: StateUpdates, _: &App) -> Result<StateWatch, SystemError> {
+    Err(SystemError::Unsupported)
+}
 
 static SERVICES_CLASS: OnceLock<Global<JClass<'static>>> = OnceLock::new();
 

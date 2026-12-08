@@ -77,6 +77,7 @@ mod clipboard;
 mod state;
 mod tray;
 
+#[cfg_attr(target_os = "android", allow(unused_imports))]
 pub(crate) use clipboard::write_with_gpui;
 pub(crate) use state::{StateUpdates, StateWatch};
 pub(crate) use tray::{PlatformTray, TrayEvents};
