@@ -2,7 +2,7 @@
 
 ## Requirements
 
-Rust 1.97 or later on every platform, plus:
+Rust 1.97, pinned in `rust-toolchain.toml`: rustup installs it on first use with rustfmt, clippy and the iOS and Android targets. Every crate declares it as `rust-version`, so move both together. Plus:
 
 | Platform | Needs |
 |---|---|

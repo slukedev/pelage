@@ -27,10 +27,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # rust-toolchain.toml names the version, components and targets.
       - name: Toolchain
-        run: |
-          rustup toolchain install stable --profile minimal --component rustfmt
-          rustup default stable
+        run: rustup toolchain install && rustc --version --verbose
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ runner.os }}
@@ -55,11 +54,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # rust-toolchain.toml names the version, components and targets.
       - name: Toolchain
-        run: |
-          rustup toolchain install stable --profile minimal --component clippy
-          rustup default stable
-          rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+        run: rustup toolchain install && rustc --version --verbose
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ runner.os }}-ios
@@ -126,10 +123,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # rust-toolchain.toml names the version, components and targets.
       - name: Toolchain
-        run: |
-          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --component clippy
-          rustup default stable-x86_64-pc-windows-msvc
+        run: rustup toolchain install && rustc --version --verbose
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ runner.os }}
@@ -241,10 +237,9 @@ jobs:
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev mesa-vulkan-drivers \
             libx11-xcb-dev libxcb-xkb-dev libfontconfig-dev libfreetype-dev libssl-dev libzstd-dev \
             xvfb imagemagick xdotool dbus-x11 python3-dbus python3-gi
+      # rust-toolchain.toml names the version, components and targets.
       - name: Toolchain
-        run: |
-          rustup toolchain install stable --profile minimal --component rustfmt,clippy
-          rustup default stable
+        run: rustup toolchain install && rustc --version --verbose
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ runner.os }}
@@ -285,11 +280,9 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      # rust-toolchain.toml names the version, components and targets.
       - name: Toolchain
-        run: |
-          rustup toolchain install stable --profile minimal --component clippy
-          rustup default stable
-          rustup target add aarch64-linux-android x86_64-linux-android
+        run: rustup toolchain install && rustc --version --verbose
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ runner.os }}-android
