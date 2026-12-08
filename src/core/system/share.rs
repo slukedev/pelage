@@ -160,12 +160,11 @@ impl ShareRequest {
 
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 fn resolve_file(path: &Path) -> Result<PathBuf, SystemError> {
-    let canonical = fs::canonicalize(path).map_err(|error| {
-        SystemError::Failed(format!("cannot share {}: {error}", path.display()))
-    })?;
-    let metadata = fs::metadata(&canonical).map_err(|error| {
-        SystemError::Failed(format!("cannot share {}: {error}", path.display()))
-    })?;
+    // The path is the user's content, and names their account: the error names neither.
+    let failed =
+        |error: std::io::Error| SystemError::Failed(format!("cannot share a file: {error}"));
+    let canonical = fs::canonicalize(path).map_err(failed)?;
+    let metadata = fs::metadata(&canonical).map_err(failed)?;
     if !metadata.is_file() {
         return Err(SystemError::InvalidInput(
             "a shared file is a directory or not a regular file",
@@ -192,9 +191,8 @@ impl RevealRequest {
     /// The path made canonical; a file or a directory, which must exist. Blocking: call it on
     /// the background executor.
     pub fn resolve(self) -> Result<PathBuf, SystemError> {
-        fs::canonicalize(&self.path).map_err(|error| {
-            SystemError::Failed(format!("cannot reveal {}: {error}", self.path.display()))
-        })
+        fs::canonicalize(&self.path)
+            .map_err(|error| SystemError::Failed(format!("cannot reveal the path: {error}")))
     }
 }
 
@@ -409,12 +407,19 @@ mod tests {
     }
 
     #[test]
-    fn resolving_a_missing_file_fails() {
+    fn resolving_a_missing_file_fails_without_naming_it() {
         let temp = TempDir::new();
-        let result = request(vec![ShareItem::File(temp.path().join("missing"))])
+        let result = request(vec![ShareItem::File(temp.path().join("secret-plans.txt"))])
             .unwrap()
             .resolve();
-        assert!(matches!(result, Err(SystemError::Failed(_))), "{result:?}");
+        let Err(SystemError::Failed(message)) = result else {
+            panic!("{result:?}");
+        };
+        assert!(!message.contains("secret-plans"), "{message}");
+        assert!(
+            !message.contains(&*temp.path().to_string_lossy()),
+            "{message}"
+        );
     }
 
     #[cfg(unix)]
@@ -477,13 +482,14 @@ mod tests {
     }
 
     #[test]
-    fn revealing_a_missing_path_fails() {
+    fn revealing_a_missing_path_fails_without_naming_it() {
         let temp = TempDir::new();
-        assert!(matches!(
-            RevealRequest::new(&temp.path().join("missing"))
-                .unwrap()
-                .resolve(),
-            Err(SystemError::Failed(_))
-        ));
+        let result = RevealRequest::new(&temp.path().join("secret-plans"))
+            .unwrap()
+            .resolve();
+        let Err(SystemError::Failed(message)) = result else {
+            panic!("{result:?}");
+        };
+        assert!(!message.contains("secret-plans"), "{message}");
     }
 }
