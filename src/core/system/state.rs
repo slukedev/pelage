@@ -74,7 +74,7 @@ pub struct SystemState {
 pub(crate) enum StateUpdate {
     Power(PowerState),
     Network(NetworkState),
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    #[cfg_attr(any(target_os = "linux", target_os = "windows"), allow(dead_code))]
     Thermal(ThermalState),
 }
 

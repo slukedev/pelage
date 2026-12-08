@@ -51,7 +51,9 @@ pub(crate) use share::{RevealRequest, ShareRequest};
 pub use share::{ShareItem, ShareOutcome};
 pub(crate) use state::StateUpdate;
 pub use state::{NetworkState, PowerState, Reachability, SystemState, ThermalState};
-pub use tray::{RgbaIcon, TaskbarProgress, Tray, TrayEvent, TrayIcon, TrayMenuItem};
+#[cfg(target_os = "linux")]
+pub(crate) use tray::RgbaIcon;
+pub use tray::{TaskbarProgress, Tray, TrayEvent, TrayIcon, TrayMenuItem};
 
 /// Why a system call did not do what was asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
