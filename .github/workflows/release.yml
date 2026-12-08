@@ -43,7 +43,7 @@ jobs:
     needs: version
     permissions:
       contents: read
-    uses: ./.github/workflows/ci.yml
+    uses: $/.github/workflows/ci.yml
 
   # The packaging tool is the one binary the project ships; apps build the library from source.
   tool:
