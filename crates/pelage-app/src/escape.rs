@@ -329,4 +329,208 @@ mod tests {
     fn android_string_escapes_markup() {
         assert_eq!(android_string("<b>&"), "&lt;b&gt;&amp;");
     }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        /// What a reader of each format gets back from an escaped value.
+        fn unxml(text: &str) -> String {
+            let mut out = String::new();
+            let mut rest = text;
+            while let Some(at) = rest.find('&') {
+                out.push_str(&rest[..at]);
+                let end = rest[at..]
+                    .find(';')
+                    .map(|end| at + end)
+                    .unwrap_or(rest.len() - 1);
+                let entity = &rest[at + 1..end];
+                out.push(match entity {
+                    "amp" => '&',
+                    "lt" => '<',
+                    "gt" => '>',
+                    "quot" => '"',
+                    "apos" => '\'',
+                    _ => entity
+                        .strip_prefix('#')
+                        .and_then(|n| n.parse().ok())
+                        .and_then(char::from_u32)
+                        .unwrap_or('?'),
+                });
+                rest = &rest[end + 1..];
+            }
+            out.push_str(rest);
+            out
+        }
+
+        /// Backslash escapes: `\` then one character, mapped by `map`.
+        fn unbackslash(text: &str, map: impl Fn(char) -> Option<char>) -> String {
+            let mut out = String::new();
+            let mut chars = text.chars();
+            while let Some(c) = chars.next() {
+                if c == '\\' {
+                    let next = chars.next().unwrap_or('?');
+                    out.push(map(next).unwrap_or('?'));
+                } else {
+                    out.push(c);
+                }
+            }
+            out
+        }
+
+        fn undesktop(text: &str) -> String {
+            unbackslash(text, |c| match c {
+                's' => Some(' '),
+                'n' => Some('\n'),
+                't' => Some('\t'),
+                'r' => Some('\r'),
+                '\\' => Some('\\'),
+                ';' => Some(';'),
+                _ => None,
+            })
+        }
+
+        /// What the escaper promises to keep: every character but controls other than the
+        /// ones it writes as escapes, which become U+FFFD.
+        fn kept(text: &str, escaped_controls: &[char]) -> String {
+            text.chars()
+                .map(|c| {
+                    if c.is_control() && !escaped_controls.contains(&c) {
+                        '\u{FFFD}'
+                    } else {
+                        c
+                    }
+                })
+                .collect()
+        }
+
+        fn text() -> impl Strategy<Value = String> {
+            prop_oneof![
+                any::<String>(),
+                "[ a\"'<>&;%$`\\\\\\t\\n\\r\\u{0}\\u{7f}\\u{85}\\u{2028}\\u{202e}\\u{fffe}@?#=*~|()]{0,24}",
+            ]
+        }
+
+        proptest! {
+            #[test]
+            fn xml_round_trips_and_never_breaks_out(text in text()) {
+                let escaped = xml(&text);
+                prop_assert!(!escaped.contains(['<', '>', '"', '\'', '\n', '\r', '\t']));
+                let expected: String = text
+                    .chars()
+                    .map(|c| if is_xml_char(c) { c } else { '\u{FFFD}' })
+                    .collect();
+                prop_assert_eq!(unxml(&escaped), expected);
+            }
+
+            #[test]
+            fn json_round_trips_on_one_line(text in text()) {
+                let escaped = json(&text);
+                let breaks_line = |c: char| c.is_ascii_control() || matches!(c, '\u{2028}' | '\u{2029}');
+                prop_assert!(!escaped.chars().any(breaks_line), "{:?}", escaped);
+                let mut chars = escaped.chars().peekable();
+                let mut back = String::new();
+                while let Some(c) = chars.next() {
+                    if c != '\\' {
+                        prop_assert_ne!(c, '"');
+                        back.push(c);
+                        continue;
+                    }
+                    match chars.next() {
+                        Some('u') => {
+                            let hex: String = chars.by_ref().take(4).collect();
+                            back.push(char::from_u32(u32::from_str_radix(&hex, 16).unwrap()).unwrap());
+                        }
+                        Some('n') => back.push('\n'),
+                        Some('r') => back.push('\r'),
+                        Some('t') => back.push('\t'),
+                        Some(other) => back.push(other),
+                        None => prop_assert!(false, "a trailing backslash"),
+                    }
+                }
+                prop_assert_eq!(back, text);
+            }
+
+            #[test]
+            fn desktop_values_round_trip_on_one_line(text in text()) {
+                let escaped = desktop(&text);
+                prop_assert!(!escaped.contains(['\n', '\r']));
+                prop_assert!(!escaped.starts_with(' '));
+                prop_assert_eq!(undesktop(&escaped), kept(&text, &['\n', '\t', '\r']));
+                let item = desktop_list_item(&text);
+                prop_assert!(item.match_indices(';').all(|(at, _)| item[..at].ends_with('\\')));
+                prop_assert_eq!(undesktop(&item), kept(&text, &['\n', '\t', '\r']));
+            }
+
+            #[test]
+            fn an_exec_argument_reads_back_as_one_argument(arg in text()) {
+                let escaped = desktop_exec_arg(&arg);
+                prop_assert!(!escaped.contains(['\n', '\r']));
+                let quoted = undesktop(&escaped);
+                let unquoted = match quoted.strip_prefix('"').and_then(|q| q.strip_suffix('"')) {
+                    Some(inner) => {
+                        let mut out = String::new();
+                        let mut chars = inner.chars();
+                        while let Some(c) = chars.next() {
+                            match c {
+                                '\\' => {
+                                    let next = chars.next();
+                                    prop_assert!(matches!(next, Some('"' | '`' | '$' | '\\')));
+                                    out.extend(next);
+                                }
+                                '"' | '`' | '$' => prop_assert!(false, "unescaped {c} in {quoted:?}"),
+                                c => out.push(c),
+                            }
+                        }
+                        out
+                    }
+                    None => {
+                        prop_assert!(!quoted.contains([' ', '\t', '\n', '"', '\'', '\\', ';', '$', '`']));
+                        quoted
+                    }
+                };
+                prop_assert_eq!(unquoted.replace("%%", "%"), kept(&arg, &['\n', '\t', '\r']));
+            }
+
+            #[test]
+            fn rc_strings_round_trip_inside_their_quotes(text in text()) {
+                let escaped = rc(&text);
+                prop_assert!(!escaped.contains(['\n', '\r']));
+                prop_assert_eq!(escaped.replace("\"\"", "").matches('"').count(), 0);
+                let back = unbackslash(&escaped.replace("\"\"", "\""), |c| match c {
+                    'n' => Some('\n'),
+                    't' => Some('\t'),
+                    'r' => Some('\r'),
+                    '\\' => Some('\\'),
+                    _ => None,
+                });
+                prop_assert_eq!(back, kept(&text, &['\n', '\t', '\r']));
+            }
+
+            #[test]
+            fn android_strings_are_never_references_or_markup(text in text()) {
+                let escaped = android_string(&text);
+                prop_assert!(!escaped.starts_with(['@', '?']));
+                prop_assert!(!escaped.contains(['<', '>', '\n', '"']));
+                let back = unbackslash(&unxml(&escaped), |c| match c {
+                    'n' => Some('\n'),
+                    't' => Some('\t'),
+                    '\\' | '\'' | '"' | '@' | '?' => Some(c),
+                    _ => None,
+                });
+                let expected: String = text
+                    .chars()
+                    .map(|c| {
+                        if matches!(c, '\n' | '\t') || (!c.is_control() && is_xml_char(c)) {
+                            c
+                        } else {
+                            '\u{FFFD}'
+                        }
+                    })
+                    .collect();
+                prop_assert_eq!(back, expected);
+            }
+        }
+    }
 }
