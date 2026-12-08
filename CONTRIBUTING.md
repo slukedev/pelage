@@ -48,11 +48,11 @@ It must end with `== VERDICT: PASS`. Per host:
 
 | Host | `check.sh` runs | Also run |
 |---|---|---|
-| macOS | both feature configs, formatting, unit tests, the probes in `probes/`, docs, zero warnings, `./scripts/surface.sh` (the public surface stays additive). Opens small windows: run it unlocked. With both iOS targets installed, also the simulator examples, the device library and clippy for the simulator; without them it prints how to add them and skips | `scripts/ios/smoke.sh gallery <udid> shots` for a change under `src/platform/ios` or `crates/gpui-ios` (launches the gallery on a booted simulator and screenshots it) |
-| Linux | build, formatting, clippy, unit tests, docs, zero warnings, the gallery in light and dark under Xvfb. With the Android targets installed and `ANDROID_NDK_HOME` set, also clippy for `aarch64-linux-android`; with the SDK and a JDK too, the Kotlin library's unit tests and lint through the Gradle wrapper. Without them it prints what is missing and skips | `probes/linux_click.sh` after `cargo build --example linux_click`; `scripts/android/smoke.sh android_smoke <serial> shots` for a change under `src/platform/android`, `crates/gpui-android` or `android/` (with `NG_SMOKE_PAGE=controls`, `feedback` or `form` for those pages) |
-| Windows (Git Bash) | build, formatting, clippy, unit tests, docs, zero warnings | `scripts/windows/gallery.ps1 -Exe target/release/examples/gallery.exe` and `scripts/windows/smoke.ps1 -Exe target/release/examples/fluent_gallery.exe` (they click, type and screenshot; leave the desktop alone while they run) |
+| macOS | both feature configs with clippy, formatting, unit tests, the packaging crate, pinned git sources, the probes in `probes/`, docs, zero warnings, `./scripts/surface.sh` (the public surface stays additive). Opens small windows: run it unlocked. With both iOS targets installed, also the simulator examples, the device library and clippy for the simulator; without them it prints how to add them and skips | `scripts/ios/smoke.sh gallery <udid> shots` for a change under `src/platform/ios` or `crates/gpui-ios` (launches the gallery on a booted simulator and screenshots it) |
+| Linux | build, formatting, clippy, unit tests, the packaging crate, pinned git sources, docs, zero warnings, the gallery in light and dark under Xvfb. With the Android targets installed and `ANDROID_NDK_HOME` set, also clippy for `aarch64-linux-android`; with the SDK and a JDK too, the Kotlin library's unit tests and lint through the Gradle wrapper. Without them it prints what is missing and skips | `probes/linux_click.sh` after `cargo build --example linux_click`; `scripts/android/smoke.sh android_smoke <serial> shots` for a change under `src/platform/android`, `crates/gpui-android` or `android/` (with `NG_SMOKE_PAGE=controls`, `feedback` or `form` for those pages) |
+| Windows (Git Bash) | build, formatting, clippy, unit tests, the packaging crate, pinned git sources, docs, zero warnings | `scripts/windows/gallery.ps1 -Exe target/release/examples/gallery.exe` and `scripts/windows/smoke.ps1 -Exe target/release/examples/fluent_gallery.exe` (they click, type and screenshot; leave the desktop alone while they run) |
 
-CI runs all of it on the three hosts, an `ios` job on macOS (both iOS targets, clippy, docs and the simulator smoke), an `android` job on Linux (clippy for both Android targets, docs, `gpui_android`'s tests, the Kotlin library's lint, unit tests and release build, and the emulator smoke of every page), plus `cargo deny check`, and uploads screenshots and logs. A change to `src/core` or `src/controls` reaches every platform: `cargo check --all-targets --target <triple>` for the others at least (`aarch64-apple-darwin`, `aarch64-apple-ios-sim`, `x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`, `aarch64-linux-android`). The pure iOS decisions in `src/platform/ios/plan.rs` and `rules.rs`, and the Android realizer's rules, batch format and control props, build on every host, so `cargo test --lib` runs their tests anywhere.
+CI runs all of it on the three hosts (the macOS job also screenshots the gallery in light and dark with `scripts/macos/smoke.sh`), an `ios` job on macOS (both iOS targets, clippy, docs and the simulator smoke), an `android` job on Linux (clippy for both Android targets, docs, `gpui_android`'s tests, the Kotlin library's lint, unit tests and release build, and the emulator smoke of every page), plus `cargo deny check`, `scripts/sources.sh` and Gradle wrapper validation, and actionlint and zizmor on the workflows, and uploads screenshots and logs. A change to `src/core` or `src/controls` reaches every platform: `cargo check --all-targets --target <triple>` for the others at least (`aarch64-apple-darwin`, `aarch64-apple-ios-sim`, `x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`, `aarch64-linux-android`). The pure iOS decisions in `src/platform/ios/plan.rs` and `rules.rs`, and the Android realizer's rules, batch format and control props, build on every host, so `cargo test --lib` runs their tests anywhere.
 
 A change to the batch format in `src/platform/android/batch.rs` changes Kotlin's side too: regenerate the golden files and tables with `NG_WRITE_GOLDEN=1 cargo test --lib android::batch`, then run the Kotlin unit tests.
 
@@ -95,7 +95,9 @@ Each vendored crate is zed's code at that revision plus a small patch series in 
 
 ## Dependencies
 
-`cargo deny check` must pass: no known advisories, licenses from the allowlist in `deny.toml`, crates only from crates.io and the allowed git organizations. A new duplicate major version is a warning; say why it is needed in the commit message.
+`cargo deny check` must pass: no known advisories, licenses from the allowlist in `deny.toml`, crates only from crates.io and the git repositories it names, and one `gpui`. A new duplicate major version is a warning; say why it is needed in the commit message. `scripts/sources.sh` must pass too: every git dependency pinned to a full commit, every zed crate at the root `Cargo.toml`'s revision.
+
+Dependabot proposes updates weekly, a week after they are released, grouped per ecosystem. It leaves zed's crates and the `windows` crates' minor and major versions alone; those move by hand. A Gradle update needs its verification metadata regenerated, below, before it can pass.
 
 Gradle checks every artifact it resolves, plugins included, against the sha256 sums in `android/gradle/verification-metadata.xml`, and fails the build on a missing or wrong one. After changing a version in `android/gradle/libs.versions.toml` or adding a dependency, regenerate it with the tasks CI and the build script run, so every configuration they resolve is covered:
 
@@ -105,6 +107,14 @@ cd android
 ```
 
 Gradle only adds entries; delete the ones for versions you removed. AAPT2 is resolved per host OS, so for a new AGP version also add the sums of `aapt2-<version>-osx.jar` and `aapt2-<version>-windows.jar` from Google's Maven repository next to the Linux one Gradle wrote. Review the diff before committing: every new sum should belong to a dependency you meant to add. Sources and javadoc jars, which IDEs download, are trusted without sums.
+
+## Releases
+
+1. Set the version in the root `Cargo.toml`, and rename `## [Unreleased]` in `CHANGELOG.md` to `## [x.y.z] - YYYY-MM-DD` above a fresh empty `## [Unreleased]`.
+2. Merge that to `main`, then tag the merge commit `vx.y.z` and push the tag.
+3. The `release` workflow checks the tag against `Cargo.toml` and the changelog, runs all of CI on it, builds `pelage-app` for Linux, macOS and Windows, and drafts a GitHub release with a source archive, SHA-256 sums and build provenance. Read the draft and publish it.
+
+Anyone can check a file against its provenance with `gh attestation verify <file> --repo slukedev/pelage`. Nothing goes to crates.io; every crate is `publish = false`.
 
 ## Commits
 
