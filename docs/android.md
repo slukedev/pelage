@@ -206,6 +206,9 @@ uploads the captures and logs as `android-smoke`.
 | `native_opacity`, `native_cached` | As elsewhere; hosted controls fade with their content |
 | `present_alert` | `AlertDialog`: buttons at the end, dismissive left of confirming, stacked when they do not fit; destructive in the error colour. Back, with the dialog's predictive shrink, and a tap outside answer Cancel when there is one |
 | `show_toast` | `Snackbar` at the bottom, above the navigation bar and the keyboard, 600 dp wide at most; a sideways swipe dismisses it. Its time stretches to the user's accessibility timeout |
+| `native_banner` | A tonal strip (`surfaceContainerHigh`, the error container for an error) with the severity's icon, up to three lines of text and a text button, tonal when suggested, that moves under the text when both do not fit. Rust grows its frame as it opens with the motion scheme's spring; TalkBack hears it as a polite live region |
+| `native_status_page` | Material's empty state in Compose: the symbol in the on-surface-variant colour, the title as a heading in Headline Small (Title Large when compact), the description in Body Medium and a filled button, centered and scrolling when the view is short |
+| `native_split_button` | Expressive's `SplitButtonLayout`: a leading button for the action and a trailing button, checked while its `DropdownMenu` is open, its chevron turning with the motion scheme. Filled when suggested, tonal otherwise |
 | `native_form` | A hosted `LazyColumn` laid out as Android 16's Settings: a section title in the primary colour over segmented list items, then its footer. A switch row toggles as a whole, a pop-up row shows its value under the title, a text row edits in a dialog, a row that leads somewhere has a chevron, and destructive rows use the error colour |
 | `haptic` | `View.performHapticFeedback`, played only when touch feedback is on; selection and light ticks use the segment ticks on API 34 and later |
 | `Theme`, `tokens` | See Theme and motion |
@@ -232,7 +235,8 @@ APIs, most of them experimental there; the library opts in file by file, so app 
 - `LoadingIndicator`, `LinearWavyProgressIndicator` and `CircularWavyProgressIndicator`;
 - `Slider` and `VerticalSlider`;
 - `SegmentedListItem` with `ListItemDefaults.segmentedShapes` for forms;
-- `LargeFlexibleTopAppBar`.
+- `LargeFlexibleTopAppBar`;
+- `SplitButtonLayout` with `SplitButtonDefaults`' leading and trailing buttons.
 
 Built from stable parts, because Android has no such widget: the stepper (a connected pair of
 icon buttons), the colour well's palette sheet, the rating stars and level meter, the path

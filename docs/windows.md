@@ -42,6 +42,9 @@ nothing, and the log says once what to install.
 | `dialogs` | `IFileOpenDialog` / `IFileSaveDialog` on a dedicated STA thread owned by the window |
 | `present_alert` | `ContentDialog` on an overlay island over the content, with WinUI 3's style and its smoke layer; the title bar dims to match, caption buttons left live. Escape answers Cancel, Return the default button |
 | `show_toast` | `InfoBar` floating bottom center on a flyout's fill, with its action and close buttons; it raises its own UIA notification |
+| `native_banner` | An inline `InfoBar` in the severity's colours and icon, its button as the action button (`AccentButtonStyle` when suggested), measured at the width it was last laid out in, since its button moves under the title when both do not fit. It has no close button; the app hides it |
+| `native_status_page` | WinUI has none: Fluent's empty state drawn by GPUI, a 48 px Segoe Fluent Icons glyph over the title in the Subtitle style, the description in secondary text, and an accent `Button` |
+| `native_split_button` | `SplitButton` with a `MenuFlyout` of the entries. Fluent has no accent split button, so `suggested` is ignored |
 | `native_form` | Settings cards and expanders, as the Community Toolkit's `SettingsCard` and `SettingsExpander`, drawn by GPUI around WinUI controls. A card that leads somewhere is a Tab stop between the islands around it, clicked by Space or Enter, with Fluent's two-stroke focus visual under keyboard focus only |
 | `accessible_label` | `AutomationProperties.Name`; a form row's title names its control |
 | `Theme` | `UISettings` accent, dark mode, animations, transparency and text scale; `AccessibilitySettings` high contrast |
