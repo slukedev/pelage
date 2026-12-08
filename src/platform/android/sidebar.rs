@@ -312,6 +312,9 @@ impl NativeSidebar {
         self.0.changed();
     }
 
+    /// iOS only; ignored elsewhere.
+    pub fn on_search(&self, _: impl Fn(&SharedString, &mut Window, &mut App) + 'static) {}
+
     /// Windows only; ignored elsewhere.
     pub fn on_settings(&self, _: impl Fn(&mut Window, &mut App) + 'static) {}
 

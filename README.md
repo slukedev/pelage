@@ -223,14 +223,14 @@ Run the gallery with `cargo run --release --example gallery` (on iOS, `scripts/i
 - **Alerts and toasts:** `present_alert` (NSAlert sheet, `UIAlertController`, `ContentDialog`, `AdwAlertDialog`, Material's `AlertDialog`) resolves to the chosen button; `show_toast` queues one toast at a time (a glass capsule on macOS and iOS, `InfoBar` on Windows, `AdwToast` on Linux, a `Snackbar` on Android).
 - **Accessibility:** every control reports its platform role; `accessible_label` names icon-only controls and controls outside a form row.
 - **Window and chrome:** platform title bars and toolbars; Mica and dark captions on Windows; a header bar on GNOME.
-- **Sidebar:** a source list with groups, icons, expand and collapse, drag and drop, and minimal updates when the model changes. On iPhone it is a list that pushes each page, as Settings does.
+- **Sidebar:** a source list with groups, icons, row menus, expand and collapse, drag and drop, and minimal updates when the model changes. On iPhone it is a list that pushes each page, as Settings does, with a search field in its navigation bar.
 - **Menus:** the menu bar on macOS, hardware keyboard commands on iOS, a title-area menu bar on Windows, a primary menu on Linux, and context menus everywhere, all from one menu model.
 - **Theme and motion:** live light and dark, accent, high contrast and reduced motion from the OS, and dynamic colour from the wallpaper on Android; springs and curves with macOS, Fluent, Adwaita and Material 3 Expressive presets, timed by the display's refresh rate.
 - **Haptics:** `haptic` plays iPhone's and Android's feedback; a no-op elsewhere.
 - **App services:** notifications, the app badge, sharing, reveal in the file manager, launch at login, keeping the display awake, requesting attention and secure storage, plus the app's folders and identity, in `pelage::system`. `supports` says what a platform cannot do. What each platform uses: [docs/system.md](docs/system.md).
 - **Packaging:** one `NativeApp.toml` describes the app, and `pelage-app` writes every platform's icons, Info.plist, manifests and resources from it, from `build.rs` or the command line. See [docs/app.md](docs/app.md).
 - **Custom components:** `pelage::kit` gives app code each platform's spacing, radii, control heights, type, colours, focus ring, state layers and motion, with hover, press and focus tracking, so a component drawn with GPUI still feels native; `native_view` hosts a view made with AppKit, UIKit or WinUI. See [docs/components.md](docs/components.md).
-- **Platform extras (macOS only):** liquid glass and materials, Quick Look, Services, AirDrop and share sheets, window tabs.
+- **Platform extras:** pull to refresh on iPhone (`native_scroll(..).on_refresh`). On macOS only: toolbars with groups, search and share items, popovers, sheets, an inspector, liquid glass and materials, Quick Look, Services, AirDrop and share sheets, window tabs; see [docs/macos.md](docs/macos.md).
 
 Platform-only options compile everywhere and are ignored where they do not apply, so app code needs no `cfg`.
 
@@ -244,7 +244,7 @@ Platform-only options compile everywhere and are ignored where they do not apply
 ## More
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): the shared core and the per-platform realizers.
-- [docs/ios.md](docs/ios.md), [docs/android.md](docs/android.md), [docs/windows.md](docs/windows.md) and [docs/linux.md](docs/linux.md): platform notes and deployment.
+- [docs/macos.md](docs/macos.md), [docs/ios.md](docs/ios.md), [docs/android.md](docs/android.md), [docs/windows.md](docs/windows.md) and [docs/linux.md](docs/linux.md): platform notes and deployment.
 - [docs/system.md](docs/system.md): app services per platform. [docs/app.md](docs/app.md): `NativeApp.toml` and packaging.
 - [docs/components.md](docs/components.md): building your own components.
 - [CONTRIBUTING.md](CONTRIBUTING.md): building, the gate and commit style.
