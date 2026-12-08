@@ -16,7 +16,7 @@ pub const SHARE_TEXT_MAX_BYTES: usize = 64 * 1024;
 pub const SHARE_URL_MAX_BYTES: usize = 8 * 1024;
 /// Schemes never shared, whatever the app allows: they name a local file, another app's
 /// content or component, or script, and would get past the checks a [`ShareItem::File`] gets.
-const NEVER_SHARED_SCHEMES: [&str; 7] = [
+pub(crate) const NEVER_SHARED_SCHEMES: [&str; 7] = [
     "file",
     "content",
     "intent",

@@ -13,6 +13,8 @@ mod reveal;
 mod secret;
 #[cfg(test)]
 mod smoke;
+mod state;
+mod tray;
 
 use std::fs::File;
 use std::io::Read;
@@ -21,12 +23,12 @@ use std::path::PathBuf;
 use gpui::{App, Task, Window};
 
 use crate::core::system::{
-    AppDirs, AppInfo, Attention, Capability, LoginItemStatus, NotificationId,
-    NotificationPermission, PreparedNotification, RevealRequest, Secret, ShareOutcome,
-    ShareRequest, SystemError, SystemInfo, XdgEnv, app_info_from_exe, normalize_os_app_id,
-    xdg_dirs,
+    AppDirs, AppInfo, Attention, Capability, ClipboardContent, ClipboardWrite, LoginItemStatus,
+    NotificationId, NotificationPermission, PreparedNotification, RevealRequest, Secret,
+    ShareOutcome, ShareRequest, SystemError, SystemInfo, TaskbarProgress, Tray, XdgEnv,
+    app_info_from_exe, normalize_os_app_id, xdg_dirs,
 };
-use crate::system::AwakeToken;
+use crate::system::{AwakeToken, PlatformTray, StateUpdates, StateWatch, TrayEvents};
 
 pub(crate) fn supports(capability: Capability) -> bool {
     match capability {
@@ -38,6 +40,15 @@ pub(crate) fn supports(capability: Capability) -> bool {
         Capability::KeepAwake => true,
         Capability::RequestAttention => true,
         Capability::SecureStorage => true,
+        Capability::Clipboard => true,
+        // GPUI offers only text on both X11 and Wayland.
+        Capability::ClipboardImages | Capability::ClipboardFiles => false,
+        Capability::ClipboardChanges => false,
+        Capability::Tray => true,
+        Capability::TaskbarProgress => true,
+        Capability::Power => true,
+        Capability::Network => true,
+        Capability::Thermal => false,
     }
 }
 
@@ -362,6 +373,53 @@ pub(crate) fn secure_delete(
     })
 }
 
+/// Text and links through GPUI's clipboard. X11 and Wayland have no common way to mark a copy
+/// sensitive, so `sensitive` changes nothing here.
+pub(crate) fn write_clipboard(write: ClipboardWrite, cx: &App) -> Result<(), SystemError> {
+    match write.into_content() {
+        content @ (ClipboardContent::Text(_) | ClipboardContent::Url(_)) => {
+            crate::system::write_with_gpui(content, cx)
+        }
+        _ => Err(SystemError::Unsupported),
+    }
+}
+
+pub(crate) fn clipboard_change_count() -> Result<u64, SystemError> {
+    Err(SystemError::Unsupported)
+}
+
+pub(crate) fn show_tray(
+    tray: Tray,
+    events: TrayEvents,
+    cx: &App,
+) -> Task<Result<Box<dyn PlatformTray>, SystemError>> {
+    tray::show(tray, events, cx)
+}
+
+/// Fire and forget, as the badge is.
+pub(crate) fn set_taskbar_progress(
+    progress: TaskbarProgress,
+    _: &Window,
+    cx: &App,
+) -> Task<Result<(), SystemError>> {
+    let desktop_id = desktop_id();
+    let executor = cx.background_executor().clone();
+    cx.background_executor().spawn(async move {
+        bus::within(&executor, bus::CALL_TIMEOUT, "the session bus", async {
+            let connection = bus::session().await?;
+            badge::update_progress(&connection, &desktop_id, progress).await
+        })
+        .await
+    })
+}
+
+pub(crate) fn watch_system_state(
+    updates: StateUpdates,
+    cx: &App,
+) -> Result<StateWatch, SystemError> {
+    state::watch(updates, cx)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,6 +434,11 @@ mod tests {
         assert!(supports(Capability::KeepAwake));
         assert!(supports(Capability::RequestAttention));
         assert!(supports(Capability::SecureStorage));
+        assert!(supports(Capability::Clipboard));
+        assert!(!supports(Capability::ClipboardImages));
+        assert!(supports(Capability::Tray));
+        assert!(supports(Capability::Network));
+        assert!(!supports(Capability::Thermal));
     }
 
     #[test]

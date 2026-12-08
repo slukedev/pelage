@@ -1,5 +1,6 @@
 //! What `pelage::system` is asked for, and the checks every platform shares: app identity,
-//! directories, notifications, sharing, keep awake and secure storage.
+//! directories, notifications, sharing, keep awake, secure storage, the clipboard and dropped
+//! files, the tray and taskbar, and the device's power, network and thermal state.
 //!
 //! Every app input is validated here, before any platform code runs, so a bad input is the same
 //! [`SystemError::InvalidInput`] on every platform and never reaches the OS.
@@ -9,16 +10,23 @@
 use std::fmt;
 
 mod app;
+mod clipboard;
 mod dirs;
 mod lifecycle;
 mod notification;
 mod secure;
 mod share;
+mod state;
+mod tray;
 
 #[cfg(target_os = "linux")]
 pub(crate) use app::app_info_from_exe;
 pub use app::{AppInfo, DeviceKind, Os, SystemInfo};
 pub(crate) use app::{AppInfoStore, normalize_os_app_id};
+pub use clipboard::{ClipboardContent, ClipboardOptions};
+pub(crate) use clipboard::{
+    ClipboardWrite, check_paths, classify_text, image_as_png, resolve_dropped, resolve_paths,
+};
 pub use dirs::AppDirs;
 #[cfg(target_os = "android")]
 pub(crate) use dirs::android_dirs;
@@ -41,6 +49,9 @@ pub use secure::Secret;
 pub(crate) use secure::{validate_account, validate_secret, validate_service};
 pub(crate) use share::{RevealRequest, ShareRequest};
 pub use share::{ShareItem, ShareOutcome};
+pub(crate) use state::StateUpdate;
+pub use state::{NetworkState, PowerState, Reachability, SystemState, ThermalState};
+pub use tray::{RgbaIcon, TaskbarProgress, Tray, TrayEvent, TrayIcon, TrayMenuItem};
 
 /// Why a system call did not do what was asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,6 +97,24 @@ pub enum Capability {
     KeepAwake,
     RequestAttention,
     SecureStorage,
+    /// Copying and pasting text and links.
+    Clipboard,
+    /// Copying and pasting images, as PNG.
+    ClipboardImages,
+    /// Copying and pasting files.
+    ClipboardFiles,
+    /// A clipboard change count to compare, asked without reading the clipboard.
+    ClipboardChanges,
+    /// A status item in the menu bar, notification area or system tray.
+    Tray,
+    /// Progress on the app's Dock tile or taskbar button.
+    TaskbarProgress,
+    /// Low power mode and the power source, reported as they change.
+    Power,
+    /// Network reachability, reported as it changes.
+    Network,
+    /// The device's thermal state, reported as it changes.
+    Thermal,
 }
 
 impl Capability {
@@ -100,6 +129,15 @@ impl Capability {
             Self::KeepAwake,
             Self::RequestAttention,
             Self::SecureStorage,
+            Self::Clipboard,
+            Self::ClipboardImages,
+            Self::ClipboardFiles,
+            Self::ClipboardChanges,
+            Self::Tray,
+            Self::TaskbarProgress,
+            Self::Power,
+            Self::Network,
+            Self::Thermal,
         ]
     }
 }
@@ -228,7 +266,7 @@ mod tests {
     }
 
     /// The variant declared last.
-    const LAST: Capability = Capability::SecureStorage;
+    const LAST: Capability = Capability::Thermal;
 
     /// Its place in declaration order. The match has no wildcard, so a new variant stops this
     /// test compiling: give it the next number, make it [`LAST`], and list it in `all()`.
@@ -242,6 +280,15 @@ mod tests {
             Capability::KeepAwake => 5,
             Capability::RequestAttention => 6,
             Capability::SecureStorage => 7,
+            Capability::Clipboard => 8,
+            Capability::ClipboardImages => 9,
+            Capability::ClipboardFiles => 10,
+            Capability::ClipboardChanges => 11,
+            Capability::Tray => 12,
+            Capability::TaskbarProgress => 13,
+            Capability::Power => 14,
+            Capability::Network => 15,
+            Capability::Thermal => 16,
         }
     }
 
