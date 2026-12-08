@@ -1,3 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The library declares no components; the app declares NativeGpuiActivity. -->
-<manifest />
+<!-- The app declares NativeGpuiActivity. The library adds what `native_gpui::system` needs:
+     POST_NOTIFICATIONS, asked for only when the app calls request_notification_permission (an
+     app that never notifies can drop it with tools:node="remove"), and a provider that is not
+     exported and serves only the files `system::share` stages, by grant. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application>
+        <provider
+            android:name="dev.sluke.nativegpui.services.ShareFileProvider"
+            android:authorities="${applicationId}.nativegpui.share"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

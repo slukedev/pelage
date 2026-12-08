@@ -1,0 +1,60 @@
+# The fixture behind the golden files: every field set. The tests write icon.png, icon-dark.png,
+# icon-tinted.png and icon.svg next to a copy of this file.
+
+[app]
+name = "Field Notes"
+id = "com.example.field-notes"
+version = "1.4.2"
+build = 42
+publisher = "Example Ltd"
+description = "Notes that sync across your devices."
+category = "productivity"
+copyright = "Copyright 2026 Example Ltd"
+accent = "#1E6FD9"
+executable = "field-notes"
+license = "MIT"
+homepage = "https://example.com/notes"
+release_date = "2026-12-01"
+
+[icon]
+source = "icon.png"
+dark = "icon-dark.png"
+tinted = "icon-tinted.png"
+background = "#F4F1EA"
+android_inset = 21
+linux_svg = "icon.svg"
+
+[urls]
+schemes = ["fieldnotes"]
+
+[[documents]]
+name = "Field Notes Document"
+extensions = ["fnote"]
+mime = "application/vnd.example.fieldnotes"
+role = "editor"
+
+[[documents]]
+name = "Plain Text"
+extensions = ["txt", "text"]
+mime = "text/plain"
+uti = "public.plain-text"
+
+[permissions]
+camera = "Attach photos to a note."
+microphone = "Record voice notes."
+location = "Tag a note with where you wrote it."
+notifications = "Remind you about a note."
+
+[platforms.macos]
+minimum = "26.0"
+
+[platforms.ios]
+minimum = "26.0"
+
+[platforms.android]
+min_sdk = 31
+
+[platforms.windows]
+msix_publisher = "CN=Example Ltd, O=Example Ltd, C=GB"
+
+[platforms.linux]

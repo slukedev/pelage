@@ -135,12 +135,55 @@ One `ComponentActivity` holds GPUI's `SurfaceView` and a single `ComposeView` ab
 - One process, one task, one activity. Multiple windows and desktop windowing are new work in `crates/gpui-android`, not an API change.
 - The sidebar, menus, context menus, file pickers, the accessibility mirror and the soft keyboard for GPUI-drawn text are realized on Android; picking folders answers `DialogError::Unavailable`, and [docs/android.md](docs/android.md) lists the rest of the limits.
 
+## ADR-004: App services and packaging
+
+**Status:** Accepted  **Date:** 2026-12-05  **Deciders:** Luke
+
+### Context
+
+- An app that looks native still has to ship: an icon set, an `Info.plist`, an MSIX manifest, a desktop entry, an Android manifest, and the same name, id and version in each. Every platform spells them differently, and a typo shows up only on that platform.
+- Apps also need the system around them: notifications, a badge, sharing, launch at login, keeping the display awake, secure storage, their own folders. Each platform has a current API for each (`UNUserNotificationCenter`, `SMAppService`, the Windows App SDK's `AppNotificationManager`, xdg-desktop-portal, `NotificationManagerCompat`, Android Keystore) and older ones that still work but are deprecated or weaker.
+- Not every platform has every service. Linux has no share sheet, phones have no login items, Android has no badge count. A call that does nothing in silence hides that from the app.
+- Most of these calls block (the Keychain, D-Bus, the registry, JNI) or prompt the user, and the UI thread must never wait on them.
+- Secrets and paths cross a trust boundary here: what the app passes in, and what the OS hands back.
+
+### Decision
+
+Two parts, apart from the controls.
+
+`native_gpui::system`, a facade like `dialogs`, over a pure core in `src/core/system` and one `app_services` module per platform. The core validates every input and owns every decision that needs no OS: id and text rules, the folder layout, badge clamping, share requests that parse links and resolve paths. It is crate-private; only what `native_gpui::system` re-exports is public. The platform module makes the OS calls. Every call that can block returns a `Task` that settles on the background executor or through the OS's own callback. `supports(Capability)` answers, without I/O, what the platform cannot do at all, and those calls answer `SystemError::Unsupported`.
+
+| Concern | macOS | iOS | Windows | Linux | Android |
+|---|---|---|---|---|---|
+| Notifications | `UNUserNotificationCenter` | `UNUserNotificationCenter` | `AppNotificationManager` | Notification portal or server | `NotificationManagerCompat` |
+| Launch at login | `SMAppService` | none | `Run` key or MSIX `StartupTask` | autostart entry or Background portal | none |
+| Secure storage | Keychain | Keychain | Credential Manager | Secret Service, encrypted session | Keystore AES-GCM |
+
+`crates/native-gpui-app`, a workspace crate with no GPUI dependency. It reads and validates `NativeApp.toml` and writes every platform's icons and packaging files deterministically, from `build.rs` or as a command. Its build helper sets the `NATIVE_GPUI_APP_*` variables that `app_info!()` reads, so the running app and its packages agree on who it is. [docs/system.md](docs/system.md) and [docs/app.md](docs/app.md) have the details.
+
+### Options considered
+
+- **A. One facade, a pure core, a module per platform (chosen).** Validation and decisions are written once and tested on any host; each platform is a thin layer of OS calls. App code needs no `cfg`.
+- **B. Recommend existing crates (`notify-rust`, `keyring`, `directories`, `auto-launch`).** Less code here, but each covers some platforms, with its own error type and threading, and some use older APIs (`notify-rust` posts through `NSUserNotification` on macOS). None covers iOS and Android together. Rejected; `oo7` is used on Linux, behind the same facade.
+- **C. A no-op where a platform lacks a service.** Simpler for the app until it ships a button that does nothing. Rejected for `Unsupported` and `supports`, except `request_attention`, which is documented as nothing on phones.
+- **D. Packaging through each platform's tools only (Xcode, `cargo-bundle`, Gradle, `makeappx`).** Those still sign and pack; they do not share one description of the app, and some need the platform to run. Rejected for generation; signing stays with the platform tools.
+
+### Consequences
+
+- Apps call `system::notify(..)` and get each platform's notification, or an error that says what is missing.
+- Each platform's pure decisions sit in their own files, compiled with `cfg(test)` on every host, so `cargo test --lib` on Linux covers the macOS, iOS, Windows and Android mappings.
+- macOS notifications and login items need an app bundle; Windows notifications need the Windows App Runtime; the Linux services need a session bus. Each answers `Unavailable` without them.
+- The Android library declares `POST_NOTIFICATIONS`, a `FileProvider` for shared files and a default notification icon, which apps can remove or replace.
+- `native-gpui-app` is tested and linted in CI on Linux; its golden files change with any change to a generated format.
+
 ## Layout
 
 ```
 src/
   lib.rs              re-exports; shared names everywhere, macOS-only names under cfg
   dialogs.rs          file dialogs, links, the screen colour picker: one API, a Task per call
+  system.rs           app services: notifications, badge, share, reveal, login, keep awake,
+                      attention, secure storage, folders, identity; app_info!, AwakeGuard, SecureStore
   core/               platform-neutral, #[deny(unsafe_code)]
     value.rs          NativeValue, ValueKind, ControlSize, Layer, CheckState, FileType, Symbol, handlers
     host.rs           Host<S: Surface>: slots, generation GC, paint order, restack plan, focus links, Dispatch
@@ -155,12 +198,17 @@ src/
     dialogs.rs        what a dialog is asked for: file types, starting folder, link schemes
     alert.rs          AlertStyle, AlertRole, AlertKeys: the buttons Return and Escape pick
     toast.rs          ToastQueue: one toast shown, the rest queued, timed while not hovered
+    system/           app services' checks and decisions: AppInfo and id rules, folder layouts,
+                      Notification, ShareRequest (resolves paths), Secret (zeroized), errors
   controls/           builders, the public API: props and setters shared by every platform
     alert.rs toast.rs form.rs   present_alert, show_toast, native_form and its rows
   platform/
     mod.rs            the realizer contract
     interim.rs        GPUI's prompt, where WinUI cannot show an alert
     shell_dialogs.rs  GPUI's own file panels (macOS, Windows)
+    */app_services    native_gpui::system per platform; their pure rules (macos/app_services/rules.rs,
+                      ios/app_services_rules.rs, windows/app_services_rules.rs,
+                      android/app_services_plan.rs) are tested on any host
     macos/            AppKitSurface, NativeHost = Host<AppKitSurface>, controls/, chrome/, materials/,
                       feedback.rs, menus, quicklook, services, surfaces, system/ (tokens, wording)
     ios/              UIKitSurface, NativeHost = Host<UIKitSurface>, controls/, feedback/ (alert,
@@ -178,6 +226,9 @@ src/
                       semantics mirror), dialogs and picks (SAF answers), scroll;
                       rules.rs, batch.rs and the controls' props are pure, tested on any host;
                       see docs/android.md
+crates/native-gpui-app  NativeApp.toml: validation, icons (.icns, .ico, PNG sets), Info.plist, MSIX and
+                      application manifests, .res, desktop entry, AppStream, Android resources; the
+                      build.rs helper; no GPUI dependency
 crates/winui          WinUI 3 bindings, the island host and the Windows App SDK bootstrap
 crates/gpui-macos     vendored zed gpui_macos + patches
 crates/gpui-ios       GPUI's iOS platform: UIScene lifecycle, CAMetalLayer view, display link, touch,
@@ -190,7 +241,8 @@ crates/gpui-platform  vendored zed gpui_platform with iOS and Android branches
 crates/gpui-windows   vendored zed gpui_windows + patches (island z-order, message filter)
 android/              the Gradle project: nativegpui (the Kotlin library: NativeGpuiActivity, the
                       ComposeView control layer, Material 3 Expressive composables, navigation/,
-                      menus/, dialogs/, links/, the InputConnection, theme feed)
+                      menus/, dialogs/, links/, the InputConnection, theme feed, services/:
+                      notifications, share sheet and FileProvider, Keystore secure store)
                       and sample (the APK that packages an example's library)
 ```
 
@@ -264,6 +316,11 @@ are GPUI-drawn except on iOS and Android and hold native controls, each named by
 - On iOS a picked file's security scope is opened only for files the user picked, and held for the newest 32. Saved bytes are staged in the app's `tmp` and deleted after the export. The pasteboard is read only when the app pastes; enabling Paste asks `hasStrings`, which never prompts.
 - On Android, Kotlin holds each activity as a handle (index and generation), never a pointer. Every native method checks it runs on the UI thread, and a panic aborts instead of unwinding into ART. A batch from a different protocol version is refused.
 - Android apps export only their launcher activity, opt into `enforceIntentFilter`, declare no storage permission and read files through the Storage Access Framework only. Links refuse `intent:`, `android-app:`, `file:`, `content:` and `javascript:` whatever the allowlist says, and Kotlin parses the link again before it opens it.
+- App services check every input in `core::system` before any of it reaches the OS. Shared links are parsed there, and `file`, `content`, `intent`, `android-app`, `javascript`, `data` and `vbscript` links are refused whatever the app's allowlist says. Errors and log lines name the backend, never a secret, an account or notification text.
+- A `Secret` is zeroized on drop, prints as redacted and has no `Display`. Secrets live in the Keychain (this device only, after first unlock, never synced; an unsigned macOS build falls back to the login keychain, which stays on the Mac), Credential Manager (local machine), the Secret Service over an encrypted session (plain sessions are refused), or files encrypted with AES-256-GCM under an Android Keystore key in `no_backup/`, named by a hash of service and account.
+- Shared and revealed paths are canonicalized off the UI thread, and must be regular files to share; the resolved path is what reaches the OS. On Android shared files are staged in one cache folder, the only one the library's non-exported `FileProvider` serves, by a read grant.
+- A Linux autostart entry quotes and escapes the executable's path for `Exec`; the Background portal gets an argument list, never a shell string. Nothing shells out.
+- `native-gpui-app` escapes every value for its format (XML, plist, desktop entry, `.rc`, Java properties), reads icons only inside the manifest's folder after resolving symlinks, checks PNG and SVG limits before decoding, and writes only inside the output folder, refusing a directory there that links elsewhere.
 - CI runs `cargo deny` (advisories and licenses) on every push.
 
 ## Deployment (Windows)

@@ -23,7 +23,12 @@ self-contained = []
 [dependencies]
 gpui = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232" }
 image = "0.25"
+log = "0.4"
 raw-window-handle = "0.6"
+# Parses links before `system::share` hands them to any platform.
+url = "2.5"
+# Wipes a `system::Secret` from memory when it is dropped.
+zeroize = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
@@ -32,6 +37,8 @@ objc2 = "0.6"
 objc2-app-kit = "0.3.2"
 objc2-core-foundation = "0.3.2"
 objc2-foundation = "0.3.2"
+# `system::keep_awake`'s power assertion.
+objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std", "pwr_mgt"] }
 objc2-quartz-core = "0.3.2"
 objc2-quick-look-ui = { version = "0.3.2", default-features = false, features = [
     "std",
@@ -48,6 +55,31 @@ objc2-quick-look-thumbnailing = { version = "0.3.2", default-features = false, f
     "QLThumbnailGenerator",
     "QLThumbnailRepresentation",
 ] }
+# Keychain items for `system::SecureStore`.
+objc2-security = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "SecBase",
+    "SecItem",
+] }
+# Launch at login for `system`, through SMAppService.
+objc2-service-management = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "SMAppService",
+    "objc2",
+    "objc2-foundation",
+] }
+# Notifications for `system`.
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "block2",
+    "UNError",
+    "UNNotification",
+    "UNNotificationContent",
+    "UNNotificationRequest",
+    "UNNotificationSettings",
+    "UNNotificationSound",
+    "UNUserNotificationCenter",
+] }
 # without font-kit you get NoopTextSystem and no text.
 gpui_macos = { path = "crates/gpui-macos", features = ["font-kit"] }
 
@@ -60,25 +92,51 @@ objc2 = "0.6"
 objc2-core-foundation = "0.3.2"
 objc2-foundation = "0.3.2"
 objc2-quartz-core = "0.3.2"
+# Keychain items for `system::SecureStore`.
+objc2-security = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "SecBase",
+    "SecItem",
+] }
 objc2-ui-kit = "0.3.2"
+# Notifications and the app badge for `system`.
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "bitflags",
+    "block2",
+    "UNError",
+    "UNNotification",
+    "UNNotificationContent",
+    "UNNotificationRequest",
+    "UNNotificationSettings",
+    "UNNotificationSound",
+    "UNNotificationTrigger",
+    "UNUserNotificationCenter",
+] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 # The realizer's hooks into the GPUI window and the JNI entry `android_main!` writes.
 futures-channel = "0.3"
 gpui_android = { path = "crates/gpui-android" }
+# `system`'s calls into the Kotlin library's `AppServices`.
+jni = "0.22.4"
 log = { version = "0.4", default-features = false, features = ["std"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Without x11 and wayland gpui_linux has no windowing backend: named here so apps get both.
 gpui_linux = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232", features = ["x11", "wayland"] }
-ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings", "file_chooser", "open_uri", "screenshot"] }
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings", "file_chooser", "open_uri", "screenshot", "background"] }
 futures-channel = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 # The local zone from TZ or /etc/localtime, rules from /usr/share/zoneinfo; UTC if neither exists.
 jiff = { version = "1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+# `O_PATH`, so revealing a FIFO or device never opens it.
+libc = "0.2"
 log = "0.4"
+# Secret Service over an encrypted session, the Secret portal in a sandbox; gpui_linux already
+# builds it with these features.
+oo7 = { version = "0.6", default-features = false, features = ["async-std", "native_crypto"] }
 unicode-segmentation = "1.10"
-url = "2.5"
 # Asks X11 whether a window manager runs; without one nothing else draws a close button.
 x11rb = { version = "0.13", default-features = false }
 
@@ -87,17 +145,35 @@ futures = "0.3"
 gpui_windows = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232" }
 log = "0.4"
 windows = { version = "0.62", features = [
+    "ApplicationModel",
+    "ApplicationModel_DataTransfer",
     "Foundation",
+    "Storage",
+    "Storage_Streams",
     "UI",
     "UI_ViewManagement",
     "Wdk_System_SystemServices",
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Security_Credentials",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_Packaging_Appx",
+    "Win32_System_Com",
+    "Win32_System_Power",
+    "Win32_System_Registry",
     "Win32_System_SystemInformation",
+    "Win32_System_Threading",
     "Win32_System_Time",
+    "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# The `IIterable` of files a share hands to `DataPackage`; `windows` does not re-export it.
+windows-collections = "0.3"
 winui = { package = "native-gpui-winui", path = "crates/winui" }
 
 [dev-dependencies]
@@ -148,6 +224,11 @@ required-features = ["gpui_macos/font-kit", "private-api"]
 [[example]]
 name = "gallery"
 path = "examples/gallery.rs"
+
+# Every platform, like the gallery: `native_gpui::system` in a settings window.
+[[example]]
+name = "app_services"
+path = "examples/app_services.rs"
 
 # Windows only: gpui_windows is a dependency there alone.
 [[example]]

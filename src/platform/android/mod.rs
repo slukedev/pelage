@@ -5,6 +5,11 @@
 
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) mod a11y;
+#[cfg(target_os = "android")]
+pub(crate) mod app_services;
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod app_services_plan;
 pub(crate) mod batch;
 #[cfg(target_os = "android")]
 mod context_menu;

@@ -1,6 +1,7 @@
 //! Linux: controls drawn with GPUI to libadwaita's spec (Breeze's deltas on KDE), the window's
 //! chrome as an Adwaita header bar, and the desktop reached through xdg-desktop-portal.
 
+pub(crate) mod app_services;
 pub mod chrome;
 pub(crate) mod controls;
 pub(crate) mod desktop;

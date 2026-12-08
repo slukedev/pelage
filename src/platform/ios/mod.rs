@@ -1,11 +1,14 @@
 //! iOS: real UIKit controls hosted over GPUI's view, as macOS hosts AppKit's, from the same
 //! shared builders. iPhone only: every control is sized for compact width, touch and Dynamic Type.
 
+pub(crate) mod app_services_rules;
 pub(crate) mod form_layout;
 pub(crate) mod navigation;
 pub(crate) mod plan;
 pub(crate) mod rules;
 
+#[cfg(target_os = "ios")]
+pub(crate) mod app_services;
 #[cfg(target_os = "ios")]
 pub(crate) mod context_menu;
 #[cfg(target_os = "ios")]

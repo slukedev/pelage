@@ -42,6 +42,7 @@ import dev.sluke.nativegpui.dialogs.Pickers
 import dev.sluke.nativegpui.links.Links
 import dev.sluke.nativegpui.menus.KeyShortcuts
 import dev.sluke.nativegpui.navigation.NavigationFrame
+import dev.sluke.nativegpui.services.AppServices
 import dev.sluke.nativegpui.surface.GpuiSurfaceView
 import dev.sluke.nativegpui.theme.ThemeFeed
 import java.nio.ByteBuffer
@@ -78,6 +79,9 @@ open class NativeGpuiActivity : ComponentActivity() {
         WindowCompat.enableEdgeToEdge(window)
         window.isNavigationBarContrastEnforced = false
         DebugLog.enabled = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        // Before the library loads and before the activity starts: Rust may ask for app info as
+        // soon as it runs, and a result launcher must be registered before STARTED.
+        AppServices.attach(this)
         applyDebugEnvironment()
         if (!loadLibrary()) {
             finish()

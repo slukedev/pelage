@@ -8,6 +8,8 @@ Windows.
   `DispatcherQueue`, the XAML `Application` with `XamlControlsResources`, and XAML itself.
 - `Island` is one `DesktopWindowXamlSource` in a parent HWND: place, show, hide, z-order and focus.
 - `pre_translate` must see every message of the UI thread before it is translated.
+- `bindings` also holds `AppNotificationManager` and `AppNotification` from the Foundation
+  package, which work once the bootstrapper has run.
 - Only `HWND`, `MSG` and `RECT` cross into other `windows` crate versions, as raw values.
 
 ## Deployment

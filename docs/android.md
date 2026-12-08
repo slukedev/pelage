@@ -83,7 +83,7 @@ The Gradle project has two modules:
 
 | Module | What it is |
 |---|---|
-| `nativegpui` | The library: `NativeGpuiActivity`, the control layer and every composable, the theme feed and the JNI bridge. Declares no components and no permissions |
+| `nativegpui` | The library: `NativeGpuiActivity`, the control layer and every composable, the theme feed and the JNI bridge. Declares one provider, not exported, for shared files, and `POST_NOTIFICATIONS` (see System services) |
 | `sample` | An app that packages one example's library, named by `-PngExample=<example>` |
 
 Both use compileSdk 37.2 and minSdk 31; the sample targets SDK 36. Versions are pinned in
@@ -160,6 +160,8 @@ uploads the captures and logs as `android-smoke`.
 | `allowBackup="false"` and `dataExtractionRules` in the sample | Nothing the sample stores leaves the device: `allowBackup="false"` alone stops cloud backup only, and from Android 12 a device-to-device transfer still copies app data, so `res/xml/data_extraction_rules.xml` excludes every domain, credential and device protected, from both. Backup is the app's choice; copy the rules, or include what you want backed up. Not covered: files the user picks through the Storage Access Framework (theirs, not the app's), and a debuggable build, whose data `adb shell run-as` reads anyway |
 | No storage permission | Files come through the Storage Access Framework only, one grant per pick |
 | `NG_*` launch extras in debuggable builds only | A release build takes nothing from its launch intent |
+| `POST_NOTIFICATIONS` in the library's manifest | `system::notify` works without manifest edits. Android asks the user only when the app calls `request_notification_permission`; an app that never notifies removes it with `<uses-permission android:name="android.permission.POST_NOTIFICATIONS" tools:node="remove" />`, and `notify` and the permission calls then answer `Unavailable` |
+| `ShareFileProvider`, not exported | Serves only `cache/native-gpui-share/`, where `system::share` stages files, by a read grant to the app the user picks. Its authority is `<applicationId>.nativegpui.share`; it is a subclass, so the app's own `FileProvider` does not clash with it |
 
 - **Links.** `open_url` opens `http`, `https` and `mailto`; `open_url_allowing` takes the app's
   own list. `intent:`, `android-app:`, `file:`, `content:` and `javascript:` are refused whatever
@@ -333,6 +335,42 @@ answers `DialogError::Unavailable`. `open_url` opens http and https links in a C
 any other scheme the app allowed through a browsable `ACTION_VIEW` intent, the scheme checked
 again in Kotlin. `pick_color` shows a Material colour sheet.
 
+### System services
+
+`native_gpui::system` goes through the library's `AppServices`, which `NativeGpuiActivity`
+attaches in `onCreate`. Blocking work (Keystore, files, the notification service) runs on GPUI's
+background threads; the permission prompt, the share sheet and the screen flag on the UI thread.
+
+- **Notifications** post through `NotificationManagerCompat` in one channel named after the app,
+  tagged with the notification's id; the subtitle is the sub text in the header and a long body
+  expands. Tapping one opens the launcher activity. A thread's notifications form a group with
+  a silent summary, which goes when the last of them is withdrawn. On Android 13 and later
+  `request_notification_permission` shows the system's prompt (one at a time; a second request
+  answers `Unavailable`), and `notification_permission` answers `NotDetermined` until the user
+  has been asked, and while Android would still ask again. The small icon is the drawable
+  `ic_stat_notify`: declare your own of that name, a white glyph on transparency, or let
+  `native-gpui-app` generate one ([app.md](app.md)).
+- **The badge** is `Unsupported`: launchers draw it from the app's notifications.
+- **Share** opens the system's share sheet. Files are copied into `cache/native-gpui-share/`
+  (up to 1 GiB per share) and shared as `content://` URIs with a read grant. Copies stay an
+  hour, for receivers that read late, and go at a later share or the next launch. Android does
+  not report a dismissed sheet, so the answer is `Shared` once it shows.
+- **Keep awake** sets `FLAG_KEEP_SCREEN_ON` while any guard lives, again on every activity that
+  resumes.
+- **Secure storage** encrypts each secret with AES-256-GCM under one Android Keystore key
+  (StrongBox where the device has it, no user authentication), into `no_backup/native-gpui-secure/`.
+  Files are named by a SHA-256 of service and account, which are also bound in as associated
+  data, and written atomically. A secret whose key is gone or permanently invalidated, or whose
+  file does not decrypt, is deleted and loads as `None`; any other Keystore failure (some
+  devices report a passing one as an unrecoverable key) answers `Unavailable` and keeps the key
+  and every item.
+- **App info** is the package name (`_` as `-`), label, `versionName` and `longVersionCode`;
+  **system info** `Build.VERSION.RELEASE`, the default locale, and `Tablet` from a smallest width
+  of 600 dp; **app dirs** `files/config`, `files/data`, `cache` and `no_backup/logs`.
+- Reveal in file manager and launch at login are `Unsupported`; `request_attention` does nothing.
+
+Every platform's behaviour is in [system.md](system.md).
+
 ### The gallery
 
 `examples/gallery.rs` runs on Android unchanged: `scripts/android/run.sh gallery`.
@@ -354,8 +392,8 @@ listed under What is native.
 - Material's date and time pickers have no seconds.
 - Fixed hues (`SystemColor::SystemBlue` and the rest) are not yet harmonized toward the dynamic
   primary colour.
-- Not there yet: credentials, thermal state, keep-screen-on, mouse pointer icons, opening the app
-  from a link (`on_open_urls`) and a share sheet.
+- Not there yet: thermal state, mouse pointer icons and opening the app from a link
+  (`on_open_urls`).
 - Only `arm64-v8a` and `x86_64` are built. The CI emulator renders on the CPU; real devices run
   only when someone installs a build.
 

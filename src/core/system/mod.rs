@@ -1,0 +1,312 @@
+//! What `native_gpui::system` is asked for, and the checks every platform shares: app identity,
+//! directories, notifications, sharing, keep awake and secure storage.
+//!
+//! Every app input is validated here, before any platform code runs, so a bad input is the same
+//! [`SystemError::InvalidInput`] on every platform and never reaches the OS.
+//!
+//! The module is private to the crate: apps see only what `native_gpui::system` re-exports.
+
+use std::fmt;
+
+mod app;
+mod dirs;
+mod lifecycle;
+mod notification;
+mod secure;
+mod share;
+
+#[cfg(target_os = "linux")]
+pub(crate) use app::app_info_from_exe;
+pub use app::{AppInfo, DeviceKind, Os, SystemInfo};
+pub(crate) use app::{AppInfoStore, normalize_os_app_id};
+pub use dirs::AppDirs;
+#[cfg(target_os = "android")]
+pub(crate) use dirs::android_dirs;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) use dirs::apple_dirs;
+pub(crate) use dirs::create_app_dirs;
+#[cfg(any(target_os = "android", test))]
+pub(crate) use dirs::create_private_dir;
+#[cfg(target_os = "windows")]
+pub(crate) use dirs::windows_dirs;
+#[cfg(target_os = "linux")]
+pub(crate) use dirs::{XdgEnv, xdg_dirs};
+pub(crate) use lifecycle::validate_awake_reason;
+pub use lifecycle::{Attention, LoginItemStatus};
+pub use notification::{Notification, NotificationId, NotificationPermission};
+pub(crate) use notification::{PreparedNotification, clamp_badge};
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "ios", test))]
+pub(crate) use secure::SECRET_MAX_BYTES;
+pub use secure::Secret;
+pub(crate) use secure::{validate_account, validate_secret, validate_service};
+pub(crate) use share::{RevealRequest, ShareRequest};
+pub use share::{ShareItem, ShareOutcome};
+
+/// Why a system call did not do what was asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SystemError {
+    /// This platform has no such thing. [`supports`](crate::system::supports) says so up front.
+    Unsupported,
+    /// The platform has it, but not now: no bundle id, no portal, no daemon. The text says what
+    /// is missing.
+    Unavailable(String),
+    /// The user or a policy said no.
+    Denied,
+    /// The input was rejected before anything reached the OS. The text says which rule it broke.
+    InvalidInput(&'static str),
+    /// The OS call failed. The text is safe to show and never holds a secret.
+    Failed(String),
+}
+
+impl fmt::Display for SystemError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unsupported => f.write_str("not supported on this platform"),
+            Self::Unavailable(what) => write!(f, "unavailable: {what}"),
+            Self::Denied => f.write_str("denied by the user or a policy"),
+            Self::InvalidInput(rule) => write!(f, "invalid input: {rule}"),
+            Self::Failed(what) => write!(f, "failed: {what}"),
+        }
+    }
+}
+
+impl std::error::Error for SystemError {}
+
+/// What a platform may or may not do, asked with
+/// [`supports`](crate::system::supports) so an app can hide what it cannot offer.
+#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
+#[non_exhaustive]
+pub enum Capability {
+    Notifications,
+    Badge,
+    Share,
+    RevealInFileManager,
+    LaunchAtLogin,
+    KeepAwake,
+    RequestAttention,
+    SecureStorage,
+}
+
+impl Capability {
+    /// Every capability, in declaration order.
+    pub fn all() -> &'static [Capability] {
+        &[
+            Self::Notifications,
+            Self::Badge,
+            Self::Share,
+            Self::RevealInFileManager,
+            Self::LaunchAtLogin,
+            Self::KeepAwake,
+            Self::RequestAttention,
+            Self::SecureStorage,
+        ]
+    }
+}
+
+/// One line of text: no control characters at all, at most `max_bytes`, and not blank when
+/// `required`.
+pub(crate) fn check_line(
+    text: &str,
+    max_bytes: usize,
+    required: bool,
+    rules: TextRules,
+) -> Result<(), SystemError> {
+    if required && text.trim().is_empty() {
+        return Err(SystemError::InvalidInput(rules.blank));
+    }
+    if text.len() > max_bytes {
+        return Err(SystemError::InvalidInput(rules.too_long));
+    }
+    if text.chars().any(char::is_control) {
+        return Err(SystemError::InvalidInput(rules.control));
+    }
+    Ok(())
+}
+
+/// Text that may span lines: as [`check_line`], except that line feeds, carriage returns and
+/// tabs are allowed.
+pub(crate) fn check_text(
+    text: &str,
+    max_bytes: usize,
+    required: bool,
+    rules: TextRules,
+) -> Result<(), SystemError> {
+    if required && text.trim().is_empty() {
+        return Err(SystemError::InvalidInput(rules.blank));
+    }
+    if text.len() > max_bytes {
+        return Err(SystemError::InvalidInput(rules.too_long));
+    }
+    if text
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    {
+        return Err(SystemError::InvalidInput(rules.control));
+    }
+    Ok(())
+}
+
+/// The messages a text check answers with, one per rule.
+#[derive(Copy, Clone)]
+pub(crate) struct TextRules {
+    pub(crate) blank: &'static str,
+    pub(crate) too_long: &'static str,
+    pub(crate) control: &'static str,
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// A fresh directory under the system's temp dir, removed with everything in it on drop.
+    pub(crate) struct TempDir(PathBuf);
+
+    impl TempDir {
+        pub(crate) fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "native-gpui-system-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&path).expect("create temp dir");
+            Self(path)
+        }
+
+        pub(crate) fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RULES: TextRules = TextRules {
+        blank: "blank",
+        too_long: "long",
+        control: "control",
+    };
+
+    #[test]
+    fn display_names_each_error() {
+        assert_eq!(
+            SystemError::Unsupported.to_string(),
+            "not supported on this platform"
+        );
+        assert_eq!(
+            SystemError::Unavailable("no portal".into()).to_string(),
+            "unavailable: no portal"
+        );
+        assert_eq!(
+            SystemError::Denied.to_string(),
+            "denied by the user or a policy"
+        );
+        assert_eq!(
+            SystemError::InvalidInput("too long").to_string(),
+            "invalid input: too long"
+        );
+        assert_eq!(
+            SystemError::Failed("boom".into()).to_string(),
+            "failed: boom"
+        );
+    }
+
+    #[test]
+    fn system_error_is_a_std_error() {
+        let error: Box<dyn std::error::Error + Send + Sync> = Box::new(SystemError::Denied);
+        assert_eq!(error.to_string(), "denied by the user or a policy");
+    }
+
+    /// The variant declared last.
+    const LAST: Capability = Capability::SecureStorage;
+
+    /// Its place in declaration order. The match has no wildcard, so a new variant stops this
+    /// test compiling: give it the next number, make it [`LAST`], and list it in `all()`.
+    fn declared_at(capability: Capability) -> usize {
+        match capability {
+            Capability::Notifications => 0,
+            Capability::Badge => 1,
+            Capability::Share => 2,
+            Capability::RevealInFileManager => 3,
+            Capability::LaunchAtLogin => 4,
+            Capability::KeepAwake => 5,
+            Capability::RequestAttention => 6,
+            Capability::SecureStorage => 7,
+        }
+    }
+
+    #[test]
+    fn all_capabilities_are_listed_once_in_order() {
+        let listed: Vec<usize> = Capability::all().iter().copied().map(declared_at).collect();
+        let expected: Vec<usize> = (0..=declared_at(LAST)).collect();
+        assert_eq!(listed, expected);
+    }
+
+    #[test]
+    fn a_line_rejects_every_control_character() {
+        for c in ['\0', '\n', '\r', '\t', '\u{1b}', '\u{7f}', '\u{85}'] {
+            assert_eq!(
+                check_line(&format!("a{c}b"), 64, true, RULES),
+                Err(SystemError::InvalidInput("control")),
+                "{c:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn text_allows_line_breaks_and_tabs_only() {
+        assert_eq!(check_text("a\nb\r\nc\td", 64, true, RULES), Ok(()));
+        for c in ['\0', '\u{1b}', '\u{7}', '\u{7f}', '\u{9b}'] {
+            assert_eq!(
+                check_text(&format!("a{c}b"), 64, true, RULES),
+                Err(SystemError::InvalidInput("control")),
+                "{c:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn required_text_rejects_blank() {
+        assert_eq!(
+            check_line("", 64, true, RULES),
+            Err(SystemError::InvalidInput("blank"))
+        );
+        assert_eq!(
+            check_line(" \u{3000}", 64, true, RULES),
+            Err(SystemError::InvalidInput("blank"))
+        );
+        assert_eq!(
+            check_text("\n\t", 64, true, RULES),
+            Err(SystemError::InvalidInput("blank"))
+        );
+        assert_eq!(check_text("", 64, false, RULES), Ok(()));
+    }
+
+    #[test]
+    fn length_is_counted_in_bytes() {
+        let at_limit = "é".repeat(32);
+        assert_eq!(check_line(&at_limit, 64, true, RULES), Ok(()));
+        assert_eq!(
+            check_line(&format!("{at_limit}a"), 64, true, RULES),
+            Err(SystemError::InvalidInput("long"))
+        );
+    }
+
+    #[test]
+    fn bidi_controls_are_kept() {
+        assert_eq!(
+            check_line("abc\u{202e}def\u{2066}", 64, true, RULES),
+            Ok(())
+        );
+    }
+}
