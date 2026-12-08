@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2317 # step runs these functions indirectly
-# The gate, per host OS. Every OS: examples build, formatting, unit tests, docs and zero warnings.
-#   macOS:   both feature configs, the in-process probes and the public surface. Opens a few small
-#            unfocused windows; needs an unlocked session.
+# The gate, per host OS. Every OS: examples build, formatting, unit tests, docs, zero warnings,
+#   pinned git sources, and the packaging crate (crates/pelage-app): its tests and clippy.
+#   macOS:   both feature configs with clippy, the in-process probes and the public surface. Opens a
+#            few small unfocused windows; needs an unlocked session.
 #            With the aarch64-apple-ios-sim and aarch64-apple-ios rustup targets, also the iOS
 #            builds (simulator examples, device library) and clippy for the simulator.
 #   Linux:   clippy, and the showcase example screenshotted under Xvfb (scripts/linux/smoke.sh).
 #            With the Android rustup targets and ANDROID_NDK_HOME, also clippy for Android; with
 #            the SDK and a JDK too, the Kotlin library's unit tests and lint.
 #   Windows: clippy (run from Git Bash). The WinUI smoke runs in CI, where the runtime is installed.
-#   Linux and Windows: also the packaging crate (crates/pelage-app): its tests and clippy.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
@@ -79,7 +79,12 @@ macos() {
   step 'build (default features)'     cargo build --release --examples
   step 'build (private-api)'          cargo build --release --examples --features private-api
   step 'formatting'                   formatting
+  step 'clippy'                       cargo clippy --release --all-targets -- -D warnings
+  step 'clippy (private-api)'         cargo clippy --release --all-targets --features private-api -- -D warnings
   step 'unit tests'                   cargo test --release --lib
+  step 'packaging tests'              cargo test -p pelage-app
+  step 'packaging clippy'             cargo clippy -p pelage-app --all-targets -- -D warnings
+  step 'git sources pinned'           scripts/sources.sh
   step 'z-order holds paint order'    cargo run --release --example z_order
   step 'glass container declines'     cargo run --release --example glass_hit
   step 'decorations decline'          cargo run --release --example decoration_hit
@@ -166,6 +171,7 @@ portable() {
   step 'packaging tests'              cargo test -p pelage-app
   step 'packaging clippy'             cargo clippy -p pelage-app --all-targets -- -D warnings
   step 'docs resolve'                 own_docs
+  step 'git sources pinned'           scripts/sources.sh
   step 'no warnings in src/, examples/ or probes/' own_warnings
 }
 
