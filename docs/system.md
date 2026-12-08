@@ -1,9 +1,10 @@
 # App services
 
 `pelage::system` is one API for what an app needs from the system around it:
-notifications, the app badge, sharing, revealing a file, launch at login, keeping the display
-awake, asking for attention, secure storage, the app's folders, and who the app is and what it
-runs on. App code needs no `cfg`.
+notifications and what the user does with them, the app badge, sharing, revealing a file,
+launch at login, keeping the display awake, asking for attention, secure storage, links and
+files the system opens the app with, one instance per user, the app's folders, and who the app
+is and what it runs on. App code needs no `cfg`.
 
 ```rust
 use pelage::system::{self, Capability, Notification, Secret, SecureStore};
@@ -58,6 +59,12 @@ executable name. Configure a real id, or let the build helper set one, before sh
 | `keep_awake` | `IOPMAssertion` (display sleep) | `idleTimerDisabled` | `PowerSetRequest` (display and system) | Inhibit portal (`Idle`), else `org.freedesktop.ScreenSaver.Inhibit` | `FLAG_KEEP_SCREEN_ON` |
 | `request_attention` | `NSApp.requestUserAttention` | Does nothing | `FlashWindowEx` | X11 urgency hint | Does nothing |
 | `SecureStore` | Keychain | Keychain | Credential Manager | Secret Service; the Secret portal's keyring file in a sandbox | AES-GCM with an Android Keystore key |
+| Notification actions | `UNNotificationCategory` with `UNNotificationAction` and `UNTextInputNotificationAction` | Same as macOS | Toast `<actions>`, a reply as an `<input>` | Portal `buttons`, server `actions`; a reply is a plain button | `NotificationCompat.Action`, a reply with `RemoteInput` |
+| Clicks (`on_activation`) | `UNUserNotificationCenterDelegate` | Same as macOS | `AppNotificationManager.NotificationInvoked`, and the activation arguments of a process a click started | Portal or server `ActionInvoked` | The intent the activity is started or resumed with |
+| `withdraw_all_notifications` | `removeAllDeliveredNotifications` and pending | Same as macOS | `AppNotificationManager.RemoveAllAsync` | Each id still known, withdrawn one by one | `NotificationManagerCompat.cancelAll` |
+| `open_notification_settings` | `x-apple.systempreferences:` Notifications pane, the app selected | `UIApplicationOpenNotificationSettingsURLString` | `ms-settings:notifications` | Unsupported | `ACTION_APP_NOTIFICATION_SETTINGS` |
+| Links and files | `application:openURLs:` through `open_urls` | `scene:openURLContexts:` through `open_urls` | The command line, through `single_instance` | The command line and `org.freedesktop.Application.Open`, through `single_instance` | `VIEW` intents |
+| `single_instance` | The system's (does nothing) | The system's (does nothing) | A named pipe for the user and session | The app id's name on the session bus | The system's (does nothing) |
 
 `app_dirs()` gives four folders named by the app id, created on first use, owner-only on Unix.
 A folder that is a symbolic link or a file is an error, never followed.
@@ -85,6 +92,13 @@ A folder that is a symbolic link or a file is an error, never followed.
 | `SecureStore` service | Reverse DNS, like an app id |
 | Account | 1 to 256 bytes, no control characters |
 | Secret | At most 64 KiB; may be empty |
+| Notification actions | At most 3, ids unique, at most one reply |
+| Action id | Like a notification id, and not `default` |
+| Action title and reply placeholder | Not blank (the title), at most 64 bytes, one line |
+| Reply text the app gets | At most 4096 bytes, control characters other than line breaks and tabs removed |
+| Links the app is opened with | At most 8 KiB, parse as URLs; `javascript`, `data`, `vbscript`, `intent`, `android-app` and `content` links are dropped, `file` links arrive as paths |
+| Paths the app is opened with | Absolute, no `..`, at most 4096 bytes |
+| Activations waiting for `on_activation` | The 64 most recent |
 
 Shared links are parsed before any platform sees them, so a malformed link is `InvalidInput`
 everywhere, and the link shared is its standard form (`HTTPS://Example.COM` becomes
@@ -95,6 +109,44 @@ everywhere, and the link shared is its standard form (`HTTPS://Example.COM` beco
 Shared and revealed paths are resolved (symbolic links and `..`) off the UI thread before they
 reach the OS, and the resolved path is what is shared. A file can still change between then and
 when the receiving app reads it.
+
+## Activation
+
+`on_activation` calls its handler on the UI thread for each thing outside the app that asks it
+to act: a click on one of its notifications or a notification's button, with what the user
+typed in a reply field (`Activation::Notification`); links and files the system opens the app
+with (`OpenUrls`, `OpenFiles`); and the app launched again (`Reopen`). Call it in the launch
+callback. What arrives before, such as the click that started the app, waits for it.
+
+```rust
+fn main() {
+    system::configure(pelage::app_info!()).expect("a valid app id");
+    if system::single_instance() == Ok(Instance::Forwarded) {
+        return; // the running instance has this launch's links and files
+    }
+    let app = gpui_platform::application();
+    app.on_open_urls(system::open_urls); // macOS and iOS
+    app.run(|cx| {
+        system::on_activation(cx, |activation, cx| { /* route it */ }).detach();
+        // open windows
+    });
+}
+```
+
+A notification gets buttons with `Notification::action`: `NotificationAction::button`,
+`destructive` (red where the platform has a style for it) and `reply`, a text field where the
+platform has one (`Capability::NotificationReplies`). Every action brings the app forward.
+
+Everything an activation carries comes from another process and is checked as untrusted:
+notification ids follow the id rules and, on a notification server, must be ones this process
+posted; links and paths follow the limits above. A link's scheme can still be any the app did
+not declare: check it before acting on it. When the app was not in front, `on_activation`
+brings its front window forward first where the platform did not (a second launch, a Linux
+notification server).
+
+The URL schemes and file types the system opens the app for come from `NativeApp.toml`;
+`pelage-app` declares them in `Info.plist`, the MSIX manifest, the desktop entry and the
+Android manifest ([app.md](app.md)).
 
 ## Permissions
 
@@ -134,6 +186,12 @@ the two states `notify` can post in.
   It keeps apps of the same user apart only by each item's access list, so saving over an item
   deletes it and adds it again, with an access list that trusts only this app, rather than
   writing into an item another app may have made. If the add then fails, the old value is gone.
+- Clicks reach `on_activation` through the notification center's delegate, which the library
+  sets when `on_activation` is first called unless the app set its own. Actions are registered
+  as categories named after their set (`ng.` and a hash); registering replaces categories the
+  app set itself.
+- Links and files the app is opened with reach `on_activation` only through `open_urls`, passed
+  to `Application::on_open_urls` before `run`.
 - Without `configure`, `app_info()` reads the bundle's `Info.plist`. The name is
   `CFBundleDisplayName`, else `CFBundleName`, else `CFBundleExecutable`, else the id's last part.
   The version is `CFBundleShortVersionString`, else `CFBundleVersion`, else `0.0.0`. The build
@@ -147,6 +205,8 @@ the two states `notify` can post in.
 - The badge needs notification permission and the user's badge setting; clearing it always
   works.
 - One share sheet at a time; a second `share` while one is up answers `Unavailable`.
+- Clicks, actions and replies come through the notification center's delegate, as on macOS.
+  Links reach `on_activation` through `open_urls`.
 - No file manager to reveal in and no login items; `request_attention` does nothing.
 - Without `configure`, `app_info()` reads the bundle as on macOS.
 
@@ -157,10 +217,18 @@ the two states `notify` can post in.
   for the current user. Windows does not deliver notifications to an elevated process.
 - Every notification is in one toast group, so `thread` has no effect. A body that would make
   the toast larger than Windows allows is cut and ends with an ellipsis.
-- A click on a notification while the app runs brings its front window forward. A click after
-  the app quit starts it again with `----AppNotificationActivated:` on its command line, and it
-  opens as usual; which notification was clicked is not reported. Under MSIX this needs the
-  toast activator that `pelage-app` declares ([app.md](app.md)).
+- A click on a notification or a button while the app runs brings its front window forward and
+  reaches `on_activation`. A click after the app quit starts it again with
+  `----AppNotificationActivated:` on its command line, which `single_instance` skips, and the
+  click reaches `on_activation` once it is called. Under MSIX this needs the toast activator
+  that `pelage-app` declares ([app.md](app.md)). A destructive button is red; a reply is a
+  text box with its button beside it.
+- `single_instance` creates `\\.\pipe\pelage.<id>.<user SID>.<session>`, which only the
+  user can open and no other machine can reach. A second launch checks the first runs in its
+  session, lets it take the foreground, writes its links and files, and exits; the first checks
+  the second is in its session and parses what it wrote as untrusted.
+- `open_notification_settings` opens the Notifications page of Settings, where the app is one in
+  the list.
 - The badge is an overlay icon on the taskbar button, up to 99, then `99+`.
 - `share` answers `Cancelled` when the user dismisses the sheet only on Windows 10 2004 and
   later; before that a dismissed sheet reads as `Shared`. When Windows does not ask for the
@@ -177,6 +245,18 @@ the two states `notify` can post in.
 ### Linux
 
 - `share` is `Unsupported`: Linux has no system share sheet.
+- A click counts only from the service that owns the portal's or the server's name right then,
+  so another client on the bus cannot fake one. The portal reports the app's own id; a server
+  reports its number, which must map to an id this process posted, so a click on a server's
+  notification posted before the app restarted is ignored.
+- There is no reply field: a reply action is a plain button and the response has no text. There
+  is no notification settings page to open. A click after the app quit starts nothing unless
+  the desktop entry is `DBusActivatable`.
+- `single_instance` owns the app id as a name on the session bus (a part that starts with a
+  digit gets `_` in front) and serves `org.freedesktop.Application` at its path, so a
+  `DBusActivatable` desktop entry and a second launch both reach the first instance: `Open` for
+  links and files, `Activate` otherwise. Without a session bus every launch is its own
+  instance, and `single_instance` answers `Unavailable` after delivering its own command line.
 - Notifications go through the Notification portal or a notification server. A sandboxed app
   tries the portal first, an unsandboxed one the server. Neither has a subtitle, so it is the
   body's first line, and the thread is dropped.
@@ -234,6 +314,15 @@ the two states `notify` can post in.
   `no_backup/`, so secrets are never backed up. A secret whose key is gone or permanently
   invalidated, or whose file no longer decrypts, is deleted and loads as `None`. Any other
   Keystore failure answers `Unavailable` and deletes nothing.
+- A tap on a notification or a button opens the app's launcher activity with the notification's
+  tag, the action, and a key made for this install and kept outside backups. The activity is
+  exported, so an intent without that key is ignored. The tap's `PendingIntent` is immutable,
+  except a reply's, which the system must fill in; its component is explicit, so it cannot be
+  sent elsewhere. A reply removes its notification, as Android expects.
+- Links come from the `VIEW` intents the activity is started or resumed with; `content`, `file`,
+  `intent` and similar links are dropped. Declare `android:launchMode="singleTask"`, as
+  `android/sample` does ([android.md](android.md)), so a link reaches the running activity.
+- `withdraw_all_notifications` removes the app's notifications and their thread summaries.
 - No badge (launchers draw one from notifications), no file manager to reveal in and no login
   items; `request_attention` does nothing.
 
@@ -241,9 +330,6 @@ More on Android in [android.md](android.md#system-services).
 
 ## Not covered
 
-- No callback when the user clicks a notification, and which one was clicked is not reported.
-  On macOS, iOS, Windows and Android a click brings the app forward, starting it if it is not
-  running; on Linux what a click does is up to the desktop. To act on a click, keep the state
-  in the app and show it when the app becomes active.
-- No call withdraws every notification at once, and none opens the system's notification
-  settings. Withdraw by the ids `notify` answered.
+- Linux has no reply field and no settings page, and a click after the app quit starts it only
+  through a `DBusActivatable` desktop entry.
+- Actions are buttons that open the app; none runs in the background without bringing it forward.
