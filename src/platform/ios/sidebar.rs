@@ -132,12 +132,24 @@ impl NativeSidebar {
         self.0.navigation.on_select(Rc::new(handler));
     }
 
-    /// Row menus are not shown on iPhone yet; ignored.
+    /// A long press on a row lifts it and opens a `UIMenu` of `entries` for its id, as Mail and
+    /// Files do; a group's header has none, and nor does a row whose entries are empty.
+    /// `picked` runs a turn later with the row's id and the entry's index.
     pub fn on_menu(
         &self,
-        _: impl Fn(&SharedString) -> Vec<MenuEntry> + 'static,
-        _: impl Fn(&SharedString, usize, &mut Window, &mut App) + 'static,
+        entries: impl Fn(&SharedString) -> Vec<MenuEntry> + 'static,
+        picked: impl Fn(&SharedString, usize, &mut Window, &mut App) + 'static,
     ) {
+        self.0.navigation.on_menu(Rc::new(entries), Rc::new(picked));
+    }
+
+    /// A search field in the root list's navigation bar (`UISearchController`), as Settings and
+    /// Mail's mailbox list have. `handler` gets the query a turn after each change, and an empty
+    /// one when the search ends; filter the items and pass them to [`Self::update`]. The list
+    /// itself shows the results. Ignored on the other platforms; on macOS put the field in the
+    /// toolbar with `ToolbarItem::search`, as Mail and Notes do.
+    pub fn on_search(&self, handler: impl Fn(&SharedString, &mut Window, &mut App) + 'static) {
+        self.0.navigation.on_search(Rc::new(handler));
     }
 
     /// Windows only; ignored elsewhere.

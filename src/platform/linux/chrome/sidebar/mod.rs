@@ -334,6 +334,9 @@ impl NativeSidebar {
         self.0.handlers.borrow_mut().eject = Some(Rc::new(handler));
     }
 
+    /// iOS only; ignored elsewhere.
+    pub fn on_search(&self, _: impl Fn(&SharedString, &mut Window, &mut App) + 'static) {}
+
     /// Windows only; GNOME puts Preferences in the primary menu.
     pub fn on_settings(&self, _handler: impl Fn(&mut Window, &mut App) + 'static) {}
 

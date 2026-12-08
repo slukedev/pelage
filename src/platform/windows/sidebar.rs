@@ -658,6 +658,9 @@ impl NativeSidebar {
         report("sidebar.menus", self.0.reload());
     }
 
+    /// iOS only; ignored elsewhere.
+    pub fn on_search(&self, _: impl Fn(&SharedString, &mut Window, &mut App) + 'static) {}
+
     /// Shows the Settings row at the pane's foot, which calls `handler`. Windows only; ignored
     /// elsewhere.
     pub fn on_settings(&self, handler: impl Fn(&mut Window, &mut App) + 'static) {

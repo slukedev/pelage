@@ -16,17 +16,19 @@ use objc2_ui_kit::{
     UIGestureRecognizer, UIGestureRecognizerDelegate, UIGestureRecognizerState,
     UINavigationController, UINavigationControllerDelegate, UINavigationControllerOperation,
     UINavigationItemLargeTitleDisplayMode, UIPercentDrivenInteractiveTransition, UIRectEdge,
-    UIResponder, UIScreenEdgePanGestureRecognizer, UITransitionContextFromViewControllerKey,
-    UITransitionContextFromViewKey, UITransitionContextToViewControllerKey,
-    UITransitionContextToViewKey, UIUserInterfaceLayoutDirection, UIView, UIViewAnimationOptions,
-    UIViewAutoresizing, UIViewController, UIViewControllerAnimatedTransitioning,
-    UIViewControllerContextTransitioning, UIViewControllerInteractiveTransitioning,
+    UIResponder, UIScreenEdgePanGestureRecognizer, UISearchController, UISearchResultsUpdating,
+    UITransitionContextFromViewControllerKey, UITransitionContextFromViewKey,
+    UITransitionContextToViewControllerKey, UITransitionContextToViewKey,
+    UIUserInterfaceLayoutDirection, UIView, UIViewAnimationOptions, UIViewAutoresizing,
+    UIViewController, UIViewControllerAnimatedTransitioning, UIViewControllerContextTransitioning,
+    UIViewControllerInteractiveTransitioning,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use super::list::{self, ListController};
 use super::navigator::{Ended, Frame, Navigator, Op, PARALLAX};
 use super::outline::{self, Section};
+use crate::core::menu::MenuEntry;
 use crate::core::sidebar::model::Model;
 use crate::core::sidebar::plan::plan_diff;
 use crate::core::sidebar::{SidebarDiff, SidebarExpand};
@@ -35,6 +37,9 @@ use crate::platform::ios::uikit::{gpui_view, guard};
 
 pub(crate) type SelectHandler = Rc<dyn Fn(&Option<SharedString>, &mut Window, &mut App)>;
 pub(crate) type ExpandHandler = Rc<dyn Fn(&SidebarExpand, &mut Window, &mut App)>;
+pub(crate) type MenuEntries = Rc<dyn Fn(&SharedString) -> Vec<MenuEntry>>;
+pub(crate) type SearchHandler = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
+pub(crate) type MenuPicked = Rc<dyn Fn(&SharedString, usize, &mut Window, &mut App)>;
 
 /// UIKit's dimming of the list as the page covers it.
 const DIM: f64 = 0.1;
@@ -52,6 +57,12 @@ pub(crate) struct Shared {
     navigator: RefCell<Navigator>,
     pub(super) on_select: RefCell<Option<SelectHandler>>,
     pub(super) on_expand: RefCell<Option<ExpandHandler>>,
+    pub(super) on_menu: RefCell<Option<(MenuEntries, MenuPicked)>>,
+    on_search: RefCell<Option<SearchHandler>>,
+    /// The list's search controller and its updater, which UIKit holds only weakly.
+    search: OnceCell<(Retained<UISearchController>, Retained<SearchUpdater>)>,
+    /// The query the app last heard, so a keystroke that changes nothing is not sent.
+    query: RefCell<SharedString>,
     pub(super) cx: AsyncWindowContext,
     views: OnceCell<Views>,
     interaction: RefCell<Option<Retained<UIPercentDrivenInteractiveTransition>>>,
@@ -95,6 +106,10 @@ impl Navigation {
             navigator: RefCell::new(Navigator::default()),
             on_select: RefCell::new(None),
             on_expand: RefCell::new(None),
+            on_menu: RefCell::new(None),
+            on_search: RefCell::new(None),
+            search: OnceCell::new(),
+            query: RefCell::new(SharedString::default()),
             cx: window.to_async(cx),
             views: OnceCell::new(),
             interaction: RefCell::new(None),
@@ -223,6 +238,33 @@ impl Navigation {
 
     pub fn on_select(&self, handler: SelectHandler) {
         *self.0.on_select.borrow_mut() = Some(handler);
+    }
+
+    pub fn on_menu(&self, entries: MenuEntries, picked: MenuPicked) {
+        *self.0.on_menu.borrow_mut() = Some((entries, picked));
+    }
+
+    /// Puts a search field in the list's navigation bar the first time, and sends its text to
+    /// `handler` a turn after each change; ending the search sends an empty query.
+    pub fn on_search(&self, handler: SearchHandler) {
+        *self.0.on_search.borrow_mut() = Some(handler);
+        let shared = &self.0;
+        shared.search.get_or_init(|| {
+            let mtm = shared.mtm;
+            let search = UISearchController::initWithSearchResultsController(
+                UISearchController::alloc(mtm),
+                None,
+            );
+            // The list itself shows the results as the app filters it, as Settings does.
+            search.setObscuresBackgroundDuringPresentation(false);
+            let updater = SearchUpdater::new(mtm, Rc::downgrade(shared));
+            search.setSearchResultsUpdater(Some(ProtocolObject::from_ref(&*updater)));
+            let list = &shared.views().list;
+            // A pushed page covers the search bar instead of showing under it.
+            list.setDefinesPresentationContext(true);
+            list.navigationItem().setSearchController(Some(&search));
+            (search, updater)
+        });
     }
 
     pub fn on_expand(&self, handler: ExpandHandler) {
@@ -375,6 +417,38 @@ impl Shared {
             }
             window.refresh();
         });
+    }
+
+    /// The menu a long press on the row under `key` opens: the app's entries for its id, and a
+    /// pick that reaches the app a turn later. `None` for a group or when the app has none.
+    pub(super) fn row_menu(&self, key: u64) -> Option<(Vec<MenuEntry>, Rc<dyn Fn(usize)>)> {
+        let id = {
+            let model = self.model.borrow();
+            let node = model.node(key).filter(|node| !node.group)?;
+            node.id.clone()
+        };
+        let (entries, picked) = self.on_menu.borrow().clone()?;
+        let entries = entries(&id);
+        if entries.is_empty() {
+            return None;
+        }
+        let cx = self.cx.clone();
+        let pick: Rc<dyn Fn(usize)> = Rc::new(move |index| {
+            let (id, picked) = (id.clone(), picked.clone());
+            defer(&cx, move |window, cx| picked(&id, index, window, cx));
+        });
+        Some((entries, pick))
+    }
+
+    fn searched(&self, text: SharedString) {
+        if *self.query.borrow() == text {
+            return;
+        }
+        *self.query.borrow_mut() = text.clone();
+        let Some(handler) = self.on_search.borrow().clone() else {
+            return;
+        };
+        defer(&self.cx, move |window, cx| handler(&text, window, cx));
     }
 
     pub(super) fn expansion_changed(&self, key: u64, expanded: bool) {
@@ -701,6 +775,46 @@ impl Drop for Views {
         self.nav.willMoveToParentViewController(None);
         self.container.removeFromSuperview();
         self.nav.removeFromParentViewController();
+    }
+}
+
+define_class!(
+    /// Reads the search field's text as it changes; the app hears it a turn later.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "NGSidebarSearch"]
+    #[ivars = Weak<Shared>]
+    struct SearchUpdater;
+
+    unsafe impl NSObjectProtocol for SearchUpdater {}
+
+    unsafe impl UISearchResultsUpdating for SearchUpdater {
+        #[unsafe(method(updateSearchResultsForSearchController:))]
+        fn update(&self, search: &UISearchController) {
+            guard(|| {
+                let Some(shared) = self.ivars().upgrade() else {
+                    return;
+                };
+                let text = if search.isActive() {
+                    search
+                        .searchBar()
+                        .text()
+                        .map(|text| SharedString::from(text.to_string()))
+                        .unwrap_or_default()
+                } else {
+                    SharedString::default()
+                };
+                shared.searched(text);
+            })
+        }
+    }
+);
+
+impl SearchUpdater {
+    fn new(mtm: MainThreadMarker, shared: Weak<Shared>) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(shared);
+        // SAFETY: NSObject's designated initializer.
+        unsafe { msg_send![super(this), init] }
     }
 }
 
