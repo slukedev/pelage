@@ -21,6 +21,9 @@ private-api = []
 self-contained = []
 
 [dependencies]
+# Activations from the OS wait for the app's handler on a channel (`system::on_activation`).
+futures-channel = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 gpui = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232" }
 image = "0.25"
 log = "0.4"
@@ -74,8 +77,11 @@ objc2-user-notifications = { version = "0.3.2", default-features = false, featur
     "block2",
     "UNError",
     "UNNotification",
+    "UNNotificationAction",
+    "UNNotificationCategory",
     "UNNotificationContent",
     "UNNotificationRequest",
+    "UNNotificationResponse",
     "UNNotificationSettings",
     "UNNotificationSound",
     "UNUserNotificationCenter",
@@ -106,8 +112,11 @@ objc2-user-notifications = { version = "0.3.2", default-features = false, featur
     "block2",
     "UNError",
     "UNNotification",
+    "UNNotificationAction",
+    "UNNotificationCategory",
     "UNNotificationContent",
     "UNNotificationRequest",
+    "UNNotificationResponse",
     "UNNotificationSettings",
     "UNNotificationSound",
     "UNNotificationTrigger",
@@ -157,12 +166,18 @@ windows = { version = "0.62", features = [
     "Win32_Globalization",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_Security_Credentials",
     "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
     "Win32_Storage_Packaging_Appx",
     "Win32_System_Com",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
     "Win32_System_Power",
     "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_System_Time",
