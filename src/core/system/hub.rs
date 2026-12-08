@@ -116,7 +116,7 @@ pub(crate) fn bring_forward(cx: &mut App) {
 }
 
 /// Everything queued, whoever listens. For tests that check what a platform delivered.
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) fn take_all() -> Vec<Activation> {
     hub()
         .pending

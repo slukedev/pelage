@@ -56,7 +56,7 @@ pub(crate) use dirs::windows_dirs;
 pub(crate) use dirs::{XdgEnv, xdg_dirs};
 #[cfg(target_os = "windows")]
 pub(crate) use hub::bring_forward;
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) use hub::take_all as take_all_activations;
 pub(crate) use hub::{deliver as deliver_activation, subscribe as subscribe_activations};
 pub(crate) use lifecycle::validate_awake_reason;

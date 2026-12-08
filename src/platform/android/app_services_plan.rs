@@ -389,7 +389,9 @@ pub(crate) fn activation(
 /// `AppServices.listenActivations`' answer: groups of four, kind first. A group that does not
 /// parse is skipped.
 pub(crate) fn activations(flat: &[Option<String>]) -> Vec<Activation> {
-    flat.chunks_exact(4)
+    flat.as_chunks::<4>()
+        .0
+        .iter()
         .filter_map(|group| {
             let kind = group[0].as_deref()?.parse().ok()?;
             activation(
