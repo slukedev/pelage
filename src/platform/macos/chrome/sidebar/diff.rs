@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use objc2::rc::Retained;
 use objc2_app_kit::NSTableViewAnimationOptions;
 use objc2_foundation::{NSIndexSet, NSInteger, NSMutableIndexSet, NSPoint};
@@ -73,8 +75,11 @@ fn diff_children(state: &SidebarState, parent: Option<u64>, was: &[u64], diff: &
     }
     let parent_item = parent.map(|key| state.shared.item(key));
     let parent_item = parent_item.as_deref();
+    // A group can hold thousands of rows: membership is looked up, not searched.
+    let was_set: HashSet<u64> = was.iter().copied().collect();
+    let wanted_set: HashSet<u64> = wanted.iter().copied().collect();
 
-    let doomed = indexes_missing(was, &wanted);
+    let doomed = indexes_missing(was, &wanted_set);
     let removed = doomed.count();
     if removed > 0 {
         unsafe {
@@ -89,12 +94,12 @@ fn diff_children(state: &SidebarState, parent: Option<u64>, was: &[u64], diff: &
     let mut current: Vec<u64> = was
         .iter()
         .copied()
-        .filter(|key| wanted.contains(key))
+        .filter(|key| wanted_set.contains(key))
         .collect();
     let survivors: Vec<u64> = wanted
         .iter()
         .copied()
-        .filter(|key| was.contains(key))
+        .filter(|key| was_set.contains(key))
         .collect();
     let mut moved = 0;
     for (target, key) in survivors.iter().enumerate() {
@@ -117,7 +122,7 @@ fn diff_children(state: &SidebarState, parent: Option<u64>, was: &[u64], diff: &
         moved += 1;
     }
 
-    let fresh = indexes_missing(&wanted, was);
+    let fresh = indexes_missing(&wanted, &was_set);
     let inserted = fresh.count();
     if inserted > 0 {
         unsafe {
@@ -134,7 +139,7 @@ fn diff_children(state: &SidebarState, parent: Option<u64>, was: &[u64], diff: &
     diff.moved += moved;
 }
 
-fn indexes_missing(keys: &[u64], from: &[u64]) -> Retained<NSMutableIndexSet> {
+fn indexes_missing(keys: &[u64], from: &HashSet<u64>) -> Retained<NSMutableIndexSet> {
     let set = NSMutableIndexSet::new();
     for (index, key) in keys.iter().enumerate() {
         if !from.contains(key) {
