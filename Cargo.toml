@@ -236,6 +236,11 @@ name = "reading_list"
 path = "examples/reading_list.rs"
 test = true
 
+# The app template in templates/app, built here so it keeps compiling.
+[[example]]
+name = "app_template"
+path = "templates/app/src/main.rs"
+
 # Windows only: gpui_windows is a dependency there alone.
 [[example]]
 name = "fluent_gallery"

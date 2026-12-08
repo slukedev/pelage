@@ -1,0 +1,32 @@
+[package]
+name = "hello"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Its own workspace, so it builds wherever it is copied to.
+[workspace]
+
+[dependencies]
+gpui = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232", features = ["font-kit"] }
+log = "0.4"
+pelage = { git = "https://github.com/slukedev/pelage" }
+
+# Without x11 and wayland, Linux windows are headless.
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232", features = ["font-kit", "x11", "wayland"] }
+
+# Reads NativeApp.toml: the app's id, name and version, and every platform's icons and manifests.
+[build-dependencies]
+pelage-app = { git = "https://github.com/slukedev/pelage" }
+
+# The platform crates Pelage patches. zed's gpui_platform has no iOS or Android branch.
+[patch."https://github.com/zed-industries/zed"]
+gpui_macos = { git = "https://github.com/slukedev/pelage" }
+gpui_windows = { git = "https://github.com/slukedev/pelage" }
+gpui_platform = { git = "https://github.com/slukedev/pelage" }
+
+# Icons are resized in the build script; this keeps a rebuild after an icon change to seconds.
+[profile.dev.build-override]
+opt-level = 2
