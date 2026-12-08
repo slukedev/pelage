@@ -20,8 +20,10 @@ use std::time::Duration;
 use ashpd::zbus::{self, MessageStream, message::Type, zvariant};
 use futures_util::StreamExt;
 
-use super::{awake, badge, bus, notify, reveal, secret};
-use crate::core::system::{Notification, NotificationId, SystemError};
+use super::{activation, awake, badge, bus, notify, reveal, secret};
+use crate::core::system::{
+    Activation, Notification, NotificationAction, NotificationId, SystemError,
+};
 
 type Calls = Arc<Mutex<Vec<String>>>;
 
@@ -49,6 +51,14 @@ fn serve(
     name: &'static str,
     answer: impl Fn(&zbus::Message, &Calls) -> Reply + Send + 'static,
 ) -> Calls {
+    serve_on(name, answer).0
+}
+
+/// [`serve`], with the connection that owns `name`, to send its signals from.
+fn serve_on(
+    name: &'static str,
+    answer: impl Fn(&zbus::Message, &Calls) -> Reply + Send + 'static,
+) -> (Calls, zbus::Connection) {
     let calls: Calls = Arc::default();
     let seen = Arc::clone(&calls);
     let (ready, started) = std::sync::mpsc::channel();
@@ -57,7 +67,7 @@ fn serve(
             let connection = zbus::Connection::session().await.unwrap();
             connection.request_name(name).await.unwrap();
             let mut stream = MessageStream::from(&connection);
-            ready.send(()).unwrap();
+            ready.send(connection.clone()).unwrap();
             while let Some(Ok(message)) = stream.next().await {
                 let header = message.header();
                 if header.message_type() != Type::MethodCall {
@@ -107,8 +117,8 @@ fn serve(
             }
         });
     });
-    started.recv_timeout(Duration::from_secs(5)).unwrap();
-    calls
+    let connection = started.recv_timeout(Duration::from_secs(5)).unwrap();
+    (calls, connection)
 }
 
 /// `future`'s output, or `None` after `seconds`.
@@ -123,6 +133,40 @@ async fn within<T>(seconds: u64, future: impl std::future::Future<Output = T>) -
         Either::Left((output, _)) => Some(output),
         Either::Right(_) => None,
     }
+}
+
+/// What reached the activation queue, one line each, emptying it.
+fn take_activations() -> Vec<String> {
+    crate::core::system::take_all_activations()
+        .into_iter()
+        .map(|activation| match activation {
+            Activation::Notification(response) => format!(
+                "Notification {} {:?} {:?}",
+                response.id, response.action, response.reply
+            ),
+            Activation::OpenUrls(urls) => {
+                let urls: Vec<&str> = urls.iter().map(url::Url::as_str).collect();
+                format!("OpenUrls {urls:?}")
+            }
+            other => format!("{other:?}"),
+        })
+        .collect()
+}
+
+/// Waits up to 5 s for `count` activations, then a little longer so any extra one, such as a
+/// spoofed signal that slipped through, shows too.
+async fn wait_for_activations(count: usize) -> Vec<String> {
+    let mut seen = Vec::new();
+    for _ in 0..50 {
+        seen.extend(take_activations());
+        if seen.len() >= count {
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    thread::sleep(Duration::from_millis(300));
+    seen.extend(take_activations());
+    seen
 }
 
 fn member(message: &zbus::Message) -> String {
@@ -166,11 +210,11 @@ fn smoke() {
             .await
             .expect("a signal is sent");
 
-        // A notification server that takes markup.
-        let calls = serve("org.freedesktop.Notifications", |message, calls| {
+        // A notification server that takes markup and actions.
+        let (calls, server) = serve_on("org.freedesktop.Notifications", |message, calls| {
             let name = member(message);
             match name.as_str() {
-                "GetCapabilities" => Reply::Strings(vec!["body", "body-markup"]),
+                "GetCapabilities" => Reply::Strings(vec!["body", "body-markup", "actions"]),
                 "Notify" => {
                     type Args<'a> = (
                         &'a str,
@@ -185,14 +229,19 @@ fn smoke() {
                     let body = message.body();
                     let args: Args<'_> = body.deserialize().unwrap();
                     calls.lock().unwrap().push(format!(
-                        "Notify {} replaces={} {:?} {:?} sound={}",
+                        "Notify {} replaces={} {:?} {:?} sound={}{}",
                         args.0,
                         args.1,
                         args.3,
                         args.4,
-                        !args.6.contains_key("suppress-sound")
+                        !args.6.contains_key("suppress-sound"),
+                        if args.5.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" actions={:?}", args.5)
+                        }
                     ));
-                    Reply::U32(42)
+                    Reply::U32(if args.5.len() > 2 { 43 } else { 42 })
                 }
                 "CloseNotification" => {
                     let id: u32 = message.body().deserialize().unwrap();
@@ -203,7 +252,13 @@ fn smoke() {
             }
         });
         let backend = notify::backend(&connection).await.unwrap();
-        assert_eq!(backend, notify::Backend::Server { markup: true });
+        assert_eq!(
+            backend,
+            notify::Backend::Server {
+                markup: true,
+                actions: true
+            }
+        );
         let note = Notification::new("Hi")
             .subtitle("From <Ana>")
             .body("Tom & Jerry")
@@ -223,9 +278,59 @@ fn smoke() {
         assert_eq!(
             *calls.lock().unwrap(),
             [
-                "Notify Smoke replaces=0 \"Hi\" \"From &lt;Ana&gt;\\nTom &amp; Jerry\" sound=false",
-                "Notify Smoke replaces=42 \"Hi\" \"From &lt;Ana&gt;\\nTom &amp; Jerry\" sound=false",
+                "Notify Smoke replaces=0 \"Hi\" \"From &lt;Ana&gt;\\nTom &amp; Jerry\" sound=false \
+                 actions=[\"default\", \"\"]",
+                "Notify Smoke replaces=42 \"Hi\" \"From &lt;Ana&gt;\\nTom &amp; Jerry\" sound=false \
+                 actions=[\"default\", \"\"]",
                 "Close 42",
+            ]
+        );
+        calls.lock().unwrap().clear();
+
+        // Clicks: the server's `ActionInvoked` for a notification this process posted counts,
+        // from the server alone; a spoofed one, or one for another id, does not.
+        let asked = Notification::new("Lunch?")
+            .id("n2")
+            .action(NotificationAction::reply("reply", "Reply"))
+            .action(NotificationAction::destructive("decline", "Decline"))
+            .prepare()
+            .unwrap();
+        notify::post(&connection, backend, &asked, "com.example.smoke", "Smoke")
+            .await
+            .unwrap();
+        assert_eq!(
+            *calls.lock().unwrap(),
+            ["Notify Smoke replaces=0 \"Lunch?\" \"\" sound=true \
+              actions=[\"default\", \"\", \"reply\", \"Reply\", \"decline\", \"Decline\"]"]
+        );
+        take_activations();
+        thread::spawn(|| zbus::block_on(activation::listen_for_clicks()));
+        thread::sleep(Duration::from_millis(500));
+        let spoofer = zbus::Connection::session().await.unwrap();
+        let invoke = |from: &zbus::Connection, id: u32, action: &'static str| {
+            let from = from.clone();
+            async move {
+                from.emit_signal(
+                    None::<()>,
+                    notify::SERVER_PATH,
+                    notify::SERVER_NAME,
+                    "ActionInvoked",
+                    &(id, action),
+                )
+                .await
+                .unwrap();
+            }
+        };
+        invoke(&spoofer, 43, "decline").await;
+        invoke(&server, 999, "decline").await;
+        invoke(&server, 43, "reply").await;
+        invoke(&server, 43, "default").await;
+        let clicks = wait_for_activations(2).await;
+        assert_eq!(
+            clicks,
+            [
+                "Notification n2 Some(\"reply\") None",
+                "Notification n2 None None",
             ]
         );
 
@@ -268,77 +373,78 @@ fn smoke() {
         assert_eq!(*inhibited.lock().unwrap(), ["Inhibit", "UnInhibit"]);
 
         // The portal, for a sandboxed app's notifications and for keeping awake.
-        let portal = serve("org.freedesktop.portal.Desktop", |message, calls| {
-            let name = member(message);
-            match name.as_str() {
-                "AddNotification" => {
-                    type Args<'a> = (
-                        &'a str,
-                        std::collections::HashMap<&'a str, zvariant::Value<'a>>,
-                    );
-                    let body = message.body();
-                    let (id, options): Args<'_> = body.deserialize().unwrap();
-                    let mut keys: Vec<_> = options.keys().copied().collect();
-                    keys.sort_unstable();
-                    calls.lock().unwrap().push(format!("Add {id} {keys:?}"));
-                    Reply::Empty
+        let (portal, portal_server) =
+            serve_on("org.freedesktop.portal.Desktop", |message, calls| {
+                let name = member(message);
+                match name.as_str() {
+                    "AddNotification" => {
+                        type Args<'a> = (
+                            &'a str,
+                            std::collections::HashMap<&'a str, zvariant::Value<'a>>,
+                        );
+                        let body = message.body();
+                        let (id, options): Args<'_> = body.deserialize().unwrap();
+                        let mut keys: Vec<_> = options.keys().copied().collect();
+                        keys.sort_unstable();
+                        calls.lock().unwrap().push(format!("Add {id} {keys:?}"));
+                        Reply::Empty
+                    }
+                    "RemoveNotification" => {
+                        let id: String = message.body().deserialize().unwrap();
+                        calls.lock().unwrap().push(format!("Remove {id}"));
+                        Reply::Empty
+                    }
+                    "Inhibit" => {
+                        let (window, flags, _): (
+                            String,
+                            u32,
+                            std::collections::HashMap<String, zvariant::OwnedValue>,
+                        ) = message.body().deserialize().unwrap();
+                        calls
+                            .lock()
+                            .unwrap()
+                            .push(format!("Inhibit {window:?} {flags}"));
+                        Reply::Path("/org/freedesktop/portal/desktop/request/1_1/t1")
+                    }
+                    "Get" => Reply::Variant(4),
+                    "GetAll" => Reply::Version(4),
+                    "OpenDirectory" => {
+                        let (_, fd, options): (
+                            String,
+                            zvariant::OwnedFd,
+                            std::collections::HashMap<String, zvariant::OwnedValue>,
+                        ) = message.body().deserialize().unwrap();
+                        let raw = std::os::fd::AsRawFd::as_raw_fd(&fd);
+                        let target = std::fs::read_link(format!("/proc/self/fd/{raw}")).unwrap();
+                        // SAFETY: `raw` is open while `fd` lives.
+                        let flags = unsafe { libc::fcntl(raw, libc::F_GETFL) };
+                        calls.lock().unwrap().push(format!(
+                            "OpenDirectory {} o_path={}",
+                            target.display(),
+                            flags & libc::O_PATH != 0
+                        ));
+                        let token = options
+                            .get("handle_token")
+                            .and_then(|token| String::try_from(token.try_clone().ok()?).ok())
+                            .unwrap();
+                        let sender = message.header().sender().unwrap().to_string();
+                        let sender = sender.trim_start_matches(':').replace('.', "_");
+                        Reply::Request(format!(
+                            "/org/freedesktop/portal/desktop/request/{sender}/{token}"
+                        ))
+                    }
+                    "Close" => {
+                        let path = message
+                            .header()
+                            .path()
+                            .map(|p| p.to_string())
+                            .unwrap_or_default();
+                        calls.lock().unwrap().push(format!("Close {path}"));
+                        Reply::Empty
+                    }
+                    _ => Reply::Empty,
                 }
-                "RemoveNotification" => {
-                    let id: String = message.body().deserialize().unwrap();
-                    calls.lock().unwrap().push(format!("Remove {id}"));
-                    Reply::Empty
-                }
-                "Inhibit" => {
-                    let (window, flags, _): (
-                        String,
-                        u32,
-                        std::collections::HashMap<String, zvariant::OwnedValue>,
-                    ) = message.body().deserialize().unwrap();
-                    calls
-                        .lock()
-                        .unwrap()
-                        .push(format!("Inhibit {window:?} {flags}"));
-                    Reply::Path("/org/freedesktop/portal/desktop/request/1_1/t1")
-                }
-                "Get" => Reply::Variant(4),
-                "GetAll" => Reply::Version(4),
-                "OpenDirectory" => {
-                    let (_, fd, options): (
-                        String,
-                        zvariant::OwnedFd,
-                        std::collections::HashMap<String, zvariant::OwnedValue>,
-                    ) = message.body().deserialize().unwrap();
-                    let raw = std::os::fd::AsRawFd::as_raw_fd(&fd);
-                    let target = std::fs::read_link(format!("/proc/self/fd/{raw}")).unwrap();
-                    // SAFETY: `raw` is open while `fd` lives.
-                    let flags = unsafe { libc::fcntl(raw, libc::F_GETFL) };
-                    calls.lock().unwrap().push(format!(
-                        "OpenDirectory {} o_path={}",
-                        target.display(),
-                        flags & libc::O_PATH != 0
-                    ));
-                    let token = options
-                        .get("handle_token")
-                        .and_then(|token| String::try_from(token.try_clone().ok()?).ok())
-                        .unwrap();
-                    let sender = message.header().sender().unwrap().to_string();
-                    let sender = sender.trim_start_matches(':').replace('.', "_");
-                    Reply::Request(format!(
-                        "/org/freedesktop/portal/desktop/request/{sender}/{token}"
-                    ))
-                }
-                "Close" => {
-                    let path = message
-                        .header()
-                        .path()
-                        .map(|p| p.to_string())
-                        .unwrap_or_default();
-                    calls.lock().unwrap().push(format!("Close {path}"));
-                    Reply::Empty
-                }
-                _ => Reply::Empty,
-            }
-        });
+            });
         let portal_backend = notify::Backend::Portal { version: 2 };
         notify::post(
             &connection,
@@ -357,7 +463,7 @@ fn smoke() {
         assert_eq!(
             *portal.lock().unwrap(),
             [
-                "Add n1 [\"body\", \"priority\", \"sound\", \"title\"]",
+                "Add n1 [\"body\", \"default-action\", \"priority\", \"sound\", \"title\"]",
                 "Remove n1",
                 "Inhibit \"x11:2a\" 8",
                 "Close /org/freedesktop/portal/desktop/request/1_1/t1",
@@ -365,6 +471,38 @@ fn smoke() {
         );
         portal.lock().unwrap().clear();
         shown.lock().unwrap().clear();
+
+        // The portal reports a click by the app's own id, with a reply's text.
+        notify::post(
+            &connection,
+            portal_backend,
+            &asked,
+            "com.example.smoke",
+            "Smoke",
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            *portal.lock().unwrap(),
+            ["Add n2 [\"buttons\", \"default-action\", \"priority\", \"title\"]"]
+        );
+        portal.lock().unwrap().clear();
+        let reply = [zvariant::Value::from("On my way")];
+        for from in [&spoofer, &portal_server] {
+            from.emit_signal(
+                None::<()>,
+                bus::PORTAL_PATH,
+                notify::PORTAL_INTERFACE,
+                "ActionInvoked",
+                &("n2", "reply", &reply[..]),
+            )
+            .await
+            .unwrap();
+        }
+        assert_eq!(
+            wait_for_activations(1).await,
+            ["Notification n2 Some(\"reply\") Some(\"On my way\")"]
+        );
 
         // A file manager that is slow to start still gets the request, and the portal is not
         // asked as well.
@@ -392,6 +530,45 @@ fn smoke() {
             calls.last().map(String::as_str),
             Some(format!("OpenDirectory {} o_path=true", fifo.display()).as_str()),
             "{calls:?}"
+        );
+    });
+}
+
+#[test]
+#[ignore = "needs a session bus: run under dbus-run-session"]
+fn single_instance() {
+    use crate::core::system::{Target, dbus_name, dbus_path};
+    use crate::system::Instance;
+
+    zbus::block_on(async {
+        let first = bus::session().await.expect("a session bus");
+        let second = zbus::Connection::session().await.unwrap();
+        let (name, path) = (
+            dbus_name("com.example.Smoke"),
+            dbus_path("com.example.Smoke"),
+        );
+        take_activations();
+        let link = Target::Url(url::Url::parse("fieldnotes://note/42").unwrap());
+        let file = Target::File("/tmp/My Notes.fnote".into());
+        assert_eq!(
+            activation::claim_on(&first, &name, &path, &[]).await,
+            Ok(Instance::Primary)
+        );
+        assert_eq!(
+            activation::claim_on(&second, &name, &path, &[link, file]).await,
+            Ok(Instance::Forwarded)
+        );
+        assert_eq!(
+            activation::claim_on(&second, &name, &path, &[]).await,
+            Ok(Instance::Forwarded)
+        );
+        assert_eq!(
+            wait_for_activations(3).await,
+            [
+                "OpenUrls [\"fieldnotes://note/42\"]",
+                "OpenFiles([\"/tmp/My Notes.fnote\"])",
+                "Reopen",
+            ]
         );
     });
 }
