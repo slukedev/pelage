@@ -1,9 +1,11 @@
 mod button;
 mod composed;
+mod link;
 mod menu;
 mod pickers;
 mod range;
 mod text_field;
+mod text_view;
 
 use std::any::Any;
 use std::cell::RefCell;

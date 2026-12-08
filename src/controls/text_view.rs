@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use gpui::{App, ElementId, SharedString, Window};
 
 use crate::core::value::{ControlSize, NativeHandler, text_handler};
@@ -115,6 +117,17 @@ impl NativeTextView {
     }
 }
 
+/// `text` with Windows' and classic Mac line breaks made `\n`, as every other platform reports
+/// them: WinUI's text box keeps a lone `\r` for each.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) fn unix_lines(text: &str) -> Cow<'_, str> {
+    if text.contains('\r') {
+        Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,5 +144,11 @@ mod tests {
         assert!(native_text_view("t", "").writable());
         assert!(!native_text_view("t", "").editable(false).writable());
         assert!(!native_text_view("t", "").enabled(false).writable());
+    }
+
+    #[test]
+    fn every_line_break_reads_as_a_newline() {
+        assert_eq!(unix_lines("a\rb\r\nc\nd"), "a\nb\nc\nd");
+        assert!(matches!(unix_lines("plain\ntext"), Cow::Borrowed(_)));
     }
 }
