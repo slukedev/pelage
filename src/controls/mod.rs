@@ -8,6 +8,7 @@
 )]
 
 pub(crate) mod alert;
+pub(crate) mod banner;
 pub(crate) mod button;
 pub(crate) mod form;
 pub(crate) mod haptics;
@@ -20,6 +21,8 @@ pub(crate) mod scroll;
 pub(crate) mod scroller;
 pub(crate) mod slider;
 pub(crate) mod small;
+pub(crate) mod split_button;
+pub(crate) mod status_page;
 pub(crate) mod switch;
 pub(crate) mod text_field;
 pub(crate) mod toast;
@@ -27,6 +30,7 @@ pub(crate) mod toast;
 use gpui::{Length, Style};
 
 pub use alert::{Alert, AlertRole, AlertStyle, present_alert};
+pub use banner::{BannerSeverity, NativeBanner, native_banner};
 pub use button::{
     ButtonBezel, CheckState, NativeButton, NativeCheckbox, NativeRadio, NativeSegmented,
     SegmentStyle, TrackingMode, native_button, native_checkbox, native_radio, native_segmented,
@@ -54,6 +58,8 @@ pub use small::{
     NativePathControl, NativeStepper, PathStyle, native_color_well, native_date_picker,
     native_path_control, native_stepper,
 };
+pub use split_button::{NativeSplitButton, native_split_button};
+pub use status_page::{NativeStatusPage, native_status_page};
 pub use switch::{NativeSwitch, native_switch};
 pub use text_field::{
     NativeTextField, native_combo_box, native_search_field, native_secure_field, native_text_field,
