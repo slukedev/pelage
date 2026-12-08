@@ -5,13 +5,17 @@ import android.app.Activity
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import dev.sluke.pelage.R
 import java.io.File
@@ -42,7 +46,11 @@ internal object Notifications {
         val subtitle: String?,
         val thread: String?,
         val sound: Boolean,
+        val actions: List<Action> = emptyList(),
     )
+
+    /** A button, or with [reply] a field to answer in; [destructive] has no look of its own here. */
+    class Action(val id: String, val title: String, val reply: Boolean, val placeholder: String?)
 
     /** Whether the app holds `POST_NOTIFICATIONS`; before Android 13 there is none to hold. */
     fun granted(ctx: Context): Boolean =
@@ -115,7 +123,18 @@ internal object Notifications {
         content.subtitle?.let { builder.setSubText(it) }
         content.thread?.let { builder.setGroup(it) }
         if (!content.sound) builder.setSilent(true)
-        launchIntent(ctx)?.let { builder.setContentIntent(it) }
+        tapIntent(ctx, content.tag, null, false)?.let { builder.setContentIntent(it) }
+        for (action in content.actions) {
+            val intent = tapIntent(ctx, content.tag, action.id, action.reply) ?: continue
+            val button = NotificationCompat.Action.Builder(0, action.title, intent)
+            if (action.reply) {
+                val input = RemoteInput.Builder(Activations.REPLY)
+                action.placeholder?.let { input.setLabel(it) }
+                button.addRemoteInput(input.build()).setAllowGeneratedReplies(false)
+                    .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+            }
+            builder.addAction(button.build())
+        }
         return try {
             manager.notify(content.tag, ID, builder.build())
             content.thread?.let { manager.notify(it, SUMMARY_ID, summary(ctx, it)) }
@@ -138,6 +157,32 @@ internal object Notifications {
         return AppServices.OK
     }
 
+    /** Removes every notification the app has posted, summaries included. */
+    fun cancelAll(ctx: Context): Int {
+        NotificationManagerCompat.from(ctx).cancelAll()
+        return AppServices.OK
+    }
+
+    /** The app's page in the system's notification settings. UI thread. */
+    fun openSettings(activity: Activity): Int {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+        return try {
+            activity.startActivity(intent)
+            AppServices.OK
+        } catch (_: ActivityNotFoundException) {
+            AppServices.FAILED
+        }
+    }
+
+    /** Parses the actions Rust sends: fields split by U+001F, actions by U+001E. */
+    fun actions(text: String?): List<Action> =
+        text.orEmpty().split('\u001e').filter { it.isNotEmpty() }.mapNotNull { entry ->
+            val fields = entry.split('\u001f')
+            if (fields.size != 4) return@mapNotNull null
+            Action(fields[0], fields[1], fields[2] == "r", fields[3].ifEmpty { null })
+        }
+
     /** One of the app's posted notifications: a thread's summary, or one in [group]. */
     class Posted(val tag: String?, val summary: Boolean, val group: String?)
 
@@ -156,7 +201,7 @@ internal object Notifications {
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             .setSilent(true)
             .setAutoCancel(true)
-        launchIntent(ctx)?.let { builder.setContentIntent(it) }
+        tapIntent(ctx, null, null, false)?.let { builder.setContentIntent(it) }
         return builder.build()
     }
 
@@ -171,14 +216,21 @@ internal object Notifications {
         channelReady = true
     }
 
-    /** Opens the app's launcher activity, which brings its task forward. */
-    private fun launchIntent(ctx: Context): PendingIntent? {
+    /**
+     * Opens the app's launcher activity, which brings its task forward, with what was tapped:
+     * the notification [tag] and the [action], with this install's key. Each tag and action has
+     * its own intent, told apart by its identifier. Immutable, except a reply's, which the
+     * system fills with the text; its component is explicit, so it cannot be redirected.
+     */
+    private fun tapIntent(ctx: Context, tag: String?, action: String?, reply: Boolean): PendingIntent? {
         val intent = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: return null
-        return PendingIntent.getActivity(
-            ctx,
-            0,
-            intent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
+        if (tag != null) {
+            intent.putExtra(Activations.EXTRA_TAG, tag)
+                .putExtra(Activations.EXTRA_KEY, Activations.key(ctx))
+                .setIdentifier("pelage:$tag:${action.orEmpty()}")
+            action?.let { intent.putExtra(Activations.EXTRA_ACTION, it) }
+        }
+        val mutability = if (reply) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE
+        return PendingIntent.getActivity(ctx, 0, intent, mutability or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 }

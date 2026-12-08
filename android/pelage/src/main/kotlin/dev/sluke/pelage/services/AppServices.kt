@@ -197,13 +197,48 @@ object AppServices {
         }
     }
 
-    /** Posts a notification tagged [tag]. Off the UI thread. */
+    /** Posts a notification tagged [tag], with [actions] as [Notifications.actions] reads them. Off the UI thread. */
     @JvmStatic
     @Keep
-    fun notify(tag: String, title: String, body: String, subtitle: String?, thread: String?, sound: Boolean): Int {
+    fun notify(
+        tag: String,
+        title: String,
+        body: String,
+        subtitle: String?,
+        thread: String?,
+        sound: Boolean,
+        actions: String?,
+    ): Int {
         val ctx = context ?: return NOT_ATTACHED
-        return Notifications.post(ctx, Notifications.Content(tag, title, body, subtitle, thread, sound))
+        val content = Notifications.Content(tag, title, body, subtitle, thread, sound, Notifications.actions(actions))
+        return Notifications.post(ctx, content)
     }
+
+    /** Removes every notification the app has posted. Off the UI thread. */
+    @JvmStatic
+    @Keep
+    fun withdrawAll(): Int {
+        val ctx = context ?: return NOT_ATTACHED
+        return Notifications.cancelAll(ctx)
+    }
+
+    /** Opens the app's notification settings. UI thread. */
+    @JvmStatic
+    @Keep
+    fun openNotificationSettings(): Int {
+        if (context == null) return NOT_ATTACHED
+        if (!onMain()) return FAILED
+        val activity = current?.activity ?: return NO_ACTIVITY
+        return Notifications.openSettings(activity)
+    }
+
+    /**
+     * What opened the app before Rust listened, in groups of four (kind, then three fields),
+     * and from now on each through [nativeActivation]. UI thread.
+     */
+    @JvmStatic
+    @Keep
+    fun listenActivations(): Array<String?> = Activations.listen()
 
     /** Removes the notification tagged [tag], if it is there. Off the UI thread. */
     @JvmStatic
@@ -291,6 +326,13 @@ object AppServices {
     /** Completes request [request] in Rust; registered by Rust when it loads this class. */
     @JvmStatic
     external fun nativeAnswer(request: Long, status: Int)
+
+    /**
+     * Hands Rust one activation: a notification's tag, action and reply, or a link in [first].
+     * Registered by Rust when it loads this class.
+     */
+    @JvmStatic
+    external fun nativeActivation(kind: Int, first: String?, second: String?, third: String?)
 
     private fun onMain(): Boolean = Looper.myLooper() == Looper.getMainLooper()
 

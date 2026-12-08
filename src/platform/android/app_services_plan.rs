@@ -12,8 +12,9 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::core::system::{
-    AppInfo, DeviceKind, NotificationPermission, ShareItem, SystemError, SystemInfo,
-    create_private_dir, normalize_os_app_id,
+    Activation, AppInfo, DeviceKind, NotificationAction, NotificationPermission,
+    NotificationResponse, ShareItem, SystemError, SystemInfo, Target, activations_for,
+    create_private_dir, normalize_os_app_id, targets_from_urls,
 };
 
 /// `AppServices`' status codes; `AppServices.kt` declares the same numbers.
@@ -335,6 +336,72 @@ pub(crate) fn file_list(files: &[PathBuf]) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
+/// A notification's actions as `Notifications.actions` reads them: id, title, `r` for a reply
+/// or `b`, and placeholder, split by U+001F; actions split by U+001E. Validation keeps both
+/// separators out of every field. `None` when there are none.
+pub(crate) fn action_list(actions: &[NotificationAction]) -> Option<String> {
+    if actions.is_empty() {
+        return None;
+    }
+    let entries: Vec<String> = actions
+        .iter()
+        .map(|action| {
+            let kind = if action.is_reply() { "r" } else { "b" };
+            let placeholder = action.reply_placeholder().unwrap_or_default();
+            [action.id(), action.title(), kind, placeholder].join("\u{1f}")
+        })
+        .collect();
+    Some(entries.join("\u{1e}"))
+}
+
+/// `Activations.kt`'s kinds.
+pub(crate) mod kind {
+    pub(crate) const NOTIFICATION: i32 = 1;
+    pub(crate) const LINK: i32 = 2;
+}
+
+/// What Kotlin reports, checked as untrusted: a notification's tag, action and reply, or a
+/// link. Links to files are not taken: another app's paths mean nothing in this one's sandbox.
+pub(crate) fn activation(
+    kind: i32,
+    first: Option<&str>,
+    second: Option<&str>,
+    third: Option<&str>,
+) -> Option<Activation> {
+    match kind {
+        kind::NOTIFICATION => {
+            NotificationResponse::from_platform(first?, second, third).map(Activation::Notification)
+        }
+        kind::LINK => {
+            let targets: Vec<Target> = targets_from_urls(&[first?])
+                .into_iter()
+                .filter(|target| matches!(target, Target::Url(_)))
+                .collect();
+            if targets.is_empty() {
+                return None;
+            }
+            activations_for(targets).into_iter().next()
+        }
+        _ => None,
+    }
+}
+
+/// `AppServices.listenActivations`' answer: groups of four, kind first. A group that does not
+/// parse is skipped.
+pub(crate) fn activations(flat: &[Option<String>]) -> Vec<Activation> {
+    flat.chunks_exact(4)
+        .filter_map(|group| {
+            let kind = group[0].as_deref()?.parse().ok()?;
+            activation(
+                kind,
+                group[1].as_deref(),
+                group[2].as_deref(),
+                group[3].as_deref(),
+            )
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -588,5 +655,72 @@ mod tests {
             file_list(&["/a/0/x".into(), "/a/1/y".into()]).as_deref(),
             Some("/a/0/x\n/a/1/y")
         );
+    }
+
+    #[test]
+    fn actions_are_sent_as_one_separated_string() {
+        assert_eq!(action_list(&[]), None);
+        let actions = [
+            NotificationAction::reply("reply", "Reply").placeholder("Message"),
+            NotificationAction::destructive("delete", "Delete"),
+        ];
+        assert_eq!(
+            action_list(&actions).as_deref(),
+            Some("reply\u{1f}Reply\u{1f}r\u{1f}Message\u{1e}delete\u{1f}Delete\u{1f}b\u{1f}")
+        );
+    }
+
+    #[test]
+    fn taps_and_links_are_checked_as_untrusted() {
+        let Some(Activation::Notification(tap)) =
+            activation(kind::NOTIFICATION, Some("n1"), Some("reply"), Some("Hi"))
+        else {
+            panic!("a tap was not read");
+        };
+        assert_eq!(tap.id.as_str(), "n1");
+        assert_eq!(tap.reply.as_deref(), Some("Hi"));
+        assert!(activation(kind::NOTIFICATION, Some("../n"), None, None).is_none());
+        assert!(activation(kind::NOTIFICATION, None, None, None).is_none());
+        assert!(matches!(
+            activation(kind::LINK, Some("fieldnotes://note/1"), None, None),
+            Some(Activation::OpenUrls(urls)) if urls.len() == 1
+        ));
+        for refused in [
+            "file:///sdcard/a.txt",
+            "content://evil/a",
+            "intent://x#Intent;end",
+            "javascript:alert(1)",
+            "not a url",
+        ] {
+            assert!(
+                activation(kind::LINK, Some(refused), None, None).is_none(),
+                "{refused}"
+            );
+        }
+        assert!(activation(7, Some("n1"), None, None).is_none());
+    }
+
+    #[test]
+    fn queued_activations_are_read_in_groups_of_four() {
+        let some = |text: &str| Some(text.to_owned());
+        let flat = [
+            some("1"),
+            some("n1"),
+            None,
+            None,
+            some("x"),
+            some("n2"),
+            None,
+            None,
+            some("2"),
+            some("https://example.com/a"),
+            None,
+            None,
+            some("1"),
+        ];
+        let read = activations(&flat);
+        assert_eq!(read.len(), 2);
+        assert!(matches!(&read[0], Activation::Notification(tap) if tap.action.is_none()));
+        assert!(matches!(&read[1], Activation::OpenUrls(_)));
     }
 }
