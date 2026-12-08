@@ -36,7 +36,8 @@ use crate::system::AwakeToken;
 pub(crate) use keychain::{secure_delete, secure_load, secure_save};
 pub(crate) use login::{launch_at_login, set_launch_at_login};
 pub(crate) use notifications::{
-    notification_permission, notify, request_notification_permission, withdraw_notification,
+    listen_for_activations, notification_permission, notify, open_notification_settings,
+    request_notification_permission, withdraw_all_notifications, withdraw_notification,
 };
 pub(crate) use share::{reveal_in_file_manager, share};
 
@@ -52,8 +53,17 @@ pub(crate) fn supports(capability: Capability) -> bool {
         | Capability::LaunchAtLogin
         | Capability::KeepAwake
         | Capability::RequestAttention
-        | Capability::SecureStorage => true,
+        | Capability::SecureStorage
+        | Capability::NotificationActions
+        | Capability::NotificationReplies
+        | Capability::NotificationSettings => true,
     }
+}
+
+/// macOS keeps one instance of an app bundle and sends it later launches' documents and
+/// links, through [`crate::system::open_urls`].
+pub(crate) fn single_instance(_: &str) -> Result<crate::system::Instance, SystemError> {
+    Ok(crate::system::Instance::Primary)
 }
 
 fn info_string(bundle: &NSBundle, key: &str) -> Option<String> {

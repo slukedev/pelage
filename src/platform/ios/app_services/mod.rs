@@ -36,7 +36,10 @@ pub(crate) fn supports(capability: Capability) -> bool {
         | Capability::Badge
         | Capability::Share
         | Capability::KeepAwake
-        | Capability::SecureStorage => true,
+        | Capability::SecureStorage
+        | Capability::NotificationActions
+        | Capability::NotificationReplies
+        | Capability::NotificationSettings => true,
         Capability::RevealInFileManager
         | Capability::LaunchAtLogin
         | Capability::RequestAttention => false,
@@ -131,6 +134,23 @@ pub(crate) fn notify(
 
 pub(crate) fn withdraw_notification(id: NotificationId, _: &App) -> Task<Result<(), SystemError>> {
     Task::ready(notifications::withdraw(&id))
+}
+
+pub(crate) fn withdraw_all_notifications(_: &App) -> Task<Result<(), SystemError>> {
+    Task::ready(notifications::withdraw_all())
+}
+
+pub(crate) fn open_notification_settings(_: &Window, cx: &App) -> Task<Result<(), SystemError>> {
+    notifications::open_settings(cx)
+}
+
+pub(crate) fn listen_for_activations(_: &App) {
+    notifications::listen();
+}
+
+/// iOS runs one instance and hands it links through [`crate::system::open_urls`].
+pub(crate) fn single_instance(_: &str) -> Result<crate::system::Instance, SystemError> {
+    Ok(crate::system::Instance::Primary)
 }
 
 pub(crate) fn set_badge(count: Option<u32>, _: &Window, cx: &App) -> Task<Result<(), SystemError>> {
