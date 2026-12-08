@@ -55,8 +55,7 @@ impl NativeTextView {
         self
     }
 
-    /// Shown while the text is empty. macOS shows it through the text view's placeholder string,
-    /// which AppKit draws only while the view is empty.
+    /// Shown while the text is empty, in the platform's placeholder colour.
     pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
         self.placeholder = placeholder.into();
         self

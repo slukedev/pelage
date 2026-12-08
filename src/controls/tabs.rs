@@ -84,10 +84,10 @@ impl NativeTabs {
         self
     }
 
-    /// The segmented control that draws these tabs where a platform's tabs are one; it takes
-    /// the handler, so call it once, from `paint`.
+    /// The segmented control that draws these tabs where a platform's tabs are one, without
+    /// the handler: for measuring.
     #[cfg_attr(target_os = "android", allow(dead_code))]
-    pub(crate) fn as_segmented(&mut self) -> NativeSegmented {
+    pub(crate) fn segmented(&self) -> NativeSegmented {
         let mut segmented = native_segmented(self.id.clone(), self.selected)
             .segments(self.tabs.iter().cloned())
             .tracking_mode(TrackingMode::SelectOne)
@@ -96,6 +96,14 @@ impl NativeTabs {
         segmented.symbols = self.symbols.clone();
         segmented.segments_enabled = self.tabs_enabled.clone();
         segmented.accessible_label = self.accessible_label.clone();
+        segmented
+    }
+
+    /// [`segmented`](Self::segmented) with the handler, which it takes: call it once, from
+    /// `paint`.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    pub(crate) fn as_segmented(&mut self) -> NativeSegmented {
+        let mut segmented = self.segmented();
         segmented.on_change = self.on_change.take();
         segmented
     }
