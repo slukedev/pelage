@@ -29,6 +29,7 @@ import dev.sluke.pelage.controls.ColorWellControl
 import dev.sluke.pelage.controls.DatePickerControl
 import dev.sluke.pelage.controls.LabelControl
 import dev.sluke.pelage.controls.LevelControl
+import dev.sluke.pelage.controls.LinkControl
 import dev.sluke.pelage.controls.PathControl
 import dev.sluke.pelage.controls.PopupControl
 import dev.sluke.pelage.controls.ProgressControl
@@ -47,7 +48,9 @@ import dev.sluke.pelage.feedback.FormListControl
 import dev.sluke.pelage.feedback.SnackbarControl
 import dev.sluke.pelage.feedback.TopBarControl
 import dev.sluke.pelage.controls.SymbolControl
+import dev.sluke.pelage.controls.TabsControl
 import dev.sluke.pelage.controls.TextFieldControl
+import dev.sluke.pelage.controls.TextViewControl
 import dev.sluke.pelage.theme.PelageTheme
 import kotlin.math.roundToInt
 
@@ -189,6 +192,9 @@ internal fun NodeContent(node: ControlNode, host: ControlHost, atOrigin: Boolean
         Kind.SPINNER -> SpinnerControl(node, modifier)
         Kind.LEVEL -> LevelControl(node, host, modifier)
         Kind.TEXT_FIELD, Kind.SECURE_FIELD, Kind.SEARCH_FIELD, Kind.COMBO_BOX -> TextFieldControl(node, host, modifier)
+        Kind.TEXT_VIEW -> TextViewControl(node, host, modifier)
+        Kind.TABS -> TabsControl(node, host, modifier)
+        Kind.LINK -> LinkControl(node, host, modifier)
         Kind.POPUP -> PopupControl(node, host, modifier)
         Kind.PATH_CONTROL -> PathControl(node, host, modifier)
         Kind.DATE_PICKER -> DatePickerControl(node, host, modifier)

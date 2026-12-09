@@ -13,6 +13,7 @@ pub(crate) mod form;
 pub(crate) mod haptics;
 pub(crate) mod image;
 pub(crate) mod label;
+pub(crate) mod link;
 pub(crate) mod menu;
 pub(crate) mod progress;
 pub(crate) mod rule;
@@ -21,7 +22,9 @@ pub(crate) mod scroller;
 pub(crate) mod slider;
 pub(crate) mod small;
 pub(crate) mod switch;
+pub(crate) mod tabs;
 pub(crate) mod text_field;
+pub(crate) mod text_view;
 pub(crate) mod toast;
 
 use gpui::{Length, Style};
@@ -37,6 +40,7 @@ pub use form::{
 pub use haptics::{Haptic, haptic, prepare_haptic};
 pub use image::{NativeImage, native_image, native_raster, native_symbol};
 pub use label::{LabelAlign, NativeLabel, native_label};
+pub use link::{NativeLink, native_link};
 pub use menu::{
     MenuEntry, MenuOrigin, MenuView, NativeContextMenu, NativePopup, native_context_menu,
     native_popup,
@@ -55,9 +59,11 @@ pub use small::{
     native_path_control, native_stepper,
 };
 pub use switch::{NativeSwitch, native_switch};
+pub use tabs::{NativeTabs, native_tabs};
 pub use text_field::{
     NativeTextField, native_combo_box, native_search_field, native_secure_field, native_text_field,
 };
+pub use text_view::{NativeTextView, native_text_view};
 pub use toast::{Toast, ToastPriority, dismiss_toast, show_toast};
 
 #[cfg_attr(target_os = "linux", allow(dead_code))]

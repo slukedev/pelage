@@ -1,6 +1,6 @@
-//! A single line of editable text: caret and selection, IME composition, word movement and undo.
-//! Offsets are UTF-8 byte offsets on grapheme boundaries; the platform speaks UTF-16, converted
-//! here.
+//! Editable text: caret and selection, IME composition, word movement and undo. A field's model
+//! holds a single line; a text view's ([`Model::multiline`]) keeps line breaks and tabs. Offsets
+//! are UTF-8 byte offsets on grapheme boundaries; the platform speaks UTF-16, converted here.
 
 use std::ops::Range;
 use std::time::{Duration, Instant};
@@ -12,6 +12,8 @@ const COALESCE: Duration = Duration::from_millis(1000);
 const UNDO_LIMIT: usize = 200;
 /// What one field holds at most; a paste beyond it is cut short.
 pub(crate) const MAX_LEN: usize = 64 * 1024;
+/// What one text view holds at most.
+pub(crate) const MAX_MULTILINE_LEN: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Snapshot {
@@ -35,14 +37,25 @@ pub(crate) struct Model {
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     last_edit: Option<(EditKind, Instant, usize)>,
+    multiline: bool,
 }
 
 impl Model {
     pub fn new(text: &str) -> Self {
-        let mut text = single_line(text);
-        fit(&mut text, MAX_LEN);
+        Self::with_lines(text, false)
+    }
+
+    /// A text view's model: line breaks and tabs stay, up to [`MAX_MULTILINE_LEN`].
+    pub fn multiline(text: &str) -> Self {
+        Self::with_lines(text, true)
+    }
+
+    fn with_lines(text: &str, multiline: bool) -> Self {
+        let mut text = clean(text, multiline);
+        fit(&mut text, limit(multiline));
         let end = text.len();
         Self {
+            multiline,
             text,
             selection: end..end,
             reversed: false,
@@ -91,8 +104,8 @@ impl Model {
 
     /// The app replaced the text: keep the caret where it was, as far as the new text allows.
     pub fn set_text(&mut self, text: &str) {
-        let mut text = single_line(text);
-        fit(&mut text, MAX_LEN);
+        let mut text = clean(text, self.multiline);
+        fit(&mut text, limit(self.multiline));
         if text == self.text {
             return;
         }
@@ -215,7 +228,7 @@ impl Model {
             .or_else(|| self.marked.clone())
             .unwrap_or_else(|| self.selection.clone());
         let range = self.floor(range.start)..self.floor(range.end).max(self.floor(range.start));
-        let mut text = single_line(text);
+        let mut text = clean(text, self.multiline);
         fit(&mut text, self.room(&range));
         let kind = if text.is_empty() {
             EditKind::Delete
@@ -250,7 +263,7 @@ impl Model {
         if self.marked.is_none() {
             self.checkpoint(EditKind::Other, range.start, now);
         }
-        let mut text = single_line(text);
+        let mut text = clean(text, self.multiline);
         fit(&mut text, self.room(&range));
         self.text.replace_range(range.clone(), &text);
         self.marked = (!text.is_empty()).then(|| range.start..range.start + text.len());
@@ -266,9 +279,19 @@ impl Model {
         self.marked = None;
     }
 
-    /// How many bytes `range` may grow to before the field holds `MAX_LEN`.
+    /// How many bytes `range` may grow to before the model holds all it may.
     fn room(&self, range: &Range<usize>) -> usize {
-        MAX_LEN.saturating_sub(self.text.len() - range.len())
+        limit(self.multiline).saturating_sub(self.text.len() - range.len())
+    }
+
+    /// The line around `offset` without its break, as a triple click selects it in a text view.
+    pub fn paragraph_at(&self, offset: usize) -> Range<usize> {
+        let offset = offset.min(self.text.len());
+        let start = self.text[..offset].rfind('\n').map_or(0, |at| at + 1);
+        let end = self.text[offset..]
+            .find('\n')
+            .map_or(self.text.len(), |at| offset + at);
+        start..end
     }
 
     /// Whether anything went; at either edge there may be nothing to take.
@@ -395,6 +418,22 @@ fn fit(text: &mut String, room: usize) {
     }
 }
 
+fn limit(multiline: bool) -> usize {
+    if multiline {
+        MAX_MULTILINE_LEN
+    } else {
+        MAX_LEN
+    }
+}
+
+fn clean(text: &str, multiline: bool) -> String {
+    if multiline {
+        multi_line(text)
+    } else {
+        single_line(text)
+    }
+}
+
 fn is_word(segment: &str) -> bool {
     segment.chars().any(char::is_alphanumeric)
 }
@@ -408,6 +447,24 @@ pub(crate) fn single_line(text: &str) -> String {
             c => Some(c),
         })
         .collect()
+}
+
+/// Line breaks of any platform become `\n`; tabs stay; other control characters are dropped.
+pub(crate) fn multi_line(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' => {
+                chars.next_if_eq(&'\n');
+                out.push('\n');
+            }
+            '\n' | '\t' => out.push(c),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// What a secure field shows: one bullet per grapheme, and where a text offset lands in it.
@@ -496,6 +553,36 @@ mod tests {
         let mut m = Model::new("");
         m.replace(None, "a\nb\u{0}c\td", now);
         assert_eq!(m.text(), "a bc d");
+    }
+
+    #[test]
+    fn a_text_view_keeps_lines_and_tabs_and_unifies_line_breaks() {
+        let now = Instant::now();
+        let mut m = Model::multiline("a\r\nb");
+        assert_eq!(m.text(), "a\nb");
+        m.replace(None, "\rc\td\u{0}\r\n", now);
+        assert_eq!(m.text(), "a\nb\nc\td\n");
+    }
+
+    #[test]
+    fn a_triple_click_takes_the_line_without_its_break() {
+        let m = Model::multiline("one\ntwo words\n\nfour");
+        assert_eq!(m.paragraph_at(0), 0..3);
+        assert_eq!(m.paragraph_at(3), 0..3);
+        assert_eq!(m.paragraph_at(6), 4..13);
+        assert_eq!(m.paragraph_at(14), 14..14);
+        assert_eq!(m.paragraph_at(99), 15..19);
+    }
+
+    #[test]
+    fn a_text_view_holds_more_than_a_field_but_not_without_end() {
+        let now = Instant::now();
+        let mut m = Model::multiline("");
+        m.replace(None, &"x".repeat(MAX_LEN * 2), now);
+        assert_eq!(m.text().len(), MAX_LEN * 2);
+        m.replace(None, &"é".repeat(MAX_MULTILINE_LEN), now);
+        assert!(m.text().len() <= MAX_MULTILINE_LEN);
+        assert!(m.text().is_char_boundary(m.text().len()));
     }
 
     #[test]

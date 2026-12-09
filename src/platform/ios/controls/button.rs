@@ -6,11 +6,12 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_foundation::{MainThreadMarker, NSAttributedString, NSDictionary, NSString};
 use objc2_ui_kit::{
-    NSDirectionalRectEdge, NSFontAttributeName, UIButton, UIButtonConfiguration,
-    UIButtonConfigurationCornerStyle, UIButtonConfigurationSize, UIColor, UIControlEvents,
-    UIImageRenderingMode, UISegmentedControl, UISwitch,
+    NSDirectionalRectEdge, NSFontAttributeName, NSObjectUIAccessibility, UIAccessibilityTraitLink,
+    UIButton, UIButtonConfiguration, UIButtonConfigurationCornerStyle, UIButtonConfigurationSize,
+    UIColor, UIControlEvents, UIImageRenderingMode, UISegmentedControl, UISwitch,
 };
 
+use crate::controls::NativeLink;
 use crate::controls::button::*;
 use crate::core::a11y;
 use crate::core::element::NativeElement;
@@ -448,3 +449,39 @@ pub(in crate::platform::ios::controls) fn fill_segments(
         }
     }
 }
+
+impl NativeLink {
+    fn face(&self) -> Face {
+        let mut face = Face::new(ButtonStyle::Plain, &self.title, self.control_size);
+        face.foreground = Some(SystemColor::Link);
+        face.flush = crate::platform::ios::feedback::in_form_row();
+        face
+    }
+}
+
+/// A link is a plain button in the link colour with the link trait, as "Learn More" is drawn.
+impl NativeElement for NativeLink {
+    type Host = NativeHost;
+
+    fn layout(&self, _: &mut Window, _: &mut App) -> Style {
+        self.face().layout("UIButton", self.control_size)
+    }
+
+    fn paint(&mut self, mut slot: Slot, window: &mut Window, _: &mut App) {
+        snap_origin(&mut slot, window.scale_factor());
+        let face = self.face();
+        let button = place_control(&slot, UIControlEvents::PrimaryActionTriggered, |mtm| {
+            let button = face.button(mtm);
+            // SAFETY: UIKit's constant trait, set before any code runs.
+            let link = unsafe { UIAccessibilityTraitLink };
+            button.setAccessibilityTraits(link, mtm);
+            button
+        });
+        face.sync(&button, window, &slot);
+        sync_enabled(&button, self.enabled);
+        sync_accessible_label(&button, self.accessible_label.as_ref(), &self.title);
+        slot.on_change(ValueKind::None, self.activation());
+    }
+}
+
+hosted_element!(NativeLink);

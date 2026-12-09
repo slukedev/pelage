@@ -12,9 +12,10 @@ use super::*;
 use crate::controls::{
     ButtonBezel, CheckState, ColorWellStyle, LevelStyle, MenuEntry, TrackingMode, native_button,
     native_checkbox, native_color_well, native_combo_box, native_date_picker, native_label,
-    native_level, native_path_control, native_popup, native_progress, native_radio, native_rule,
-    native_search_field, native_secure_field, native_segmented, native_slider, native_spinner,
-    native_stepper, native_symbol, native_text_field,
+    native_level, native_link, native_path_control, native_popup, native_progress, native_radio,
+    native_rule, native_search_field, native_secure_field, native_segmented, native_slider,
+    native_spinner, native_stepper, native_symbol, native_tabs, native_text_field,
+    native_text_view,
 };
 use crate::core::host::Dispatch;
 use crate::core::theme::SystemColor;
@@ -832,4 +833,85 @@ fn kotlin_mirrors_the_button_kinds() {
             "Support.kt lacks `{line}`"
         );
     }
+}
+
+#[test]
+fn a_text_view_sends_its_lines_and_keeps_typing_it_has_not_answered() {
+    let f = fixture();
+    let view = native_text_view("v", "Hello")
+        .placeholder("Write a note")
+        .lines(6)
+        .stretch();
+    let first = f.frame(Kind::TextView, |props| text_view::write(&view, None, props));
+    assert_eq!(
+        first,
+        [
+            p(Prop::TextGeneration, "0"),
+            p(Prop::Text, "\"Hello\""),
+            p(Prop::Placeholder, "\"Write a note\""),
+            p(Prop::Lines, "6"),
+            p(Prop::FillWidth, "true"),
+            p(Prop::Editable, "true"),
+            p(Prop::ControlSize, "2"),
+            p(Prop::IsError, "false"),
+            p(Prop::Enabled, "true"),
+        ]
+    );
+    // Kotlin shows the typed line; the app answering with it sends nothing back.
+    f.deliver(
+        Kind::TextView,
+        0,
+        EventKind::TextEdit,
+        &text_edit(1, "Hello\nWorld"),
+    );
+    let typed = native_text_view("v", "Hello\nWorld")
+        .placeholder("Write a note")
+        .lines(6)
+        .stretch();
+    assert!(
+        f.frame(Kind::TextView, |props| text_view::write(
+            &typed, None, props
+        ))
+        .is_empty()
+    );
+}
+
+#[test]
+fn a_text_view_measures_by_size_font_and_lines() {
+    let view = native_text_view("v", "").lines(3);
+    assert_eq!(text_view::measure_key(&view), b"2\x1f\x1f3");
+}
+
+#[test]
+fn tabs_send_titles_symbols_and_selection_and_a_refused_pick_goes_back() {
+    let f = fixture();
+    let tabs = native_tabs("t", 0)
+        .tabs(["Note", "Links"])
+        .symbols(["doc.text", "link"])
+        .tab_enabled(1, false);
+    let first = f.frame(Kind::Tabs, |props| tabs::write_tabs(&tabs, None, props));
+    assert_eq!(first[0], p(Prop::Items, "[\"Note\", \"Links\"]"));
+    assert_eq!(first[2], p(Prop::SelectedIndex, "0"));
+    assert_eq!(first[3], p(Prop::SegmentsEnabled, "[true, false]"));
+    assert_eq!(first[4], p(Prop::Enabled, "true"));
+    f.deliver(Kind::Tabs, 0, EventKind::Int, &1i64.to_le_bytes());
+    assert_eq!(
+        f.frame(Kind::Tabs, |props| tabs::write_tabs(&tabs, None, props)),
+        [p(Prop::SelectedIndex, "0")]
+    );
+}
+
+#[test]
+fn a_link_sends_its_title_size_and_state() {
+    let f = fixture();
+    let link = native_link("l", "Privacy Policy").enabled(false);
+    assert_eq!(
+        f.frame(Kind::Link, |props| tabs::write_link(&link, None, props)),
+        [
+            p(Prop::Title, "\"Privacy Policy\""),
+            p(Prop::ControlSize, "2"),
+            p(Prop::Enabled, "false"),
+        ]
+    );
+    assert_eq!(tabs::link_measure_key(&link), b"Privacy Policy\x1f2");
 }

@@ -32,6 +32,7 @@ nothing, and the log says once what to install.
 | `native_slider`, `native_stepper` | `Slider` with ticks and snapping, `NumberBox` with inline spin buttons |
 | `native_progress`, `native_spinner`, `native_level` | `ProgressBar`, `ProgressRing`, `RatingControl` or a paused/error `ProgressBar` |
 | `native_text_field` and kin | `TextBox`, `PasswordBox`, `AutoSuggestBox`, editable `ComboBox` |
+| `native_text_view`, `native_tabs`, `native_link` | `TextBox` with `AcceptsReturn` and wrapping, `SelectorBar`, `HyperlinkButton` |
 | `native_popup` | `ComboBox`; a pull-down is a `DropDownButton` with a `MenuFlyout` |
 | `native_context_menu` | `MenuFlyout` at the pointer, with accelerator text |
 | `native_color_well`, `native_date_picker`, `native_path_control` | a swatch `Button` opening a `ColorPicker`, `CalendarDatePicker` and `TimePicker`, `BreadcrumbBar` |

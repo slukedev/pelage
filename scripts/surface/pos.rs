@@ -24,6 +24,10 @@ use pelage::{
 };
 
 use pelage::{
+    NativeLink, NativeTabs, NativeTextView, native_link, native_tabs, native_text_view,
+};
+
+use pelage::{
     Blending, Material, RawMaterial, ScrollEdgeEffect, glass, glass_container, material,
     scroll_edge_effect,
 };
