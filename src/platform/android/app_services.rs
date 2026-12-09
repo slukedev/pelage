@@ -35,13 +35,13 @@ use zeroize::Zeroizing;
 use crate::core::system::{
     AppDirs, AppInfo, Attention, Capability, LoginItemStatus, NotificationId,
     NotificationPermission, PreparedNotification, RevealRequest, Secret, ShareOutcome,
-    ShareRequest, SystemError, SystemInfo, android_dirs,
+    ShareRequest, SystemError, SystemInfo, android_dirs, deliver_activation,
 };
 use crate::core::system::{ClipboardContent, ClipboardWrite, TaskbarProgress, Tray};
 use crate::platform::android::app_services_plan::{
     self as plan, ContextDirs, code, deleted, done, error, loaded, permission,
 };
-use crate::system::{AwakeToken, PlatformTray, StateUpdates, StateWatch, TrayEvents};
+use crate::system::{AwakeToken, Instance, PlatformTray, StateUpdates, StateWatch, TrayEvents};
 
 pub(crate) fn supports(capability: Capability) -> bool {
     match capability {
@@ -49,7 +49,10 @@ pub(crate) fn supports(capability: Capability) -> bool {
         | Capability::Share
         | Capability::KeepAwake
         | Capability::SecureStorage
-        | Capability::Clipboard => true,
+        | Capability::Clipboard
+        | Capability::NotificationActions
+        | Capability::NotificationReplies
+        | Capability::NotificationSettings => true,
         // Launchers draw badges from the app's notifications; there is no count to set.
         Capability::Badge
         | Capability::RevealInFileManager
@@ -182,6 +185,7 @@ pub(crate) fn notify(
     let subtitle = notification.subtitle().map(str::to_owned);
     let thread = notification.thread().map(str::to_owned);
     let sound = notification.sound();
+    let actions = plan::action_list(notification.actions());
     cx.background_executor().spawn(async move {
         call_int("notify", |env, class| {
             let tag = env.new_string(&tag)?;
@@ -189,11 +193,12 @@ pub(crate) fn notify(
             let body = env.new_string(&body)?;
             let subtitle = optional_string(env, subtitle.as_deref())?;
             let thread = optional_string(env, thread.as_deref())?;
+            let actions = optional_string(env, actions.as_deref())?;
             env.call_static_method(
                 class,
                 jni_str!("notify"),
                 jni_sig!(
-                    "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)I"
+                    "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)I"
                 ),
                 &[
                     JValue::Object(&tag),
@@ -202,6 +207,7 @@ pub(crate) fn notify(
                     JValue::Object(&subtitle),
                     JValue::Object(&thread),
                     JValue::Bool(sound),
+                    JValue::Object(&actions),
                 ],
             )
         })
@@ -222,6 +228,72 @@ pub(crate) fn withdraw_notification(id: NotificationId, cx: &App) -> Task<Result
         })
         .and_then(done)
     })
+}
+
+pub(crate) fn withdraw_all_notifications(cx: &App) -> Task<Result<(), SystemError>> {
+    cx.background_executor().spawn(async move {
+        call_int("withdrawAll", |env, class| {
+            env.call_static_method(class, jni_str!("withdrawAll"), jni_sig!("()I"), &[])
+        })
+        .and_then(done)
+    })
+}
+
+/// The app's page in the system's notification settings, opened from the current activity.
+pub(crate) fn open_notification_settings(_: &Window, _: &App) -> Task<Result<(), SystemError>> {
+    let status = call_int("openNotificationSettings", |env, class| {
+        env.call_static_method(
+            class,
+            jni_str!("openNotificationSettings"),
+            jni_sig!("()I"),
+            &[],
+        )
+    });
+    Task::ready(status.and_then(done))
+}
+
+/// Takes what opened the app before now, then has Kotlin hand each later one to
+/// `nativeActivation`. Called on the UI thread, where Kotlin's queue is read.
+pub(crate) fn listen_for_activations(_: &App) {
+    let waiting = call("listenActivations", |env, class| {
+        let value = env
+            .call_static_method(
+                class,
+                jni_str!("listenActivations"),
+                jni_sig!("()[Ljava/lang/String;"),
+                &[],
+            )?
+            .l()?;
+        if value.is_null() {
+            return Ok(Vec::new());
+        }
+        let array = env.cast_local::<jni::objects::JObjectArray<JString>>(value)?;
+        let length = array.len(env)?;
+        let mut flat = Vec::with_capacity(length);
+        for index in 0..length {
+            let item = array.get_element(env, index)?;
+            flat.push(if item.is_null() {
+                None
+            } else {
+                Some(item.try_to_string(env)?)
+            });
+        }
+        Ok(flat)
+    });
+    match waiting {
+        Ok(flat) => {
+            for activation in plan::activations(&flat) {
+                deliver_activation(activation, false);
+            }
+        }
+        Err(failure) => log::debug!("no activations from Android: {failure}"),
+    }
+}
+
+/// One activity per task, which the system starts or brings forward: there is no second
+/// instance to forward from.
+pub(crate) fn single_instance(_: &str) -> Result<Instance, SystemError> {
+    Ok(Instance::Primary)
 }
 
 pub(crate) fn set_badge(_: Option<u32>, _: &Window, _: &App) -> Task<Result<(), SystemError>> {
@@ -486,15 +558,33 @@ fn services_class(env: &mut Env<'_>) -> JniResult<&'static Global<JClass<'static
         LoaderContext::Loader(&loader).load_class(env, SERVICES, true)?
     };
     // SAFETY: `native_answer` takes exactly the JNI parameters of a static `(JI)V` method:
-    // the environment, the class, a long and an int.
-    let methods = [unsafe {
-        NativeMethod::from_raw_parts(
-            jni_str!("nativeAnswer"),
-            jni_str!("(JI)V"),
-            native_answer as extern "system" fn(EnvUnowned<'static>, JClass<'static>, jlong, jint)
-                as *mut c_void,
-        )
-    }];
+    // the environment, the class, a long and an int; `native_activation` those of a static
+    // `(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V` method: the environment,
+    // the class, an int and three string references.
+    let methods = unsafe {
+        [
+            NativeMethod::from_raw_parts(
+                jni_str!("nativeAnswer"),
+                jni_str!("(JI)V"),
+                native_answer
+                    as extern "system" fn(EnvUnowned<'static>, JClass<'static>, jlong, jint)
+                    as *mut c_void,
+            ),
+            NativeMethod::from_raw_parts(
+                jni_str!("nativeActivation"),
+                jni_str!("(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
+                native_activation
+                    as extern "system" fn(
+                        EnvUnowned<'static>,
+                        JClass<'static>,
+                        jint,
+                        JString<'static>,
+                        JString<'static>,
+                        JString<'static>,
+                    ) as *mut c_void,
+            ),
+        ]
+    };
     // SAFETY: each method above matches the signature it is registered with.
     unsafe { env.register_native_methods(&class, &methods) }?;
     let global = env.new_global_ref(&class)?;
@@ -604,10 +694,43 @@ extern "system" fn native_answer<'local>(
     });
 }
 
+/// `AppServices.nativeActivation(kind, first, second, third)`: one tap or link, checked as
+/// untrusted and queued for the app's handler. Kotlin calls it on the UI thread; it only queues,
+/// so the handler runs in a later turn of GPUI's executor.
+extern "system" fn native_activation<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    kind: jint,
+    first: JString<'local>,
+    second: JString<'local>,
+    third: JString<'local>,
+) {
+    guard(|| {
+        let fields = env.with_env(|env| -> JniResult<[Option<String>; 3]> {
+            let read = |text: &JString<'_>| -> JniResult<Option<String>> {
+                if text.is_null() {
+                    Ok(None)
+                } else {
+                    text.try_to_string(env).map(Some)
+                }
+            };
+            Ok([read(&first)?, read(&second)?, read(&third)?])
+        });
+        let jni::Outcome::Ok([first, second, third]) = fields.into_outcome() else {
+            return;
+        };
+        if let Some(activation) =
+            plan::activation(kind, first.as_deref(), second.as_deref(), third.as_deref())
+        {
+            deliver_activation(activation, false);
+        }
+    });
+}
+
 /// Runs `body`, aborting the process if it panics: unwinding into ART frames is undefined.
 fn guard(body: impl FnOnce()) {
     if catch_unwind(AssertUnwindSafe(body)).is_err() {
-        log::error!("panic in AppServices.nativeAnswer; aborting");
+        log::error!("panic in a native AppServices method; aborting");
         std::process::abort();
     }
 }

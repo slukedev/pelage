@@ -1,9 +1,10 @@
 //! What macOS and iOS share of `UNUserNotificationCenter`: the delegate that shows notifications
-//! while the app is in front, building and posting a request, and reading the settings. The
+//! while the app is in front and reports what the user clicked, building and posting a request
+//! with its actions' category, and reading the settings. The
 //! center's completion handlers run on queues of its own; they only send plain values down a
 //! channel, so the futures here are `Send` and hold no Objective-C object.
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::NonNull;
@@ -14,16 +15,21 @@ use futures_channel::oneshot;
 use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObjectProtocol, ProtocolObject};
 use objc2::{AnyThread, define_class, msg_send};
-use objc2_foundation::{MainThreadMarker, NSArray, NSError, NSObject, NSString};
+use objc2_foundation::{MainThreadMarker, NSArray, NSError, NSObject, NSSet, NSString};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNErrorDomain, UNMutableNotificationContent, UNNotification,
-    UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationSettings,
-    UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+    UNNotificationAction, UNNotificationActionOptions, UNNotificationCategory,
+    UNNotificationCategoryOptions, UNNotificationDefaultActionIdentifier,
+    UNNotificationDismissActionIdentifier, UNNotificationPresentationOptions,
+    UNNotificationRequest, UNNotificationResponse, UNNotificationSettings, UNNotificationSound,
+    UNTextInputNotificationAction, UNTextInputNotificationResponse, UNUserNotificationCenter,
+    UNUserNotificationCenterDelegate,
 };
 
 use super::rules::{known_permission, notification_error};
 use crate::core::system::{
-    NotificationId, NotificationPermission, PreparedNotification, SystemError,
+    Activation, NotificationAction, NotificationId, NotificationPermission, NotificationResponse,
+    PreparedNotification, SystemError, category_id, deliver_activation,
 };
 
 /// Runs a completion handler's body. A panic must not unwind into the framework's frames; the
@@ -85,8 +91,47 @@ define_class!(
                     | UNNotificationPresentationOptions::Sound,));
             });
         }
+
+        // A click on a notification or one of its actions; on the main thread. The system
+        // waits for `completion` before it suspends an app it launched in the background.
+        #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+        fn did_receive(
+            &self,
+            _: &UNUserNotificationCenter,
+            response: &UNNotificationResponse,
+            completion: &DynBlock<dyn Fn()>,
+        ) {
+            callback(|| {
+                if let Some(response) = read_response(response) {
+                    deliver_activation(Activation::Notification(response), false);
+                }
+            });
+            callback(|| completion.call(()));
+        }
     }
 );
+
+/// What the user did, from the response: which request, which action (none for the
+/// notification itself, nothing at all for a dismissal) and the text of a reply.
+fn read_response(response: &UNNotificationResponse) -> Option<NotificationResponse> {
+    let action = response.actionIdentifier();
+    // SAFETY: the framework's constant identifiers, valid for the process.
+    let (default, dismiss) = unsafe {
+        (
+            UNNotificationDefaultActionIdentifier,
+            UNNotificationDismissActionIdentifier,
+        )
+    };
+    if action.isEqualToString(dismiss) {
+        return None;
+    }
+    let action = (!action.isEqualToString(default)).then(|| action.to_string());
+    let id = response.notification().request().identifier().to_string();
+    let reply = response
+        .downcast_ref::<UNTextInputNotificationResponse>()
+        .map(|text| text.userText().to_string());
+    NotificationResponse::from_platform(&id, action.as_deref(), reply.as_deref())
+}
 
 impl Presenter {
     fn new() -> Retained<Self> {
@@ -99,9 +144,17 @@ impl Presenter {
 thread_local! {
     // The center holds its delegate weakly; this keeps it for the life of the app.
     static PRESENTER: OnceCell<Retained<Presenter>> = const { OnceCell::new() };
+    // The categories this process registered, newest last; the center replaces its whole set
+    // on each registration.
+    static CATEGORIES: RefCell<Vec<(String, Retained<UNNotificationCategory>)>> =
+        const { RefCell::new(Vec::new()) };
 }
 
-/// Shows notifications while the app is in front, unless the app (or GPUI) already set a
+/// How many action sets stay registered; the oldest goes first.
+const CATEGORIES_MAX: usize = 32;
+
+/// Shows notifications while the app is in front and reports clicks to
+/// [`on_activation`](crate::system::on_activation), unless the app (or GPUI) already set a
 /// delegate: that one decides, and keeps its responses. Only on the main thread, where the app
 /// sets its own.
 pub(crate) fn present_in_foreground(center: &UNUserNotificationCenter) {
@@ -225,6 +278,10 @@ pub(crate) fn post(
     if let Some(thread) = notification.thread() {
         content.setThreadIdentifier(&NSString::from_str(thread));
     }
+    if !notification.actions().is_empty() {
+        let category = register_category(center, notification.actions());
+        content.setCategoryIdentifier(&NSString::from_str(&category));
+    }
     if notification.sound() {
         content.setSound(Some(&UNNotificationSound::defaultSound()));
     }
@@ -236,6 +293,68 @@ pub(crate) fn post(
     let (block, answer) = error_completion();
     center.addNotificationRequest_withCompletionHandler(&request, Some(&block));
     answer
+}
+
+/// The category for `actions`, registered with the center if this process has not yet. Every
+/// action opens the app, so its response reaches the app's handler; a reply's send button
+/// reads as the action's title. Off the main thread, where the categories are not kept, the
+/// set is registered alone.
+fn register_category(center: &UNUserNotificationCenter, actions: &[NotificationAction]) -> String {
+    let id = category_id(actions);
+    let make = || {
+        let built: Vec<Retained<UNNotificationAction>> =
+            actions.iter().map(native_action).collect();
+        UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
+            &NSString::from_str(&id),
+            &NSArray::from_retained_slice(&built),
+            &NSArray::new(),
+            UNNotificationCategoryOptions::empty(),
+        )
+    };
+    if MainThreadMarker::new().is_none() {
+        center.setNotificationCategories(&NSSet::from_retained_slice(&[make()]));
+        return id;
+    }
+    CATEGORIES.with(|categories| {
+        let mut categories = categories.borrow_mut();
+        if categories.iter().any(|(known, _)| *known == id) {
+            return;
+        }
+        if categories.len() == CATEGORIES_MAX {
+            categories.remove(0);
+        }
+        categories.push((id.clone(), make()));
+        let all: Vec<Retained<UNNotificationCategory>> = categories
+            .iter()
+            .map(|(_, category)| category.clone())
+            .collect();
+        center.setNotificationCategories(&NSSet::from_retained_slice(&all));
+    });
+    id
+}
+
+fn native_action(action: &NotificationAction) -> Retained<UNNotificationAction> {
+    let mut options = UNNotificationActionOptions::Foreground;
+    if action.is_destructive() {
+        options |= UNNotificationActionOptions::Destructive;
+    }
+    let id = NSString::from_str(action.id());
+    let title = NSString::from_str(action.title());
+    if action.is_reply() {
+        let placeholder = NSString::from_str(action.reply_placeholder().unwrap_or_default());
+        let reply =
+            UNTextInputNotificationAction::actionWithIdentifier_title_options_textInputButtonTitle_textInputPlaceholder(
+                &id, &title, options, &title, &placeholder,
+            );
+        return Retained::into_super(reply);
+    }
+    UNNotificationAction::actionWithIdentifier_title_options(&id, &title, options)
+}
+
+/// Removes every notification the app posted, pending or delivered.
+pub(crate) fn withdraw_all(center: &UNUserNotificationCenter) {
+    center.removeAllPendingNotificationRequests();
+    center.removeAllDeliveredNotifications();
 }
 
 /// Removes the notification whether it is still pending or already delivered.

@@ -53,9 +53,39 @@ fn escaped_len(ch: char) -> usize {
 /// The toast XML for a notification: title, then subtitle and body as the next lines of
 /// `ToastGeneric`, silent when `sound` is off. A body that would push the payload past
 /// [`TOAST_PAYLOAD_MAX`] is cut at a character and ends with an ellipsis.
+#[cfg(test)]
 pub(crate) fn toast_xml(title: &str, subtitle: Option<&str>, body: &str, sound: bool) -> String {
+    toast_payload(title, subtitle, body, sound, &ToastExtras::default())
+}
+
+/// What a toast carries besides its text: the `launch` attribute (already escaped), whether
+/// buttons take their style hints, and the `<actions>` element.
+#[derive(Default)]
+pub(crate) struct ToastExtras {
+    pub(crate) launch: String,
+    pub(crate) button_styles: bool,
+    pub(crate) actions: String,
+}
+
+/// The toast XML with `extras`: the body is cut so the whole payload, actions included, fits.
+pub(crate) fn toast_payload(
+    title: &str,
+    subtitle: Option<&str>,
+    body: &str,
+    sound: bool,
+    extras: &ToastExtras,
+) -> String {
     let head = {
-        let mut head = String::from(r#"<toast><visual><binding template="ToastGeneric"><text>"#);
+        let mut head = String::from("<toast");
+        if !extras.launch.is_empty() {
+            head.push_str(" launch=\"");
+            head.push_str(&extras.launch);
+            head.push('"');
+        }
+        if extras.button_styles {
+            head.push_str(r#" useButtonStyle="true""#);
+        }
+        head.push_str(r#"><visual><binding template="ToastGeneric"><text>"#);
         head.push_str(&xml_escape(title));
         head.push_str("</text>");
         if let Some(subtitle) = subtitle {
@@ -65,11 +95,15 @@ pub(crate) fn toast_xml(title: &str, subtitle: Option<&str>, body: &str, sound: 
         }
         head
     };
-    let tail = if sound {
-        "</binding></visual></toast>"
-    } else {
-        r#"</binding></visual><audio silent="true"/></toast>"#
-    };
+    let tail = format!(
+        "</binding></visual>{}{}</toast>",
+        if sound {
+            ""
+        } else {
+            r#"<audio silent="true"/>"#
+        },
+        extras.actions,
+    );
     let mut xml = head;
     if !body.is_empty() {
         let budget =
@@ -78,7 +112,7 @@ pub(crate) fn toast_xml(title: &str, subtitle: Option<&str>, body: &str, sound: 
         xml.push_str(&fit_escaped(body, budget));
         xml.push_str("</text>");
     }
-    xml.push_str(tail);
+    xml.push_str(&tail);
     xml
 }
 

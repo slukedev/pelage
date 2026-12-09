@@ -4,6 +4,7 @@ use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::actions::{NotificationAction, validate_actions};
 use super::{SystemError, TextRules, check_line, check_text};
 
 /// The longest title or subtitle, in bytes.
@@ -72,10 +73,10 @@ impl fmt::Display for NotificationId {
     }
 }
 
-struct TokenRules {
-    empty: &'static str,
-    too_long: &'static str,
-    charset: &'static str,
+pub(super) struct TokenRules {
+    pub(super) empty: &'static str,
+    pub(super) too_long: &'static str,
+    pub(super) charset: &'static str,
 }
 
 const ID: TokenRules = TokenRules {
@@ -89,6 +90,11 @@ const THREAD: TokenRules = TokenRules {
     too_long: "the notification thread is longer than 64 bytes",
     charset: "the notification thread may hold only ASCII letters, digits, '.', '_' and '-'",
 };
+
+/// `token` against the id rules, with `rules`' messages.
+pub(super) fn validate_token_with(token: &str, rules: TokenRules) -> Result<(), SystemError> {
+    validate_token(token, rules)
+}
 
 fn validate_token(token: &str, rules: TokenRules) -> Result<(), SystemError> {
     if token.is_empty() {
@@ -139,6 +145,7 @@ pub struct Notification {
     subtitle: Option<String>,
     thread: Option<String>,
     sound: bool,
+    actions: Vec<NotificationAction>,
 }
 
 impl Notification {
@@ -150,7 +157,15 @@ impl Notification {
             subtitle: None,
             thread: None,
             sound: true,
+            actions: Vec::new(),
         }
+    }
+
+    /// Adds a button or a reply field, shown in the order added. At most three, with unique
+    /// ids and one reply field; [`NotificationAction`] has the rules.
+    pub fn action(mut self, action: NotificationAction) -> Self {
+        self.actions.push(action);
+        self
     }
 
     pub fn body(mut self, body: impl Into<String>) -> Self {
@@ -194,6 +209,7 @@ impl Notification {
         if let Some(thread) = &self.thread {
             validate_token(thread, THREAD)?;
         }
+        validate_actions(&self.actions)?;
         let id = match self.id {
             Some(id) => NotificationId::new(id)?,
             None => generate_notification_id(),
@@ -205,6 +221,7 @@ impl Notification {
             subtitle: self.subtitle.filter(|subtitle| !subtitle.is_empty()),
             thread: self.thread,
             sound: self.sound,
+            actions: self.actions,
         })
     }
 }
@@ -237,6 +254,7 @@ pub struct PreparedNotification {
     subtitle: Option<String>,
     thread: Option<String>,
     sound: bool,
+    actions: Vec<NotificationAction>,
 }
 
 impl PreparedNotification {
@@ -265,6 +283,11 @@ impl PreparedNotification {
 
     pub fn sound(&self) -> bool {
         self.sound
+    }
+
+    /// Checked: at most three, unique ids, one reply at most.
+    pub fn actions(&self) -> &[NotificationAction] {
+        &self.actions
     }
 }
 
@@ -504,6 +527,24 @@ mod tests {
         assert!(NotificationPermission::Provisional.allows_posting());
         assert!(!NotificationPermission::Denied.allows_posting());
         assert!(!NotificationPermission::NotDetermined.allows_posting());
+    }
+
+    #[test]
+    fn actions_are_kept_in_order_and_checked_when_posted() {
+        use crate::core::system::NotificationAction;
+        let prepared = Notification::new("T")
+            .action(NotificationAction::button("open", "Open"))
+            .action(NotificationAction::destructive("delete", "Delete"))
+            .prepare()
+            .unwrap();
+        let ids: Vec<_> = prepared.actions().iter().map(|a| a.id()).collect();
+        assert_eq!(ids, ["open", "delete"]);
+        assert_eq!(
+            Notification::new("T")
+                .action(NotificationAction::button("x", ""))
+                .prepare(),
+            invalid("a notification action title is empty")
+        );
     }
 
     #[test]

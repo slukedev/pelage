@@ -42,6 +42,7 @@ import dev.sluke.pelage.dialogs.Pickers
 import dev.sluke.pelage.links.Links
 import dev.sluke.pelage.menus.KeyShortcuts
 import dev.sluke.pelage.navigation.NavigationFrame
+import dev.sluke.pelage.services.Activations
 import dev.sluke.pelage.services.AppServices
 import dev.sluke.pelage.surface.GpuiSurfaceView
 import dev.sluke.pelage.theme.ThemeFeed
@@ -82,6 +83,9 @@ open class PelageActivity : ComponentActivity() {
         // Before the library loads and before the activity starts: Rust may ask for app info as
         // soon as it runs, and a result launcher must be registered before STARTED.
         AppServices.attach(this)
+        // Kept until Rust listens: a tap on a notification or a link may have started the app. A
+        // restored activity's intent was routed by the one before it.
+        if (savedInstanceState == null) Activations.route(this, intent)
         applyDebugEnvironment()
         if (!loadLibrary()) {
             finish()
@@ -156,11 +160,14 @@ open class PelageActivity : ComponentActivity() {
     }
 
     /**
-     * Debuggable builds only: an intent with [REDRAW_EXTRA] draws GPUI again in full and logs once
-     * that frame is presented, so the smoke can tell a frame the emulator lost from one never drawn.
+     * A tap on a notification or a link goes to `pelage::system`. Debuggable builds only: an
+     * intent with [REDRAW_EXTRA] draws GPUI again in full and logs once that frame is presented,
+     * so the smoke can tell a frame the emulator lost from one never drawn.
      */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
+        Activations.route(this, intent)
         if (handle == 0L || applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return
         if (intent.getBooleanExtra(REDRAW_EXTRA, false)) NativeBridge.nativeRedraw(handle)
     }

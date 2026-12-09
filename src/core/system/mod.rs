@@ -9,9 +9,12 @@
 
 use std::fmt;
 
+mod actions;
+mod activation;
 mod app;
 mod clipboard;
 mod dirs;
+mod hub;
 mod lifecycle;
 mod notification;
 mod secure;
@@ -19,6 +22,18 @@ mod share;
 mod state;
 mod tray;
 
+pub use actions::NotificationAction;
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "ios")),
+    allow(unused_imports)
+)]
+pub(crate) use actions::category_id;
+pub use activation::{Activation, NotificationResponse};
+#[allow(unused_imports)]
+pub(crate) use activation::{
+    FORWARD_MAX_BYTES, Target, activations_for, check_incoming_path, dbus_name, dbus_path,
+    decode_forward, encode_forward, targets_from_args, targets_from_urls,
+};
 #[cfg(target_os = "linux")]
 pub(crate) use app::app_info_from_exe;
 pub use app::{AppInfo, DeviceKind, Os, SystemInfo};
@@ -39,6 +54,11 @@ pub(crate) use dirs::create_private_dir;
 pub(crate) use dirs::windows_dirs;
 #[cfg(target_os = "linux")]
 pub(crate) use dirs::{XdgEnv, xdg_dirs};
+#[cfg(target_os = "windows")]
+pub(crate) use hub::bring_forward;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use hub::take_all as take_all_activations;
+pub(crate) use hub::{deliver as deliver_activation, subscribe as subscribe_activations};
 pub(crate) use lifecycle::validate_awake_reason;
 pub use lifecycle::{Attention, LoginItemStatus};
 pub use notification::{Notification, NotificationId, NotificationPermission};
@@ -117,6 +137,13 @@ pub enum Capability {
     Network,
     /// The device's thermal state, reported as it changes.
     Thermal,
+    /// Buttons on a notification ([`NotificationAction`]).
+    NotificationActions,
+    /// A reply field on a notification ([`NotificationAction::reply`]); without it a reply
+    /// action is a button.
+    NotificationReplies,
+    /// [`open_notification_settings`](crate::system::open_notification_settings).
+    NotificationSettings,
 }
 
 impl Capability {
@@ -140,6 +167,9 @@ impl Capability {
             Self::Power,
             Self::Network,
             Self::Thermal,
+            Self::NotificationActions,
+            Self::NotificationReplies,
+            Self::NotificationSettings,
         ]
     }
 }
@@ -268,7 +298,7 @@ mod tests {
     }
 
     /// The variant declared last.
-    const LAST: Capability = Capability::Thermal;
+    const LAST: Capability = Capability::NotificationSettings;
 
     /// Its place in declaration order. The match has no wildcard, so a new variant stops this
     /// test compiling: give it the next number, make it [`LAST`], and list it in `all()`.
@@ -291,6 +321,9 @@ mod tests {
             Capability::Power => 14,
             Capability::Network => 15,
             Capability::Thermal => 16,
+            Capability::NotificationActions => 17,
+            Capability::NotificationReplies => 18,
+            Capability::NotificationSettings => 19,
         }
     }
 

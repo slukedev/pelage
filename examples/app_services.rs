@@ -1,7 +1,10 @@
-//! App services: notifications, the app badge, sharing, the file manager, opening at login,
-//! keeping the display awake, asking for attention, secure storage, the clipboard, dropped files,
-//! a tray item, taskbar progress and the system state, in one settings window built from native
-//! controls. A row the platform cannot offer is not shown; the last line names
+//! App services: notifications and their buttons, the app badge, sharing, the file manager,
+//! opening at login, keeping the display awake, asking for attention, secure storage, the
+//! clipboard, dropped files, a tray item, taskbar progress and the system state, in one settings
+//! window built from native controls. Clicks on its notifications, links and files the system
+//! hands it, and a second launch show up as a toast; a second launch on Windows or Linux hands
+//! its command line to the first and exits. A row the platform cannot offer is not shown; the
+//! last line names
 //! what is missing here.
 //!
 //! Run it with `cargo run --example app_services`; on iOS `scripts/ios/run.sh app_services`, on
@@ -18,10 +21,11 @@ use gpui::{
 };
 use pelage::core::sidebar::SidebarMetrics;
 use pelage::system::{
-    self, AppDirs, AppInfo, Attention, AwakeGuard, Capability, ClipboardContent, ClipboardOptions,
-    DeviceKind, LoginItemStatus, Notification, NotificationId, NotificationPermission, Os,
-    Reachability, Secret, SecureStore, ShareItem, ShareOutcome, SystemError, SystemInfo,
-    SystemState, TaskbarProgress, ThermalState, Tray, TrayEvent, TrayIcon, TrayItem, TrayMenuItem,
+    self, Activation, AppDirs, AppInfo, Attention, AwakeGuard, Capability, ClipboardContent,
+    ClipboardOptions, DeviceKind, Instance, LoginItemStatus, Notification, NotificationAction,
+    NotificationId, NotificationPermission, Os, Reachability, Secret, SecureStore, ShareItem,
+    ShareOutcome, SystemError, SystemInfo, SystemState, TaskbarProgress, ThermalState, Tray,
+    TrayEvent, TrayIcon, TrayItem, TrayMenuItem,
 };
 use pelage::{
     Alert, AlertRole, FormRow, FormSection, Haptic, LabelAlign, Toast, form_button_row, form_row,
@@ -45,6 +49,8 @@ enum Op {
     Allow,
     Notify,
     Withdraw,
+    WithdrawAll,
+    Settings,
     Badge,
     ShareLink,
     ShareFile,
@@ -68,6 +74,8 @@ impl Op {
             Op::Allow => "ask to allow notifications",
             Op::Notify => "send the notification",
             Op::Withdraw => "remove the notification",
+            Op::WithdrawAll => "remove the notifications",
+            Op::Settings => "open notification settings",
             Op::Badge => "set the badge",
             Op::ShareLink => "share the link",
             Op::ShareFile => "share the file",
@@ -311,9 +319,15 @@ impl Services {
         if !self.begin(Op::Notify, cx) {
             return;
         }
-        let notification = Notification::new("Test notification")
+        let mut notification = Notification::new("Test notification")
             .body(format!("Sent from {}.", self.app.name))
             .thread("test");
+        if system::supports(Capability::NotificationActions) {
+            notification = notification
+                .action(NotificationAction::reply("reply", "Reply").placeholder("Message"))
+                .action(NotificationAction::button("open", "Open"))
+                .action(NotificationAction::destructive("dismiss", "Dismiss"));
+        }
         let posted = system::notify(notification, cx);
         self.finish(Op::Notify, posted, window, cx, |this, id, window, cx| {
             this.sent = Some(id);
@@ -340,6 +354,24 @@ impl Services {
                 }
             },
         );
+    }
+
+    fn withdraw_all_notifications(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.begin(Op::WithdrawAll, cx) {
+            return;
+        }
+        let withdrawn = system::withdraw_all_notifications(cx);
+        self.finish(Op::WithdrawAll, withdrawn, window, cx, |this, (), _, _| {
+            this.sent = None;
+        });
+    }
+
+    fn open_notification_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.begin(Op::Settings, cx) {
+            return;
+        }
+        let opened = system::open_notification_settings(window, cx);
+        self.finish(Op::Settings, opened, window, cx, |_, (), _, _| {});
     }
 
     /// Steps can come faster than the system answers: one call runs at a time, and when it
@@ -797,6 +829,30 @@ impl Services {
                     cx.listener(|this, _: &(), window, cx| this.withdraw_notification(window, cx)),
                 )
                 .enabled(!self.busy(Op::Withdraw)),
+            );
+        }
+        if self.sent.is_some() {
+            rows.push(
+                form_button_row(
+                    "withdraw-all",
+                    "Remove All Notifications",
+                    cx.listener(|this, _: &(), window, cx| {
+                        this.withdraw_all_notifications(window, cx)
+                    }),
+                )
+                .enabled(!self.busy(Op::WithdrawAll)),
+            );
+        }
+        if system::supports(Capability::NotificationSettings) {
+            rows.push(
+                form_button_row(
+                    "settings",
+                    "Notification Settings",
+                    cx.listener(|this, _: &(), window, cx| {
+                        this.open_notification_settings(window, cx)
+                    }),
+                )
+                .enabled(!self.busy(Op::Settings)),
             );
         }
         let section = form_section().title("Notifications").rows(rows);
@@ -1264,6 +1320,31 @@ fn store_description(os: Os) -> &'static str {
     }
 }
 
+/// What an activation was, for its toast: what the user did, never what they typed.
+fn activation_text(activation: &Activation) -> String {
+    match activation {
+        Activation::Notification(response) => match (&response.action, &response.reply) {
+            (Some(_), Some(reply)) => format!("Replied with {} characters", reply.chars().count()),
+            (Some(action), None) => format!("Notification action: {action}"),
+            (None, _) => "Opened from a notification".to_owned(),
+        },
+        Activation::OpenUrls(urls) => match urls.as_slice() {
+            [url] => format!("Asked to open a {} link", url.scheme()),
+            urls => format!("Asked to open {} links", urls.len()),
+        },
+        Activation::OpenFiles(paths) => match paths.as_slice() {
+            [path] => format!(
+                "Asked to open {}",
+                path.file_name()
+                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+            ),
+            paths => format!("Asked to open {} files", paths.len()),
+        },
+        Activation::Reopen => "Launched again".to_owned(),
+        _ => "Activated".to_owned(),
+    }
+}
+
 fn capability_name(capability: Capability) -> Option<&'static str> {
     Some(match capability {
         Capability::Notifications => "notifications",
@@ -1400,20 +1481,45 @@ fn saved_length(secret: &Secret) -> String {
 // Launch.
 
 fn main() {
-    gpui_platform::application().run(launch);
+    configure();
+    // A second launch hands its links and files to the first and exits before opening a window.
+    match system::single_instance() {
+        Ok(Instance::Forwarded) => return,
+        Ok(_) => {}
+        Err(error) => log::info!("app_services: single instance: {error}"),
+    }
+    let app = gpui_platform::application();
+    app.on_open_urls(system::open_urls);
+    app.run(launch);
 }
 
 pelage::android_main!(launch);
 
-fn launch(cx: &mut App) {
-    // A real app's NativeApp.toml sets its id and name, and `app_info!()` alone is enough. An
-    // example shares its package's, so it names itself here.
+/// A real app's NativeApp.toml sets its id and name, and `app_info!()` alone is enough. An
+/// example shares its package's, so it names itself here. Called from `main` and again at launch,
+/// where Android starts; the same info twice is fine.
+fn configure() {
     let mut info = pelage::app_info!();
     info.id = "dev.sluke.pelage.app-services".into();
     info.name = "App Services".into();
     if let Err(error) = system::configure(info) {
         log::warn!("app_services: configure: {error}");
     }
+}
+
+fn launch(cx: &mut App) {
+    configure();
+    system::on_activation(cx, |activation, cx| {
+        let Some(window) = cx.active_window().or_else(|| cx.windows().first().copied()) else {
+            return;
+        };
+        let text = activation_text(&activation);
+        log::info!("app_services: activation: {text}");
+        window
+            .update(cx, |_, window, cx| show_toast(Toast::new(text), window, cx))
+            .ok();
+    })
+    .detach();
     tokens::init(cx);
     install_menus(cx);
 

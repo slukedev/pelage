@@ -50,10 +50,11 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Once;
 
-use gpui::{App, Task, Window};
+use gpui::{App, Subscription, Task, Window};
 
 pub use crate::app_info;
 use crate::core::dialogs::OPENABLE_SCHEMES;
+pub use crate::core::system::{Activation, NotificationAction, NotificationResponse};
 pub use crate::core::system::{
     AppDirs, AppInfo, Attention, Capability, DeviceKind, LoginItemStatus, Notification,
     NotificationId, NotificationPermission, Os, Secret, ShareItem, ShareOutcome, SystemError,
@@ -66,6 +67,9 @@ use crate::core::system::{
 pub use crate::core::system::{
     ClipboardContent, ClipboardOptions, NetworkState, PowerState, Reachability, SystemState,
     TaskbarProgress, ThermalState, Tray, TrayEvent, TrayIcon, TrayMenuItem,
+};
+use crate::core::system::{
+    activations_for, deliver_activation, subscribe_activations, targets_from_urls,
 };
 pub use clipboard::{
     clipboard_change_count, dropped_files, file_drag_payload, read_clipboard, write_clipboard,
@@ -272,6 +276,127 @@ pub fn set_launch_at_login(
     cx: &App,
 ) -> Task<Result<LoginItemStatus, SystemError>> {
     imp::set_launch_at_login(enabled, window, cx)
+}
+
+/// Removes every notification the app posted that is still showing or pending.
+pub fn withdraw_all_notifications(cx: &App) -> Task<Result<(), SystemError>> {
+    imp::withdraw_all_notifications(cx)
+}
+
+/// Opens the system's notification settings for this app, where the user turns its
+/// notifications on or off. [`Capability::NotificationSettings`] says whether the platform has
+/// such a page; Linux has none to open.
+pub fn open_notification_settings(window: &Window, cx: &App) -> Task<Result<(), SystemError>> {
+    imp::open_notification_settings(window, cx)
+}
+
+/// Calls `handler` on the UI thread whenever something outside the app asks it to act: the user
+/// clicked one of its notifications or a notification's action, the system opens one of its
+/// links or files, or the app was launched again. Call it in the launch callback: what arrives
+/// before, such as the click that launched the app, waits for it, up to 64 activations.
+/// Dropping the subscription stops delivery, and activations wait again; a later call replaces
+/// this one.
+///
+/// ```no_run
+/// # fn launch(cx: &mut gpui::App) {
+/// use pelage::system::{self, Activation};
+///
+/// system::on_activation(cx, |activation, cx| match activation {
+///     Activation::Notification(response) => { /* show response.id's conversation */ }
+///     Activation::OpenUrls(urls) => { /* route each url */ }
+///     Activation::OpenFiles(paths) => { /* open each document */ }
+///     _ => { /* bring a window forward */ }
+/// })
+/// .detach();
+/// # }
+/// ```
+///
+/// Everything an activation carries came from another process and was checked: ids follow
+/// [`NotificationId`]'s rules, links parse and are never `javascript`, `data`, `vbscript`,
+/// `intent`, `android-app` or `content` links (`file` links arrive as paths), and paths are
+/// absolute with no `..`. Check a link's scheme is one of the app's before acting on it.
+///
+/// - macOS and iOS: `UNUserNotificationCenterDelegate` for notifications, set when this is
+///   first called unless the app set its own delegate; links and files through
+///   [`open_urls`], which the app passes to GPUI's `Application::on_open_urls`.
+/// - Windows: `AppNotificationManager.NotificationInvoked`, the launch arguments of a process
+///   a notification started, and the command line through [`single_instance`].
+/// - Linux: the Notification portal's or the notification server's `ActionInvoked`, and the
+///   command line and `org.freedesktop.Application` through [`single_instance`].
+/// - Android: the intents the activity is started or resumed with: notification taps and
+///   `VIEW` intents for the app's schemes.
+pub fn on_activation(
+    cx: &mut App,
+    handler: impl FnMut(Activation, &mut App) + 'static,
+) -> Subscription {
+    let subscription = subscribe_activations(cx, handler);
+    imp::listen_for_activations(cx);
+    subscription
+}
+
+/// Hands links the OS asked the app to open to [`on_activation`]: pass it to GPUI's
+/// `Application::on_open_urls` before `run`, which macOS (`application:openURLs:`) and iOS
+/// (`scene:openURLContexts:`) call. Each link is checked as [`on_activation`] says; a bad one is
+/// dropped, and `file` links arrive as [`Activation::OpenFiles`].
+///
+/// ```no_run
+/// let app = gpui_platform::application();
+/// app.on_open_urls(pelage::system::open_urls);
+/// # let launch = |_: &mut gpui::App| {};
+/// app.run(launch);
+/// ```
+pub fn open_urls(urls: Vec<String>) {
+    let targets = targets_from_urls(&urls);
+    if targets.is_empty() {
+        return;
+    }
+    for activation in activations_for(targets) {
+        deliver_activation(activation, false);
+    }
+}
+
+/// What [`single_instance`] made of this process.
+#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
+#[non_exhaustive]
+pub enum Instance {
+    /// The app's only instance: run as usual.
+    Primary,
+    /// Another instance was already running and has this launch's links and files: exit now,
+    /// without opening a window.
+    Forwarded,
+}
+
+/// Keeps one instance of the app per user session. Call it first thing in `main`, after
+/// [`configure`] and before GPUI runs. The first instance answers [`Instance::Primary`] and
+/// hands its own command line's links and files to [`on_activation`]. A later launch sends its
+/// command line to the first, which gets it through [`on_activation`] with its window brought
+/// forward, and answers [`Instance::Forwarded`]: return from `main` then.
+///
+/// ```no_run
+/// use pelage::system::{self, Instance};
+///
+/// fn main() {
+///     system::configure(pelage::app_info!()).expect("a valid app id");
+///     if system::single_instance() == Ok(Instance::Forwarded) {
+///         return;
+///     }
+///     # let launch = |_: &mut gpui::App| {};
+///     gpui_platform::application().run(launch);
+/// }
+/// ```
+///
+/// - Windows: a named pipe only this user can open, named by the app id and the session.
+/// - Linux: owning the app id's name on the session bus and serving
+///   `org.freedesktop.Application`, which desktop entries with `DBusActivatable` also use.
+///   Without a session bus every launch is its own instance and this is `Unavailable`.
+/// - macOS, iOS and Android keep one instance themselves and hand later launches to the
+///   running one; this answers [`Instance::Primary`] and does nothing else.
+///
+/// Command line arguments that start with `-` are options and skipped (until `--`). One with a
+/// URL scheme is a link; anything else a path, made absolute against the launch's working
+/// folder.
+pub fn single_instance() -> Result<Instance, SystemError> {
+    imp::single_instance(&app_info().id)
 }
 
 /// What a platform hands back to keep the display awake; dropping it lets the display sleep.

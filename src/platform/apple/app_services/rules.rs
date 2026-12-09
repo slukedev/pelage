@@ -30,6 +30,13 @@ pub(crate) fn notification_permission(status: isize) -> Option<NotificationPermi
     }
 }
 
+/// System Settings' page for an app's notifications. The id follows `AppInfo`'s rules
+/// (letters, digits, `-` and `.`), so it needs no escaping in the query.
+#[cfg_attr(target_os = "ios", allow(dead_code))]
+pub(crate) fn notification_settings_url(bundle_id: &str) -> String {
+    format!("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={bundle_id}")
+}
+
 /// [`notification_permission`], with a status this build does not know as a failure.
 pub(crate) fn known_permission(status: isize) -> Result<NotificationPermission, SystemError> {
     notification_permission(status).ok_or_else(|| {
@@ -175,6 +182,14 @@ pub(crate) fn stored_secret_fits(len: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_settings_link_names_the_bundle() {
+        assert_eq!(
+            notification_settings_url("com.example.notes"),
+            "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.example.notes"
+        );
+    }
 
     #[test]
     fn every_known_authorization_status_maps_to_a_permission() {
