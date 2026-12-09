@@ -269,7 +269,10 @@ mod tests {
             .execute(&defaults())
             .unwrap();
         let res = dir.join("out/native-app/windows/app-no-manifest.res");
-        assert!(lines.contains(&format!("cargo:rustc-link-arg-bins={}", res.display())));
+        assert!(lines.iter().any(|l| {
+            l.strip_prefix("cargo:rustc-link-arg-bins=")
+                .is_some_and(|path| Path::new(path) == res)
+        }));
         assert!(res.is_file());
         assert!(generated.files.iter().all(|f| f.starts_with("windows")));
     }
@@ -280,7 +283,10 @@ mod tests {
         let mut plan = plan(&dir, Some(Platform::Windows), true);
         plan.embed_manifest = true;
         let (_, lines) = plan.execute(&defaults()).unwrap();
-        assert!(lines.iter().any(|l| l.ends_with("windows/app.res")));
+        assert!(lines.iter().any(|l| {
+            l.strip_prefix("cargo:rustc-link-arg-bins=")
+                .is_some_and(|path| Path::new(path).ends_with("windows/app.res"))
+        }));
     }
 
     #[test]
