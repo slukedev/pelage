@@ -1,0 +1,54 @@
+version: 2
+
+# A release must be a week old before it is proposed, so a hijacked one is likelier caught first.
+
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+    open-pull-requests-limit: 5
+    ignore:
+      # zed's gpui and its crates move together, by hand (CONTRIBUTING.md, Vendored GPUI crates).
+      - dependency-name: "gpui*"
+      - dependency-name: collections
+      - dependency-name: scheduler
+      # gpui_windows pins windows 0.62 and the WinUI bindings 0.100; both move by hand.
+      - dependency-name: "windows*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      cargo:
+        update-types: [minor, patch]
+
+  # Each update must also regenerate android/gradle/verification-metadata.xml (CONTRIBUTING.md).
+  - package-ecosystem: gradle
+    directory: /android
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build(android)
+    open-pull-requests-limit: 5
+    groups:
+      gradle:
+        update-types: [minor, patch]

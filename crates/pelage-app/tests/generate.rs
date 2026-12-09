@@ -219,7 +219,9 @@ fn android_notification_icon_is_a_white_mask() {
         assert!(
             image
                 .pixels
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .all(|p| p[..3] == [255, 255, 255])
         );
         assert_eq!(image.pixel(0, 0)[3], 0, "{folder}");
