@@ -2,12 +2,17 @@
 name = "pelage"
 version = "0.1.0"
 edition = "2021"
+rust-version.workspace = true
 description = "Native controls, chrome and menus for GPUI apps on macOS, iOS, Windows, Linux and Android"
 license = "MIT"
 publish = false
 
 [workspace]
 members = ["crates/*"]
+
+# One toolchain for every crate: rust-toolchain.toml pins it and CI builds nothing older.
+[workspace.package]
+rust-version = "1.97"
 
 [lib]
 name = "pelage"
