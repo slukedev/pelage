@@ -118,7 +118,7 @@ fn notification_icons(icons: &mut Icons, out: &mut Output) -> Result<()> {
 /// White, with alpha from `image`'s alpha, times its brightness when `brightness` is set.
 fn white_mask(image: &Rgba, brightness: bool) -> Rgba {
     let mut pixels = Vec::with_capacity(image.pixels.len());
-    for p in image.pixels.chunks_exact(4) {
+    for p in image.pixels.as_chunks::<4>().0 {
         let alpha = if brightness {
             // Rec. 709 luma, weights out of 256.
             let luma =

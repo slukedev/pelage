@@ -48,7 +48,7 @@ impl Rgba {
 
     /// Whether every pixel is fully opaque.
     pub fn is_opaque(&self) -> bool {
-        self.pixels.chunks_exact(4).all(|p| p[3] == 255)
+        self.pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255)
     }
 
     /// Encodes as an 8-bit RGBA PNG. The bytes depend only on the pixels: no time, no text.
@@ -69,7 +69,7 @@ impl Rgba {
     /// Composites onto an opaque colour, giving an opaque image.
     pub fn flatten(&self, background: [u8; 3]) -> Self {
         let mut pixels = self.pixels.clone();
-        for p in pixels.chunks_exact_mut(4) {
+        for p in pixels.as_chunks_mut::<4>().0 {
             let a = u32::from(p[3]);
             for (c, bg) in p.iter_mut().take(3).zip(background) {
                 *c = ((u32::from(*c) * a + u32::from(bg) * (255 - a) + 127) / 255) as u8;
@@ -167,11 +167,15 @@ pub fn decode_png(field: &'static str, path: &Path) -> Result<Rgba> {
     let pixels = match frame.color_type {
         png::ColorType::Rgba => buffer,
         png::ColorType::Rgb => buffer
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .flat_map(|p| [p[0], p[1], p[2], 255])
             .collect(),
         png::ColorType::GrayscaleAlpha => buffer
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .flat_map(|p| [p[0], p[0], p[0], p[1]])
             .collect(),
         png::ColorType::Grayscale => buffer.iter().flat_map(|&g| [g, g, g, 255]).collect(),
@@ -290,7 +294,9 @@ impl Premultiplied {
     fn from_rgba(image: &Rgba) -> Self {
         let data = image
             .pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|p| {
                 let a = f32::from(p[3]) / 255.0;
                 [
@@ -311,7 +317,9 @@ impl Premultiplied {
     fn to_rgba(&self) -> Rgba {
         let pixels = self
             .data
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|p| {
                 let a = p[3].clamp(0.0, 1.0);
                 let alpha = (a * 255.0).round() as u8;
@@ -546,8 +554,10 @@ mod tests {
             assert!(
                 image
                     .pixels
-                    .chunks_exact(4)
-                    .all(|p| p == [30, 111, 217, 255]),
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|p| *p == [30, 111, 217, 255]),
                 "size {size}"
             );
         }
@@ -571,7 +581,9 @@ mod tests {
             let image = resizer.square(size);
             let edge_pixels: Vec<_> = image
                 .pixels
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .filter(|p| p[3] > 0 && p[3] < 255)
                 .collect();
             assert!(!edge_pixels.is_empty(), "size {size} has no edge");
@@ -604,7 +616,7 @@ mod tests {
     #[test]
     fn resizing_is_deterministic() {
         let mut source = Rgba::filled(1024, 1024, [0, 0, 0, 255]);
-        for (i, p) in source.pixels.chunks_exact_mut(4).enumerate() {
+        for (i, p) in source.pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             p[0] = (i % 251) as u8;
             p[1] = (i % 13 * 19) as u8;
         }
