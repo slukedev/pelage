@@ -1,0 +1,51 @@
+Load GPU vendor libraries from the application and System32 folders only
+
+This change applies to crates/gpui_windows/src of zed-industries/zed
+90d8514059561f0e44af0a32e84e1c329cef3232 after patches/0002.
+
+What it does:
+- `with_dll_library` in src/util.rs loads with `LoadLibraryExA` and
+  `LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32`
+  instead of `LoadLibraryA`.
+
+Why: it loads `nvapi64.dll` and `amd_ags_x64.dll` by bare name to read
+the GPU driver version. `LoadLibraryA` searches the default path, which
+includes the working directory and every folder on PATH, so a planted
+DLL of that name would run inside the app. NVIDIA's driver installs
+nvapi64.dll in System32; an app that ships AMD's AGS library puts it next
+to the executable. Elsewhere the driver version is not read, as when the
+library is missing.
+
+diff --git a/src/util.rs b/src/util.rs
+index b3badd8..4f940fc 100644
+--- a/src/util.rs
++++ b/src/util.rs
+@@ -8,7 +8,11 @@ use windows::{
+         ViewManagement::{UIColorType, UISettings},
+     },
+     Win32::{
+-        Foundation::*, Graphics::Dwm::*, System::LibraryLoader::LoadLibraryA,
++        Foundation::*,
++        Graphics::Dwm::*,
++        System::LibraryLoader::{
++            LOAD_LIBRARY_SEARCH_APPLICATION_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExA,
++        },
+         UI::WindowsAndMessaging::*,
+     },
+     core::{BOOL, PCSTR},
+@@ -178,8 +182,14 @@ pub(crate) fn with_dll_library<R, F>(dll_name: PCSTR, f: F) -> Result<R>
+ where
+     F: FnOnce(HMODULE) -> Result<R>,
+ {
++    // Never the default search path: the working directory and PATH could plant a DLL.
+     let library = unsafe {
+-        LoadLibraryA(dll_name).with_context(|| format!("Loading dll: {}", dll_name.display()))?
++        LoadLibraryExA(
++            dll_name,
++            None,
++            LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
++        )
++        .with_context(|| format!("Loading dll: {}", dll_name.display()))?
+     };
+     let result = f(library);
+     unsafe {

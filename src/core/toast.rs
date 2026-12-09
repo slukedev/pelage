@@ -35,8 +35,9 @@ pub struct Shown<T> {
 const MIN_RESUMED: Duration = Duration::from_secs(1);
 
 impl<T> Shown<T> {
+    /// When it expires; `None` while paused, untimed, or timed past what an `Instant` holds.
     pub fn deadline(&self) -> Option<Instant> {
-        Some(self.running? + self.left?)
+        self.running?.checked_add(self.left?)
     }
 
     /// Its entry, timed for the time it had left.
@@ -147,11 +148,12 @@ impl<T> ToastQueue<T> {
     }
 
     /// The pointer over the toast stops its clock; leaving it resumes with the time it had left.
+    /// With nothing shown there is nothing under the pointer, and the next toast starts timed.
     pub fn hover(&mut self, hovered: bool, now: Instant) {
-        self.hovered = hovered;
         let Some(shown) = self.shown.as_mut() else {
             return;
         };
+        self.hovered = hovered;
         match (hovered, shown.running) {
             (true, Some(since)) => {
                 shown.left = shown
@@ -355,6 +357,25 @@ mod tests {
     }
 
     #[test]
+    fn a_timeout_past_the_end_of_time_never_expires() {
+        let t0 = Instant::now();
+        let mut queue = ToastQueue::default();
+        queue.push(
+            Entry {
+                timeout: Some(Duration::MAX),
+                ..entry("a", None, ToastPriority::Normal)
+            },
+            t0,
+        );
+        assert_eq!(queue.deadline(), None);
+        assert!(!queue.expire(t0 + Duration::from_secs(3600)));
+        queue.push(entry("b", None, ToastPriority::High), t0);
+        queue.dismiss(t0);
+        assert_eq!(title(&queue), Some("a"));
+        assert_eq!(queue.deadline(), None);
+    }
+
+    #[test]
     fn untimed_toasts_stay_until_dismissed() {
         let t0 = Instant::now();
         let mut queue = ToastQueue::default();
@@ -375,5 +396,98 @@ mod tests {
         assert_eq!(title(&queue), Some("t0"));
         assert_eq!(queue.waiting.len(), MAX_WAITING);
         assert_eq!(queue.waiting.front().map(|e| e.title.as_ref()), Some("t12"));
+    }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        #[derive(Clone, Debug)]
+        enum Op {
+            Push(u8, Option<u64>, bool),
+            Hover(bool),
+            Dismiss,
+            DismissShown,
+            Wait(u64),
+        }
+
+        fn ops() -> impl Strategy<Value = Vec<Op>> {
+            let op = prop_oneof![
+                4 => (0u8..12, prop::option::of(0u64..10_000), any::<bool>())
+                    .prop_map(|(title, ms, high)| Op::Push(title, ms, high)),
+                1 => any::<bool>().prop_map(Op::Hover),
+                1 => Just(Op::Dismiss),
+                1 => Just(Op::DismissShown),
+                2 => (0u64..6_000).prop_map(Op::Wait),
+            ];
+            prop::collection::vec(op, 0..60)
+        }
+
+        proptest! {
+            /// Whatever is pushed, hovered, dismissed or waited out: one toast is shown while any
+            /// wait, the queue stays bounded and free of repeats, serials only grow, and the
+            /// clock runs only while the toast is shown, timed and not hovered.
+            #[test]
+            fn the_queue_keeps_its_rules(ops in ops()) {
+                let mut queue = ToastQueue::default();
+                let mut now = Instant::now();
+                let mut hovered = false;
+                let mut last_serial = 0;
+                for op in ops {
+                    match op {
+                        Op::Push(title, ms, high) => {
+                            let priority = if high { ToastPriority::High } else { ToastPriority::Normal };
+                            queue.push(Entry {
+                                title: format!("t{title}").into(),
+                                priority,
+                                timeout: ms.map(Duration::from_millis),
+                                payload: (),
+                            }, now);
+                        }
+                        Op::Hover(over) => {
+                            hovered = over && queue.shown().is_some();
+                            queue.hover(over, now);
+                        }
+                        Op::Dismiss => {
+                            queue.dismiss(now);
+                            hovered = false;
+                        }
+                        Op::DismissShown => {
+                            if let Some(serial) = queue.shown().map(|shown| shown.serial) {
+                                prop_assert!(queue.dismiss_shown(serial, now));
+                                prop_assert!(!queue.dismiss_shown(serial, now));
+                                hovered = false;
+                            }
+                        }
+                        Op::Wait(ms) => {
+                            now += Duration::from_millis(ms);
+                            if queue.expire(now) {
+                                hovered = false;
+                            }
+                        }
+                    }
+                    prop_assert!(queue.waiting.len() <= MAX_WAITING);
+                    prop_assert!(queue.shown().is_some() || queue.waiting.is_empty());
+                    let mut titles: Vec<&str> = queue.waiting.iter().map(|w| w.title.as_ref()).collect();
+                    titles.extend(queue.shown().map(|shown| shown.entry.title.as_ref()));
+                    let count = titles.len();
+                    titles.sort_unstable();
+                    titles.dedup();
+                    prop_assert_eq!(titles.len(), count);
+                    if let Some(shown) = queue.shown() {
+                        prop_assert!(shown.serial >= last_serial);
+                        last_serial = shown.serial;
+                        let timed = shown.entry.timeout.is_some();
+                        prop_assert_eq!(queue.deadline().is_some(), timed && !hovered);
+                        if let Some(deadline) = queue.deadline() {
+                            prop_assert!(deadline >= now);
+                        }
+                    } else {
+                        prop_assert_eq!(queue.deadline(), None);
+                    }
+                }
+            }
+        }
     }
 }

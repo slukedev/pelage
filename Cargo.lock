@@ -4230,6 +4230,7 @@ dependencies = [
  "oo7",
  "parking_lot",
  "pelage-winui",
+ "proptest",
  "raw-window-handle",
  "unicode-segmentation",
  "url",
@@ -4244,6 +4245,7 @@ name = "pelage-app"
 version = "0.1.0"
 dependencies = [
  "png 0.18.1",
+ "proptest",
  "serde",
  "toml 1.2.3+spec-1.1.0",
  "uuid",

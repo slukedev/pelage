@@ -111,9 +111,10 @@ pub fn open_url_allowing(
     schemes: &[&str],
 ) -> Task<Result<(), DialogError>> {
     if openable_scheme(url, schemes).is_none() {
-        return Task::ready(Err(DialogError::Refused(format!(
-            "{url:?} is not a link the app may open"
-        ))));
+        // The link can carry a token or the user's content: the error does not repeat it.
+        return Task::ready(Err(DialogError::Refused(
+            "the link's scheme is not one the app may open".into(),
+        )));
     }
     imp::open_url(window, cx, url.trim())
 }
