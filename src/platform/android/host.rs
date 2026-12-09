@@ -188,11 +188,16 @@ fn reported_prop(kind: Kind, channel: u16) -> Option<Prop> {
         (Kind::Switch, 0) => Some(Prop::On),
         (Kind::Button | Kind::Radio, 0) => Some(Prop::On),
         (Kind::Checkbox, 0) => Some(Prop::Checked),
-        (Kind::Segmented | Kind::Popup, 0) => Some(Prop::SelectedIndex),
+        (Kind::Segmented | Kind::Popup | Kind::Tabs, 0) => Some(Prop::SelectedIndex),
         (Kind::Slider | Kind::Stepper | Kind::Level | Kind::DatePicker, 0) => Some(Prop::Value),
-        (Kind::TextField | Kind::SecureField | Kind::SearchField | Kind::ComboBox, 0) => {
-            Some(Prop::Text)
-        }
+        (
+            Kind::TextField
+            | Kind::SecureField
+            | Kind::SearchField
+            | Kind::ComboBox
+            | Kind::TextView,
+            0,
+        ) => Some(Prop::Text),
         (Kind::ColorWell, 0) => Some(Prop::Color),
         _ => None,
     }
@@ -1321,7 +1326,7 @@ pub(crate) fn measured(window: &Window, kind: Kind, props: &[u8], fallback: (f32
 }
 
 #[cfg(target_os = "android")]
-fn measure(window: &Window, kind: Kind, props: &[u8]) -> Option<(f32, f32)> {
+pub(crate) fn measure(window: &Window, kind: Kind, props: &[u8]) -> Option<(f32, f32)> {
     let native = gpui_android::NativeWindow::for_window(window.window_handle())?;
     let env = (
         native.density()?.to_bits(),
@@ -1340,6 +1345,6 @@ fn measure(window: &Window, kind: Kind, props: &[u8]) -> Option<(f32, f32)> {
 }
 
 #[cfg(not(target_os = "android"))]
-fn measure(_: &Window, _: Kind, _: &[u8]) -> Option<(f32, f32)> {
+pub(crate) fn measure(_: &Window, _: Kind, _: &[u8]) -> Option<(f32, f32)> {
     None
 }

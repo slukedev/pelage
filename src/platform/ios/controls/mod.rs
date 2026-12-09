@@ -8,7 +8,9 @@ mod scroller;
 mod slider;
 mod small;
 mod switch;
+mod tabs;
 mod text_field;
+mod text_view;
 mod toggles;
 
 use std::ffi::CStr;

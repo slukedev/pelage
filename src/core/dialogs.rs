@@ -197,4 +197,59 @@ mod tests {
         assert_eq!(openable_scheme("no scheme", &OPENABLE_SCHEMES), None);
         assert_eq!(openable_scheme("file:///tmp/a", &["file"]), Some("file"));
     }
+
+    mod properties {
+        use proptest::prelude::*;
+        use url::Url;
+
+        use super::*;
+
+        /// Links built from the pieces an allowlist bypass would use: Unicode spaces and
+        /// invisible characters around and inside the scheme, case, percent-encoding and
+        /// control characters.
+        fn links() -> impl Strategy<Value = String> {
+            let edge =
+                "[ \\t\\n\\u{0}\\u{a0}\\u{1680}\\u{2028}\\u{3000}\\u{feff}\\u{200b}\\u{7f}]{0,2}";
+            let scheme = prop_oneof![
+                Just("https".to_string()),
+                Just("HtTpS".to_string()),
+                Just("mailto".to_string()),
+                Just("javascript".to_string()),
+                Just("java%73cript".to_string()),
+                Just("ht\ttps".to_string()),
+                Just("https\u{200b}".to_string()),
+                Just("file".to_string()),
+                "[a-zA-Z][a-zA-Z0-9+.-]{0,8}",
+            ];
+            let rest = "[:/a-z0-9%@.?#\\\\ \\t\\u{a0}]{0,16}";
+            (edge, scheme, rest, edge)
+                .prop_map(|(lead, scheme, rest, trail)| format!("{lead}{scheme}{rest}{trail}"))
+        }
+
+        proptest! {
+            /// A link the allowlist passes is parsed by a WHATWG parser, which is what browsers
+            /// and the OS openers follow, to the very scheme that was allowed.
+            #[test]
+            fn an_allowed_scheme_is_the_scheme_the_link_opens_with(url in links()) {
+                let allowed = ["https", "mailto", "notes"];
+                if let Some(scheme) = openable_scheme(&url, &allowed) {
+                    prop_assert!(allowed.contains(&scheme));
+                    if let Ok(parsed) = Url::parse(url.trim()) {
+                        prop_assert_eq!(parsed.scheme(), scheme);
+                    }
+                    prop_assert!(!url.trim().chars().any(char::is_control));
+                }
+            }
+
+            /// Only listed schemes pass, compared without regard to ASCII case.
+            #[test]
+            fn nothing_outside_the_list_passes(url in links()) {
+                let scheme = openable_scheme(&url, &OPENABLE_SCHEMES);
+                let written = url.trim().split_once(':').map(|(scheme, _)| scheme.to_ascii_lowercase());
+                if let Some(scheme) = scheme {
+                    prop_assert_eq!(written.as_deref(), Some(scheme));
+                }
+            }
+        }
+    }
 }

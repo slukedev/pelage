@@ -22,6 +22,10 @@ toml = "1.2.3"
 # The MSIX toast activator CLSID, a name-based (v5) UUID of the app id.
 uuid = { version = "1.29", default-features = false, features = ["v5"] }
 
+[dev-dependencies]
+# The revision zed's gpui already locks for the workspace.
+proptest = { git = "https://github.com/proptest-rs/proptest", rev = "3dca198a8fef1b32e3a66f1e1897c955b4dc5b5b" }
+
 [lints.rust]
 missing_docs = "warn"
 unsafe_code = "forbid"

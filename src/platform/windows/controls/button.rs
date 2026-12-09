@@ -21,7 +21,12 @@ use crate::platform::windows::xaml::{changed, contain, report, symbol_icon, weig
 
 /// The text, the icon or both a button shows: an icon-only face keeps its title as the
 /// accessible name and tooltip.
-fn face(title: &str, symbol: Option<&str>, only: bool, size: f64) -> Result<IInspectable> {
+pub(super) fn face(
+    title: &str,
+    symbol: Option<&str>,
+    only: bool,
+    size: f64,
+) -> Result<IInspectable> {
     let icon = symbol.and_then(|name| symbol_icon(name, size + 2.));
     match icon {
         None => text(title),
@@ -40,7 +45,7 @@ fn face(title: &str, symbol: Option<&str>, only: bool, size: f64) -> Result<IIns
     }
 }
 
-fn accent_style() -> Option<XamlStyle> {
+pub(super) fn accent_style() -> Option<XamlStyle> {
     let resources = Application::Current().ok()?.Resources().ok()?;
     let map: IMap<IInspectable, IInspectable> = resources.cast().ok()?;
     map.Lookup(&text("AccentButtonStyle").ok()?)
