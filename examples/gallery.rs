@@ -266,6 +266,7 @@ struct Gallery {
     debounce: Debounce,
     filtering: Option<Task<()>>,
     list: UniformListScrollHandle,
+    refresh: Option<Task<()>>,
 
     opened: Vec<PathBuf>,
     saved_to: Option<PathBuf>,
@@ -279,16 +280,7 @@ struct Gallery {
 
 impl Gallery {
     fn new(page: Page) -> Self {
-        let mut items = sample_items(1000);
-        let mut seen = std::collections::HashSet::new();
-        items.retain(|item| seen.insert(item.name.to_lowercase()));
-        items.sort_by(|a, b| {
-            (a.kind != Kind::Folder)
-                .cmp(&(b.kind != Kind::Folder))
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-        });
-        let items = Arc::new(items);
-        let folded = Arc::new(items.iter().map(|item| item.name.to_lowercase()).collect());
+        let (items, folded) = listed_items();
         let motion = Motion::native();
         let mut easings = [motion.quick, motion.standard];
         easings.sort_by_key(Easing::duration);
@@ -361,6 +353,7 @@ impl Gallery {
             debounce: Debounce::new(Duration::from_millis(80)),
             filtering: None,
             list: UniformListScrollHandle::new(),
+            refresh: None,
             opened: Vec::new(),
             saved_to: None,
             url: "https://github.com/slukedev/pelage".into(),
@@ -426,6 +419,26 @@ impl Gallery {
                     return;
                 }
             }
+        }));
+        cx.notify();
+    }
+
+    /// Reads the list again off the UI thread; the pull's spinner shows until it is back.
+    fn refresh_items(&mut self, cx: &mut Context<Self>) {
+        if self.refresh.is_some() {
+            return;
+        }
+        let read = cx.background_executor().spawn(async { listed_items() });
+        self.refresh = Some(cx.spawn(async move |this, cx| {
+            let (items, folded) = read.await;
+            this.update(cx, |this, cx| {
+                this.shown = matches(&folded, &this.query);
+                this.items = items;
+                this.folded = folded;
+                this.refresh = None;
+                cx.notify();
+            })
+            .ok();
         }));
         cx.notify();
     }
@@ -1278,7 +1291,12 @@ impl Gallery {
                 .child(secondary("No Results"))
                 .into_any_element()
         } else {
+            let this = cx.entity().downgrade();
             native_scroll("files-scroll", &self.list.0.borrow().base_handle)
+                .on_refresh(move |_, cx| {
+                    this.update(cx, |this, cx| this.refresh_items(cx)).ok();
+                })
+                .refreshing(self.refresh.is_some())
                 .container(
                     uniform_list(
                         "files",
@@ -1775,6 +1793,20 @@ fn home_relative(path: &Path) -> String {
 
 // Data and formatting.
 
+/// The sample files, folders first, each name once, and their names folded for filtering.
+fn listed_items() -> (Arc<Vec<Item>>, Arc<Vec<String>>) {
+    let mut items = sample_items(1000);
+    let mut seen = std::collections::HashSet::new();
+    items.retain(|item| seen.insert(item.name.to_lowercase()));
+    items.sort_by(|a, b| {
+        (a.kind != Kind::Folder)
+            .cmp(&(b.kind != Kind::Folder))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    let folded = items.iter().map(|item| item.name.to_lowercase()).collect();
+    (Arc::new(items), Arc::new(folded))
+}
+
 fn sample_items(count: usize) -> Vec<Item> {
     const TOPICS: [&str; 16] = [
         "Annual",
@@ -1934,6 +1966,33 @@ fn launch(cx: &mut App) {
             };
             weak.update(cx, |gallery, cx| gallery.show(page, cx)).ok();
         });
+        sidebar.on_menu(
+            |_| {
+                vec![
+                    MenuEntry::item("Open"),
+                    MenuEntry::item("Copy Name").symbol("doc.on.doc"),
+                ]
+            },
+            {
+                let sidebar = sidebar.clone();
+                let gallery = gallery.downgrade();
+                move |id, index, _, cx| match (index, Page::named(id)) {
+                    (0, Some(page)) => {
+                        sidebar.set_selected(Some(id));
+                        gallery
+                            .update(cx, |gallery, cx| gallery.show(page, cx))
+                            .ok();
+                    }
+                    _ => cx.write_to_clipboard(gpui::ClipboardItem::new_string(id.to_string())),
+                }
+            },
+        );
+        sidebar.on_search({
+            let sidebar = sidebar.clone();
+            move |query, _, _| {
+                sidebar.update(&pages_matching(query));
+            }
+        });
         gallery
     }) else {
         log::error!("the gallery window did not open");
@@ -1976,6 +2035,24 @@ fn long_form() -> Vec<FormSection> {
                     }
                 }))
         })
+        .collect()
+}
+
+/// The rows whose page title holds every word of `query`; all of them for an empty one.
+fn pages_matching(query: &str) -> Vec<SidebarItem> {
+    if query.trim().is_empty() {
+        return sidebar_items();
+    }
+    let titles: Vec<String> = Page::ALL
+        .iter()
+        .map(|page| page.title().to_lowercase())
+        .collect();
+    let hits = matches(&titles, query);
+    Page::ALL
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| hits.contains(at))
+        .map(|(_, page)| sidebar_item(page.title(), page.title()).symbol(page.symbol()))
         .collect()
 }
 

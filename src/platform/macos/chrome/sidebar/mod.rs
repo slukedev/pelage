@@ -543,6 +543,10 @@ impl NativeSidebar {
         *self.0.shared.on_eject.borrow_mut() = Some(Rc::new(handler));
     }
 
+    /// iOS only; ignored elsewhere. On macOS put a search field in the toolbar with
+    /// [`ToolbarItem::search`](crate::ToolbarItem::search), as Mail and Notes do.
+    pub fn on_search(&self, _: impl Fn(&SharedString, &mut Window, &mut App) + 'static) {}
+
     /// Windows only, where it shows `NavigationView`'s Settings row; ignored elsewhere.
     pub fn on_settings(&self, _: impl Fn(&mut Window, &mut App) + 'static) {}
 

@@ -113,9 +113,9 @@ not cover the bundle ID. Nothing in the repository names a team.
 | `native_context_menu` | `UIContextMenuInteraction`: a long press lifts the content and shows the `UIMenu` |
 | `native_color_well`, `native_date_picker`, `native_path_control` | `UIColorWell`, `UIDatePicker` (compact, or inline for `Graphical`), and the leaf on a button whose menu lists its ancestors |
 | `native_label`, `native_image`, `native_rule` | `UILabel`, `UIImageView` with SF Symbols at the text style's size, a view in the separator colour |
-| `native_scroll` | A real `UIScrollView` moves GPUI's content: see below |
+| `native_scroll` | A real `UIScrollView` moves GPUI's content: see below. `on_refresh` gives it a `UIRefreshControl` |
 | menus | `UIKeyCommand`s on each window's view controller; holding Command on a hardware keyboard lists them. iPhone shows no menu bar |
-| `NativeSidebar` | Push navigation: a `UINavigationController` whose root is a `UICollectionView` inset-grouped list; selecting a row pushes its page, Back pops it |
+| `NativeSidebar` | Push navigation: a `UINavigationController` whose root is a `UICollectionView` inset-grouped list; selecting a row pushes its page, Back pops it. `on_menu` is a row's long-press `UIMenu`, lifted with the row; `on_search` puts a `UISearchController` in the list's navigation bar |
 | `window_options()` | The scene, full screen and edge to edge; content keeps to the safe area and the keyboard through `WindowInsets` |
 | `dialogs` | `UIDocumentPickerViewController` to open and save, `UIColorPickerViewController`, links through `UIApplication` |
 | `present_alert` | `UIAlertController`: an alert, or an action sheet when the only choices are a loss or Cancel. One at a time; Return and Escape answer as on the other platforms |
@@ -137,6 +137,19 @@ not cover the bundle ID. Nothing in the repository names a team.
   deceleration, the rubber band, the bounce, the status bar tap and the indicators are UIKit's.
   GPUI draws the content at UIKit's offset. On other platforms the same call is a GPUI scroll
   view under the platform's scroll bars.
+- **Pull to refresh.** `native_scroll(..).on_refresh(..)` puts UIKit's `UIRefreshControl` in
+  the scroll view, its spinner in the gap the rubber band opens. The handler runs a turn after
+  the pull; pass `.refreshing(true)` until the work is done. The spinner keeps going until the
+  handler has run, then follows `refreshing`, so a handler that never sets it stops the spinner
+  on the next frame. The content moves down with the spinner and back up with UIKit's own
+  animation. Other platforms have no pull to refresh and ignore both; give the same action a
+  Refresh command there.
+- **Sidebar search and row menus.** `NativeSidebar::on_search` adds a search field to the root
+  list's navigation bar, where iOS places it: the app filters its items and calls `update`, and
+  the list itself shows the results. Ending the search sends an empty query. `on_menu` opens a
+  row's `UIMenu` on a long press, with the system lifting the row; group headers have none.
+  `on_search` is ignored elsewhere; on macOS a toolbar search field (`ToolbarItem::search`) is
+  where Mail and Notes keep theirs.
 - **Haptics.** `haptic(Haptic::..)` plays through a `UIFeedbackGenerator` attached to the view;
   `prepare_haptic` wakes the engine when a touch begins, so the haptic plays without delay. Both
   are no-ops on other platforms.

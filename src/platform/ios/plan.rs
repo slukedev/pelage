@@ -303,6 +303,30 @@ pub fn ui_color(color: SystemColor) -> UiColor {
     }
 }
 
+/// Where a pull to refresh stands between UIKit's spinner and the app's `refreshing` flag.
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
+pub enum Pull {
+    /// The app's flag alone decides.
+    #[default]
+    Idle,
+    /// A person pulled; the app's handler has not run yet, so its flag still reads false.
+    Pulled,
+    /// The handler ran: from the next frame on, the flag is the app's answer.
+    Answered,
+}
+
+/// Whether the refresh spinner shows this frame, and where the pull stands after it. A pull keeps
+/// the spinner going until the app has had its turn, so the frame between the pull and the
+/// handler does not stop it; after that the app's flag decides, so a handler that never sets
+/// `refreshing` stops it on the next frame rather than leaving it spinning.
+pub fn refresh_spins(pull: Pull, refreshing: bool) -> (bool, Pull) {
+    match (pull, refreshing) {
+        (_, true) => (true, Pull::Idle),
+        (Pull::Pulled, false) => (true, Pull::Pulled),
+        (Pull::Idle | Pull::Answered, false) => (false, Pull::Idle),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -459,5 +483,54 @@ mod tests {
         };
         assert!(alpha > 0. && alpha < 1.);
         assert_eq!(ui_color(SystemColor::ControlAccent), UiColor::Tint(1.));
+    }
+    /// Runs frames through [`refresh_spins`]: each step is what happened before the frame and the
+    /// app's flag in it; answers whether the spinner showed in each.
+    fn refresh_frames(steps: &[(Option<Pull>, bool)]) -> Vec<bool> {
+        let mut pull = Pull::Idle;
+        steps
+            .iter()
+            .map(|&(event, refreshing)| {
+                if let Some(event) = event {
+                    pull = event;
+                }
+                let (spins, next) = refresh_spins(pull, refreshing);
+                pull = next;
+                spins
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_pull_spins_until_the_app_finishes_its_refresh() {
+        let spins = refresh_frames(&[
+            (Some(Pull::Pulled), false),
+            (None, false),
+            (Some(Pull::Answered), true),
+            (None, true),
+            (None, false),
+        ]);
+        assert_eq!(spins, [true, true, true, true, false]);
+    }
+
+    #[test]
+    fn a_handler_that_never_sets_refreshing_stops_the_spinner_next_frame() {
+        let spins = refresh_frames(&[
+            (Some(Pull::Pulled), false),
+            (Some(Pull::Answered), false),
+            (None, false),
+        ]);
+        assert_eq!(spins, [true, false, false]);
+    }
+
+    #[test]
+    fn the_app_can_refresh_without_a_pull_and_a_later_pull_still_waits_for_it() {
+        let spins = refresh_frames(&[
+            (None, true),
+            (None, false),
+            (Some(Pull::Pulled), false),
+            (None, false),
+        ]);
+        assert_eq!(spins, [true, false, true, true]);
     }
 }

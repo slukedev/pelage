@@ -1,5 +1,7 @@
+use std::rc::Rc;
+
 use gpui::prelude::*;
-use gpui::{AnyElement, ElementId, ScrollHandle, StyleRefinement, div};
+use gpui::{AnyElement, App, ElementId, ScrollHandle, StyleRefinement, Window, div};
 
 use crate::core::scroll::ScrollAxes;
 
@@ -18,6 +20,8 @@ pub fn native_scroll(id: impl Into<ElementId>, handle: &ScrollHandle) -> NativeS
         handle: handle.clone(),
         axes: ScrollAxes::VERTICAL,
         scrolls_to_top: None,
+        on_refresh: None,
+        refreshing: false,
         style: std::mem::take(Styled::style(&mut style)),
         content: Content::Children(Vec::new()),
     }
@@ -28,6 +32,10 @@ pub struct NativeScroll {
     pub(crate) handle: ScrollHandle,
     pub(crate) axes: ScrollAxes,
     pub(crate) scrolls_to_top: Option<bool>,
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    pub(crate) on_refresh: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    pub(crate) refreshing: bool,
     pub(crate) style: StyleRefinement,
     pub(crate) content: Content,
 }
@@ -55,6 +63,24 @@ impl NativeScroll {
     /// scrolling; keep it on for one scroll view per screen, as UIKit asks.
     pub fn scrolls_to_top(mut self, scrolls: bool) -> Self {
         self.scrolls_to_top = Some(scrolls);
+        self
+    }
+
+    /// iOS only: pulling the content down past its top refreshes it, with a `UIRefreshControl`
+    /// spinning above it, as Mail's inbox does. `handler` runs a turn after the pull; start the
+    /// work there and pass [`Self::refreshing`] true until it is done. The spinner stops the first
+    /// frame after `handler` runs in which `refreshing` is false. Ignored on the other platforms,
+    /// which have no pull to refresh: give the same action a Refresh command or button there.
+    pub fn on_refresh(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_refresh = Some(Rc::new(handler));
+        self
+    }
+
+    /// iOS only: whether the content is being refreshed. True shows the refresh spinner whether
+    /// or not a pull started it; false hides it with UIKit's own motion. Needs
+    /// [`Self::on_refresh`]; ignored elsewhere.
+    pub fn refreshing(mut self, refreshing: bool) -> Self {
+        self.refreshing = refreshing;
         self
     }
 
