@@ -26,7 +26,7 @@ backends without naming them.
 
 | Area | Linux |
 |---|---|
-| Controls | GPUI-drawn `GtkButton`, check and radio, `AdwToggleGroup`, `GtkSwitch`, `GtkScale`, `GtkSpinButton`, `GtkEntry` (password, search, combo), dropdown, popover menus, `GtkProgressBar`, `AdwSpinner`, `GtkLevelBar`, overlay scroll bars, Nautilus path bar, `GtkCalendar` popover, colour palette |
+| Controls | GPUI-drawn `GtkButton`, check and radio, `AdwToggleGroup`, `GtkSwitch`, `GtkScale`, `GtkSpinButton`, `GtkEntry` (password, search, combo), `GtkTextView` with an overlay scroll indicator, `AdwInlineViewSwitcher` tabs, `button.link`, dropdown, popover menus, `GtkProgressBar`, `AdwSpinner`, `GtkLevelBar`, overlay scroll bars, Nautilus path bar, `GtkCalendar` popover, colour palette |
 | Text | Real editing on GPUI's input handler: IME composition, clipboard and primary selection, word movement, undo, password peek |
 | Window | Client-side decorations with an Adwaita header bar on GNOME (`button-layout` decides the controls); server-side on KDE |
 | Menus | One primary menu at the header bar's end; About last; chords bound with Ctrl for ⌘; Show Sidebar (F9) in a window with a sidebar |
@@ -34,6 +34,9 @@ backends without naming them.
 | Dialogs | `pelage::dialogs`: FileChooser, OpenURI (`http`, `https`, `mailto` only), Screenshot `PickColor` |
 | Alerts | `AdwAlertDialog`: a floating sheet over the dimmed window, 300 to 372 px wide (600 when the window is 360 px tall or less), responses side by side or stacked when they do not fit. Cancel reads first and the default response last, as suggested; destructive responses are red. Focus starts on the default response and stays in the dialog; Escape answers Cancel, arrows and Tab move between responses |
 | Toasts | `AdwToast` in an `AdwToastOverlay`: a 46 px pill 24 px above the bottom, at least 426 px wide with a button, always with Dismiss. The shared queue times it and pauses while hovered |
+| Banners | `AdwBanner`: the title (bold, three lines at most) centered in the window colour mixed 30% with `#7d7d83` (15% in a backdrop window, content at half opacity), its button beside the title or under it once the two no longer fit, as `adw-banner.c` decides. It slides down and up over 250 ms as `GtkRevealer` does |
+| Status pages | `AdwStatusPage`: a dimmed 128 px symbolic icon, the title in Title 1, the description and a suggested pill button, in an `AdwClamp` that scrolls when the view is short; `compact` is the `.compact` page (96 px icon, Title 2) |
+| Split buttons | `AdwSplitButton`: the face and a 16 px arrow linked into one button, raised or suggested; the arrow opens a popover menu below it. Each half is a Tab stop, and Up or Down on the arrow opens the menu |
 | Forms | `AdwPreferencesPage` of `AdwPreferencesGroup` boxed lists in an `AdwClamp` (600, easing from 400): action, switch, combo (popover with a check), entry and password entry (floating title), expander (revealer and turning arrow) and button rows. Rows are 50 px plus `list > row` padding, separated by `card_shade`; Up and Down move between a list's rows, Space and Enter activate |
 | Icons | Symbolic icons from the user's icon theme by freedesktop name; SF Symbol names used by the API are mapped. The controls' own glyphs (check, arrows, window controls, search, clear) are drawn in code |
 

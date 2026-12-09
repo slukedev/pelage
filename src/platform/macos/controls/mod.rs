@@ -1,6 +1,7 @@
 mod button;
 mod image;
 mod label;
+mod link;
 pub(crate) mod menu;
 mod progress;
 mod rule;
@@ -8,7 +9,9 @@ mod scroller;
 mod slider;
 mod small;
 mod switch;
+mod tabs;
 mod text_field;
+mod text_view;
 
 use std::ffi::CStr;
 use std::hash::Hash;

@@ -211,6 +211,8 @@ winui = { package = "pelage-winui", path = "crates/winui" }
 log = "0.4"
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232", features = ["font-kit"] }
 parking_lot = "0.12"
+# Property tests for the parsers and diffs in `core`; the revision zed's gpui already locks.
+proptest = { git = "https://github.com/proptest-rs/proptest", rev = "3dca198a8fef1b32e3a66f1e1897c955b4dc5b5b" }
 
 # Without x11 and wayland gpui_linux has no windowing backend and every window is headless.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
@@ -256,10 +258,26 @@ required-features = ["gpui_macos/font-kit", "private-api"]
 name = "gallery"
 path = "examples/gallery.rs"
 
+# Every platform: components an app builds itself with `pelage::kit`.
+[[example]]
+name = "custom_components"
+path = "examples/custom_components.rs"
+
 # Every platform, like the gallery: `pelage::system` in a settings window.
 [[example]]
 name = "app_services"
 path = "examples/app_services.rs"
+
+# Every platform: a small, complete app on the shared API, and its tests.
+[[example]]
+name = "reading_list"
+path = "examples/reading_list.rs"
+test = true
+
+# The app template in templates/app, built here so it keeps compiling.
+[[example]]
+name = "app_template"
+path = "templates/app/src/main.rs"
 
 # Windows only: gpui_windows is a dependency there alone.
 [[example]]

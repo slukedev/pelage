@@ -104,19 +104,24 @@ impl Curve {
         Self { x1, y1, x2, y2 }
     }
 
-    /// The curve's height where its x is `progress`.
+    /// The curve's height where its x is `progress`. A control point that is not finite counts
+    /// as the linear curve's.
     pub fn sample(&self, progress: f32) -> f32 {
-        let x = progress.clamp(0., 1.);
+        let x = if progress.is_nan() {
+            0.
+        } else {
+            progress.clamp(0., 1.)
+        };
         if x == 0. || x == 1. {
             return x;
         }
         let t = self.solve_x(x);
-        bezier(t, self.y1, self.y2)
+        bezier(t, finite_or(self.y1, 0.), finite_or(self.y2, 1.))
     }
 
     fn solve_x(&self, x: f32) -> f32 {
-        let x1 = self.x1.clamp(0., 1.);
-        let x2 = self.x2.clamp(0., 1.);
+        let x1 = finite_or(self.x1, 0.).clamp(0., 1.);
+        let x2 = finite_or(self.x2, 1.).clamp(0., 1.);
         let mut t = x;
         for _ in 0..8 {
             let error = bezier(t, x1, x2) - x;
@@ -140,6 +145,10 @@ impl Curve {
         }
         t
     }
+}
+
+fn finite_or(value: f32, or: f32) -> f32 {
+    if value.is_finite() { value } else { or }
 }
 
 fn bezier(t: f32, p1: f32, p2: f32) -> f32 {
@@ -219,7 +228,7 @@ impl Motion {
 
     /// The vocabulary of the platform this was built for.
     pub const fn native() -> Motion {
-        if cfg!(target_os = "macos") {
+        if cfg!(any(target_os = "macos", target_os = "ios")) {
             Self::APPLE
         } else if cfg!(target_os = "windows") {
             Self::FLUENT
@@ -287,7 +296,9 @@ fn unscaled(elapsed: Duration, scale: f32) -> Duration {
     } else if scale == 1. {
         elapsed
     } else {
-        elapsed.div_f32(scale.min(MAX_SCALE))
+        // A subnormal scale divides past what a `Duration` holds: that is the end of time.
+        Duration::try_from_secs_f32(elapsed.as_secs_f32() / scale.min(MAX_SCALE))
+            .unwrap_or(Duration::MAX)
     }
 }
 
@@ -516,6 +527,30 @@ mod tests {
         let animation = Animation::new(Motion::MATERIAL.standard, false);
         assert!(animation.is_done_at(animation.started, 0.));
         assert_eq!(animation.progress_at(animation.started, 0.), 1.);
+    }
+
+    #[test]
+    fn a_vanishingly_small_duration_scale_lands_at_once_without_overflow() {
+        let animation = Animation::new(Motion::ADWAITA.standard, false);
+        let later = animation.started + Duration::from_secs(1);
+        for scale in [f32::MIN_POSITIVE, 1e-40, 1e-30] {
+            assert!(animation.is_done_at(later, scale), "{scale}");
+            assert_eq!(animation.progress_at(later, scale), 1.);
+        }
+    }
+
+    #[test]
+    fn a_curve_with_broken_control_points_still_runs_from_0_to_1() {
+        for curve in [
+            Curve::new(f32::NAN, 0., 1., 1.),
+            Curve::new(0., f32::NAN, 1., f32::INFINITY),
+        ] {
+            for step in 0..=10 {
+                let y = curve.sample(step as f32 / 10.);
+                assert!(y.is_finite(), "{curve:?} at {step}");
+            }
+            assert_eq!(curve.sample(1.), 1.);
+        }
     }
 
     #[test]

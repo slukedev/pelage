@@ -23,12 +23,14 @@ import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.unit.Constraints
 import dev.sluke.pelage.DebugLog
 import dev.sluke.pelage.bridge.Kind
+import dev.sluke.pelage.controls.BannerControl
 import dev.sluke.pelage.controls.ButtonControl
 import dev.sluke.pelage.controls.CheckboxControl
 import dev.sluke.pelage.controls.ColorWellControl
 import dev.sluke.pelage.controls.DatePickerControl
 import dev.sluke.pelage.controls.LabelControl
 import dev.sluke.pelage.controls.LevelControl
+import dev.sluke.pelage.controls.LinkControl
 import dev.sluke.pelage.controls.PathControl
 import dev.sluke.pelage.controls.PopupControl
 import dev.sluke.pelage.controls.ProgressControl
@@ -37,6 +39,8 @@ import dev.sluke.pelage.controls.RuleControl
 import dev.sluke.pelage.controls.SegmentedControl
 import dev.sluke.pelage.controls.SliderControl
 import dev.sluke.pelage.controls.SpinnerControl
+import dev.sluke.pelage.controls.SplitButtonControl
+import dev.sluke.pelage.controls.StatusPageControl
 import dev.sluke.pelage.controls.StepperControl
 import dev.sluke.pelage.controls.SwitchControl
 import dev.sluke.pelage.dialogs.DialogRequests
@@ -47,7 +51,9 @@ import dev.sluke.pelage.feedback.FormListControl
 import dev.sluke.pelage.feedback.SnackbarControl
 import dev.sluke.pelage.feedback.TopBarControl
 import dev.sluke.pelage.controls.SymbolControl
+import dev.sluke.pelage.controls.TabsControl
 import dev.sluke.pelage.controls.TextFieldControl
+import dev.sluke.pelage.controls.TextViewControl
 import dev.sluke.pelage.theme.PelageTheme
 import kotlin.math.roundToInt
 
@@ -189,6 +195,9 @@ internal fun NodeContent(node: ControlNode, host: ControlHost, atOrigin: Boolean
         Kind.SPINNER -> SpinnerControl(node, modifier)
         Kind.LEVEL -> LevelControl(node, host, modifier)
         Kind.TEXT_FIELD, Kind.SECURE_FIELD, Kind.SEARCH_FIELD, Kind.COMBO_BOX -> TextFieldControl(node, host, modifier)
+        Kind.TEXT_VIEW -> TextViewControl(node, host, modifier)
+        Kind.TABS -> TabsControl(node, host, modifier)
+        Kind.LINK -> LinkControl(node, host, modifier)
         Kind.POPUP -> PopupControl(node, host, modifier)
         Kind.PATH_CONTROL -> PathControl(node, host, modifier)
         Kind.DATE_PICKER -> DatePickerControl(node, host, modifier)
@@ -196,6 +205,9 @@ internal fun NodeContent(node: ControlNode, host: ControlHost, atOrigin: Boolean
         Kind.LABEL -> LabelControl(node, modifier)
         Kind.SYMBOL -> SymbolControl(node, modifier)
         Kind.RULE -> RuleControl(node, modifier)
+        Kind.BANNER -> BannerControl(node, host, modifier)
+        Kind.STATUS_PAGE -> StatusPageControl(node, host, modifier)
+        Kind.SPLIT_BUTTON -> SplitButtonControl(node, host, modifier)
         else -> Unit
     }
 }

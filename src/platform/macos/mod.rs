@@ -4,6 +4,7 @@ pub(crate) mod chrome;
 pub(crate) mod controls;
 pub(crate) mod feedback;
 pub(crate) mod host;
+pub(crate) mod kit;
 pub mod materials;
 pub(crate) mod menus;
 pub mod quicklook;

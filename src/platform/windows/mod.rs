@@ -10,6 +10,7 @@ pub(crate) mod activation_rules;
 pub(crate) mod alert_slots;
 pub(crate) mod app_services_rules;
 pub(crate) mod dates;
+pub(crate) mod design;
 pub(crate) mod fallback;
 pub(crate) mod focus;
 pub(crate) mod geometry;
@@ -25,6 +26,8 @@ pub(crate) mod app_services;
 pub(crate) mod controls;
 #[cfg(target_os = "windows")]
 pub(crate) mod feedback;
+#[cfg(target_os = "windows")]
+pub(crate) mod kit;
 #[cfg(target_os = "windows")]
 pub(crate) mod menus;
 #[cfg(target_os = "windows")]

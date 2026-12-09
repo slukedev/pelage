@@ -649,7 +649,7 @@ fn events_with_wrong_magic_are_refused() {
 #[test]
 fn events_from_another_protocol_version_are_refused() {
     let mut bytes = encode_events(&expected_all_kinds(), 1);
-    bytes[4] = 2;
+    bytes[4..6].copy_from_slice(&(PROTOCOL_VERSION + 1).to_le_bytes());
     assert_eq!(reason(&bytes), "unsupported version");
 }
 

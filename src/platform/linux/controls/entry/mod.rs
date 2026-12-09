@@ -8,6 +8,7 @@
 //! search clears itself first).
 
 pub(crate) mod model;
+pub(crate) mod view;
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -580,6 +581,11 @@ impl Element for Line {
         let caret_x = shaped.as_ref().map_or(px(0.), |l| l.x_for_index(cursor));
         let width = shaped.as_ref().map_or(px(0.), |l| l.width());
         let scroll = self.state.update(cx, |state, _| {
+            // As GtkEntry does: text too long to fit reads from its start until edited.
+            if !focused {
+                state.scroll = px(0.);
+                return state.scroll;
+            }
             let visible = bounds.size.width - px(2.);
             let mut scroll = state.scroll.min((width - visible).max(px(0.)));
             if caret_x - scroll > visible {
@@ -1055,14 +1061,32 @@ fn open_context_menu(
     let has_selection = !read.model.selection().is_empty();
     let secure = read.secure;
     let has_text = !read.model.text().is_empty();
-    let paste = cx
-        .read_from_clipboard()
-        .is_some_and(|item| item.text().is_some());
+    let (rows, actions) = edit_menu(has_selection && !secure, true, has_text, cx);
+    let menu = OpenMenu::new(rows, Placement::At(at), window, cx);
+    state.update(cx, |state, cx| {
+        state.menu_actions = actions;
+        state.menu = Some(menu);
+        cx.notify();
+    });
+}
+
+/// The rows of GTK's text menu and the command each pickable row runs, by row id. `copy` says
+/// whether the selection may be copied, `edit` whether the text may change.
+pub(crate) fn edit_menu(
+    copy: bool,
+    edit: bool,
+    has_text: bool,
+    cx: &App,
+) -> (Vec<Row>, Vec<TextCommand>) {
+    let paste = edit
+        && cx
+            .read_from_clipboard()
+            .is_some_and(|item| item.text().is_some());
     let commands = [
-        (TextCommand::Undo, true, "ctrl-z"),
-        (TextCommand::Redo, true, "ctrl-shift-z"),
-        (TextCommand::Cut, has_selection && !secure, "ctrl-x"),
-        (TextCommand::Copy, has_selection && !secure, "ctrl-c"),
+        (TextCommand::Undo, edit, "ctrl-z"),
+        (TextCommand::Redo, edit, "ctrl-shift-z"),
+        (TextCommand::Cut, copy && edit, "ctrl-x"),
+        (TextCommand::Copy, copy, "ctrl-c"),
         (TextCommand::Paste, paste, "ctrl-v"),
         (TextCommand::SelectAll, has_text, "ctrl-a"),
     ];
@@ -1081,10 +1105,5 @@ fn open_context_menu(
         });
         actions.push(command);
     }
-    let menu = OpenMenu::new(rows, Placement::At(at), window, cx);
-    state.update(cx, |state, cx| {
-        state.menu_actions = actions;
-        state.menu = Some(menu);
-        cx.notify();
-    });
+    (rows, actions)
 }

@@ -48,7 +48,7 @@ const ARROW_TURN: Duration = Duration::from_millis(200);
 
 /// `AdwClamp`'s child width for `available`: the full width up to the threshold, then easing
 /// out towards the maximum, reaching it at three times the distance.
-fn clamp_width(available: f32) -> f32 {
+pub(crate) fn clamp_width(available: f32) -> f32 {
     let lower = CLAMP_THRESHOLD.clamp(0., CLAMP_MAX);
     let max = lower.max(CLAMP_MAX);
     let upper = lower + EASE_OUT_TAN_CUBIC * (max - lower);
@@ -196,7 +196,7 @@ fn group(
         .into_any_element()
 }
 
-fn card_shadow(p: &Palette) -> Vec<gpui::BoxShadow> {
+pub(crate) fn card_shadow(p: &Palette) -> Vec<gpui::BoxShadow> {
     let ring = if p.high_contrast {
         p.border()
     } else {

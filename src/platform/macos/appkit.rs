@@ -299,7 +299,14 @@ pub fn fitting_size_keyed(
         }
         let mtm = MainThreadMarker::new().expect("fitting_size is main-thread only");
         let size = measure(mtm);
-        cache.borrow_mut().insert((class, key), size);
+        let mut cache = cache.borrow_mut();
+        // Keyed by content, so a title that keeps changing would grow it without end.
+        if cache.len() >= FITTING_LIMIT {
+            cache.clear();
+        }
+        cache.insert((class, key), size);
         size
     })
 }
+
+const FITTING_LIMIT: usize = 512;

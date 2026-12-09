@@ -1,0 +1,3 @@
+# For `cargo generate`: the icon is binary, so it is copied without substitution.
+[template]
+exclude = ["icon.png"]

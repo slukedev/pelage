@@ -5,6 +5,7 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{ClassType, DefinedClass, MainThreadOnly, define_class, msg_send};
+use objc2_core_foundation::CGPoint;
 use objc2_foundation::{
     NSArray, NSIndexPath, NSInteger, NSNumber, NSObject, NSObjectProtocol, NSString,
 };
@@ -17,12 +18,14 @@ use objc2_ui_kit::{
     UICollectionViewCellRegistration, UICollectionViewCompositionalLayout,
     UICollectionViewController, UICollectionViewDelegate, UICollectionViewDiffableDataSource,
     UICollectionViewListCell, UICollectionViewScrollPosition, UIColor, UIContentConfiguration,
-    UIImage, UIResponder, UIScrollViewDelegate, UIViewController,
+    UIContextMenuConfiguration, UIImage, UIMenu, UIMenuElement, UIResponder, UIScrollViewDelegate,
+    UIViewController,
 };
 
 use super::controller::Shared;
 use super::outline::Apply;
 use crate::core::sidebar::SidebarIcon;
+use crate::platform::ios::controls::menu::menu_elements;
 use crate::platform::ios::system::tokens::ui_system_color;
 use crate::platform::ios::uikit::guard;
 
@@ -59,6 +62,16 @@ define_class!(
             })
         }
 
+        #[unsafe(method_id(collectionView:contextMenuConfigurationForItemsAtIndexPaths:point:))]
+        fn context_menu(
+            &self,
+            _view: &UICollectionView,
+            paths: &NSArray<NSIndexPath>,
+            _point: CGPoint,
+        ) -> Option<Retained<UIContextMenuConfiguration>> {
+            guard(|| self.row_menu(paths))
+        }
+
         #[unsafe(method(collectionView:didSelectItemAtIndexPath:))]
         fn did_select(&self, _view: &UICollectionView, path: &NSIndexPath) {
             guard(|| {
@@ -81,6 +94,35 @@ impl ListController {
             .source
             .get()
             .expect("the data source is set while the list is built")
+    }
+
+    /// A row's menu, lifted with the row as Mail and Files lift theirs; groups have none.
+    fn row_menu(
+        &self,
+        paths: &NSArray<NSIndexPath>,
+    ) -> Option<Retained<UIContextMenuConfiguration>> {
+        if paths.count() != 1 {
+            return None;
+        }
+        let (shared, key) = self.item_at(&paths.objectAtIndex(0))?;
+        let (entries, pick) = shared.row_menu(key)?;
+        let mtm = self.mtm();
+        let provider = RcBlock::new(move |_: NonNull<NSArray<UIMenuElement>>| -> *mut UIMenu {
+            guard(|| {
+                let children = menu_elements(mtm, &entries, 0, &pick);
+                Retained::autorelease_return(UIMenu::menuWithChildren(&children, mtm))
+            })
+        });
+        // SAFETY: no preview controller, so UIKit lifts the cell itself; the action provider
+        // returns an autoreleased menu, as UIKit expects, and UIKit copies the block.
+        Some(unsafe {
+            UIContextMenuConfiguration::configurationWithIdentifier_previewProvider_actionProvider(
+                None,
+                ptr::null_mut(),
+                RcBlock::as_ptr(&provider),
+                mtm,
+            )
+        })
     }
 
     fn item_at(&self, path: &NSIndexPath) -> Option<(Rc<Shared>, u64)> {

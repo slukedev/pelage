@@ -15,11 +15,15 @@ pub(crate) mod batch;
 mod context_menu;
 #[cfg(any(target_os = "android", test))]
 mod controls;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) mod design;
 #[cfg(target_os = "android")]
 pub(crate) mod dialogs;
 #[cfg(target_os = "android")]
 pub(crate) mod feedback;
 pub(crate) mod haptics;
+#[cfg(target_os = "android")]
+pub(crate) mod kit;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod measure_cache;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]

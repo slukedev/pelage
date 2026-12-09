@@ -23,11 +23,12 @@ use pelage::tokens::{Appearance, SystemColor, accent, system_color, window_backg
 use pelage::{
     Alert, AlertRole, Animation, ControlSize, DateElements, Debounce, Easing, FormRow, FormSection,
     LabelAlign, Latest, LevelStyle, MenuCommand, MenuEntry, MenuOrigin, MenuSection, Motion,
-    NativeScroll, Spring, Theme, Toast, TrackingMode, animate, extend_menu, form_button_row,
-    form_row, form_section, install_menus, native_button, native_color_well, native_combo_box,
-    native_context_menu, native_date_picker, native_form, native_label, native_level,
-    native_progress, native_root, native_scroll, native_search_field, native_segmented,
-    native_slider, native_spinner, native_stepper, native_symbol, native_text_field, present_alert,
+    NativeScroll, NativeStepper, NativeTabs, NativeTextView, Spring, Theme, Toast, TrackingMode,
+    animate, extend_menu, form_button_row, form_row, form_section, install_menus, native_button,
+    native_color_well, native_combo_box, native_context_menu, native_date_picker, native_form,
+    native_label, native_level, native_link, native_progress, native_root, native_scroll,
+    native_search_field, native_segmented, native_slider, native_spinner, native_stepper,
+    native_symbol, native_tabs, native_text_field, native_text_view, present_alert,
     replace_about_row, show_toast, spawn_background, tokens, window_options,
 };
 
@@ -37,6 +38,7 @@ actions!(gallery, [About, Open, Save]);
 enum Page {
     Controls,
     Text,
+    Notes,
     Pickers,
     Menus,
     Lists,
@@ -46,9 +48,10 @@ enum Page {
 }
 
 impl Page {
-    const ALL: [Page; 8] = [
+    const ALL: [Page; 9] = [
         Page::Controls,
         Page::Text,
+        Page::Notes,
         Page::Pickers,
         Page::Menus,
         Page::Lists,
@@ -61,6 +64,7 @@ impl Page {
         match self {
             Page::Controls => "Controls",
             Page::Text => "Text",
+            Page::Notes => "Notes",
             Page::Pickers => "Pickers",
             Page::Menus => "Menus",
             Page::Lists => "Lists",
@@ -74,6 +78,7 @@ impl Page {
         match self {
             Page::Controls => "square.grid.2x2",
             Page::Text => "pencil",
+            Page::Notes => "doc.text",
             Page::Pickers => "calendar",
             Page::Menus => "ellipsis.circle",
             Page::Lists => "list.bullet",
@@ -132,6 +137,7 @@ const NAMED_COLORS: [(&str, SystemColor); 13] = [
     ("Gray", SystemColor::SystemGray),
 ];
 const LINK_SCHEMES: [&str; 2] = ["https", "mailto"];
+const NOTE_TABS: [&str; 3] = ["Note", "Links", "States"];
 
 #[derive(Clone, PartialEq)]
 struct Settings {
@@ -266,6 +272,7 @@ struct Gallery {
     debounce: Debounce,
     filtering: Option<Task<()>>,
     list: UniformListScrollHandle,
+    refresh: Option<Task<()>>,
 
     opened: Vec<PathBuf>,
     saved_to: Option<PathBuf>,
@@ -275,20 +282,15 @@ struct Gallery {
 
     lanes: Vec<Lane>,
     reduce_motion: bool,
+
+    notes_tab: usize,
+    note: String,
+    links_followed: usize,
 }
 
 impl Gallery {
     fn new(page: Page) -> Self {
-        let mut items = sample_items(1000);
-        let mut seen = std::collections::HashSet::new();
-        items.retain(|item| seen.insert(item.name.to_lowercase()));
-        items.sort_by(|a, b| {
-            (a.kind != Kind::Folder)
-                .cmp(&(b.kind != Kind::Folder))
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-        });
-        let items = Arc::new(items);
-        let folded = Arc::new(items.iter().map(|item| item.name.to_lowercase()).collect());
+        let (items, folded) = listed_items();
         let motion = Motion::native();
         let mut easings = [motion.quick, motion.standard];
         easings.sort_by_key(Easing::duration);
@@ -361,6 +363,7 @@ impl Gallery {
             debounce: Debounce::new(Duration::from_millis(80)),
             filtering: None,
             list: UniformListScrollHandle::new(),
+            refresh: None,
             opened: Vec::new(),
             saved_to: None,
             url: "https://github.com/slukedev/pelage".into(),
@@ -368,6 +371,9 @@ impl Gallery {
             drafts: 1,
             lanes,
             reduce_motion: false,
+            notes_tab: 0,
+            note: "Pick up the prints on Friday.\nCall the framer about the oak frame.".into(),
+            links_followed: 0,
         }
     }
 
@@ -426,6 +432,26 @@ impl Gallery {
                     return;
                 }
             }
+        }));
+        cx.notify();
+    }
+
+    /// Reads the list again off the UI thread; the pull's spinner shows until it is back.
+    fn refresh_items(&mut self, cx: &mut Context<Self>) {
+        if self.refresh.is_some() {
+            return;
+        }
+        let read = cx.background_executor().spawn(async { listed_items() });
+        self.refresh = Some(cx.spawn(async move |this, cx| {
+            let (items, folded) = read.await;
+            this.update(cx, |this, cx| {
+                this.shown = matches(&folded, &this.query);
+                this.items = items;
+                this.folded = folded;
+                this.refresh = None;
+                cx.notify();
+            })
+            .ok();
         }));
         cx.notify();
     }
@@ -678,6 +704,7 @@ impl Render for Gallery {
         let page = match self.page {
             Page::Controls => self.controls(cx).into_any_element(),
             Page::Text => self.text(cx).into_any_element(),
+            Page::Notes => self.notes(cx).into_any_element(),
             Page::Pickers => self.pickers(cx).into_any_element(),
             Page::Menus => self.menus(cx).into_any_element(),
             Page::Lists => self.lists(cx).into_any_element(),
@@ -793,7 +820,9 @@ impl Gallery {
                         hstack()
                             .justify_end()
                             .gap(px(12.))
-                            .child(secondary(tabular(format!("{}", s.interval))))
+                            .when(!NativeStepper::SHOWS_VALUE, |row| {
+                                row.child(secondary(tabular(format!("{}", s.interval))))
+                            })
                             .child(
                                 native_stepper("interval", s.interval)
                                     .range(1., 120.)
@@ -993,6 +1022,128 @@ impl Gallery {
         } else {
             form
         }
+    }
+
+    fn notes(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let tabs = native_tabs("note-tabs", self.notes_tab)
+            .tabs(NOTE_TABS)
+            .accessible_label("Sections")
+            .on_change(cx.listener(|this, index: &usize, _, cx| {
+                let index = (*index).min(NOTE_TABS.len() - 1);
+                note(format_args!("tab {}", NOTE_TABS[index]));
+                this.notes_tab = index;
+                cx.notify();
+            }));
+        let tabs = hstack().w_full().justify_center().pt(px(16.)).child(tabs);
+
+        let pane =
+            match self.notes_tab {
+                0 => {
+                    let words = self.note.split_whitespace().count();
+                    column()
+                        .child(
+                            native_text_view("note", &self.note)
+                                .accessible_label("Note")
+                                .placeholder("Write a note")
+                                .lines(6)
+                                .stretch()
+                                .on_change(cx.listener(|this, text: &String, _, cx| {
+                                    this.note.clone_from(text);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(secondary(match words {
+                            1 => "1 word".to_string(),
+                            words => format!("{words} words"),
+                        }))
+                        .into_any_element()
+                }
+                1 => native_form("links")
+                    .section(
+                        form_section()
+                            .title("Links")
+                            .row(
+                                form_row("project", "Website").control(
+                                    hstack().justify_end().child(
+                                        native_link("project", "Project Page")
+                                            .url("https://github.com/slukedev/pelage")
+                                            .on_click(|_, _, _| {
+                                                note(format_args!("link Project Page"))
+                                            }),
+                                    ),
+                                ),
+                            )
+                            .row(
+                                form_row("count", "Followed").control(
+                                    hstack()
+                                        .justify_end()
+                                        .gap(px(12.))
+                                        .child(secondary(self.links_followed.to_string()))
+                                        .child(native_link("count", "Count Again").on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.links_followed += 1;
+                                                note(format_args!("link Count Again"));
+                                                cx.notify();
+                                            }),
+                                        )),
+                                ),
+                            )
+                            .row(form_row("unavailable", "Disabled").control(
+                                hstack().justify_end().child(
+                                    native_link("unavailable", "Unavailable").enabled(false),
+                                ),
+                            )),
+                    )
+                    .into_any_element(),
+                _ => {
+                    let view = |caption: &'static str, view: NativeTextView| {
+                        vstack()
+                            .gap(px(6.))
+                            .child(secondary(caption))
+                            .child(view.accessible_label(caption).lines(2).stretch())
+                    };
+                    let tab_row = |caption: &'static str, tabs: NativeTabs| {
+                        hstack()
+                            .justify_between()
+                            .gap(px(12.))
+                            .child(secondary(caption))
+                            .child(tabs.tabs(["Day", "Week", "Month"]))
+                    };
+                    column()
+                        .gap(px(18.))
+                        .child(view(
+                            "Read Only",
+                            native_text_view("read-only", "Text that can be selected and copied")
+                                .editable(false),
+                        ))
+                        .child(view(
+                            "Disabled",
+                            native_text_view("disabled-view", "Text that cannot be changed")
+                                .enabled(false),
+                        ))
+                        .child(view(
+                            "Error",
+                            native_text_view("error-view", "Text marked as wrong").error(true),
+                        ))
+                        .child(view(
+                            "Empty",
+                            native_text_view("empty-view", "").placeholder("Nothing written yet"),
+                        ))
+                        .child(tab_row(
+                            "Small",
+                            native_tabs("tab-states", 0)
+                                .tab_enabled(2, false)
+                                .control_size(ControlSize::Small),
+                        ))
+                        .child(tab_row(
+                            "Disabled",
+                            native_tabs("tabs-off", 1).enabled(false),
+                        ))
+                        .into_any_element()
+                }
+            };
+
+        vstack().w_full().child(tabs).child(pane)
     }
 
     fn pickers(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1278,7 +1429,12 @@ impl Gallery {
                 .child(secondary("No Results"))
                 .into_any_element()
         } else {
+            let this = cx.entity().downgrade();
             native_scroll("files-scroll", &self.list.0.borrow().base_handle)
+                .on_refresh(move |_, cx| {
+                    this.update(cx, |this, cx| this.refresh_items(cx)).ok();
+                })
+                .refreshing(self.refresh.is_some())
                 .container(
                     uniform_list(
                         "files",
@@ -1775,6 +1931,20 @@ fn home_relative(path: &Path) -> String {
 
 // Data and formatting.
 
+/// The sample files, folders first, each name once, and their names folded for filtering.
+fn listed_items() -> (Arc<Vec<Item>>, Arc<Vec<String>>) {
+    let mut items = sample_items(1000);
+    let mut seen = std::collections::HashSet::new();
+    items.retain(|item| seen.insert(item.name.to_lowercase()));
+    items.sort_by(|a, b| {
+        (a.kind != Kind::Folder)
+            .cmp(&(b.kind != Kind::Folder))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    let folded = items.iter().map(|item| item.name.to_lowercase()).collect();
+    (Arc::new(items), Arc::new(folded))
+}
+
 fn sample_items(count: usize) -> Vec<Item> {
     const TOPICS: [&str; 16] = [
         "Annual",
@@ -1934,6 +2104,33 @@ fn launch(cx: &mut App) {
             };
             weak.update(cx, |gallery, cx| gallery.show(page, cx)).ok();
         });
+        sidebar.on_menu(
+            |_| {
+                vec![
+                    MenuEntry::item("Open"),
+                    MenuEntry::item("Copy Name").symbol("doc.on.doc"),
+                ]
+            },
+            {
+                let sidebar = sidebar.clone();
+                let gallery = gallery.downgrade();
+                move |id, index, _, cx| match (index, Page::named(id)) {
+                    (0, Some(page)) => {
+                        sidebar.set_selected(Some(id));
+                        gallery
+                            .update(cx, |gallery, cx| gallery.show(page, cx))
+                            .ok();
+                    }
+                    _ => cx.write_to_clipboard(gpui::ClipboardItem::new_string(id.to_string())),
+                }
+            },
+        );
+        sidebar.on_search({
+            let sidebar = sidebar.clone();
+            move |query, _, _| {
+                sidebar.update(&pages_matching(query));
+            }
+        });
         gallery
     }) else {
         log::error!("the gallery window did not open");
@@ -1976,6 +2173,24 @@ fn long_form() -> Vec<FormSection> {
                     }
                 }))
         })
+        .collect()
+}
+
+/// The rows whose page title holds every word of `query`; all of them for an empty one.
+fn pages_matching(query: &str) -> Vec<SidebarItem> {
+    if query.trim().is_empty() {
+        return sidebar_items();
+    }
+    let titles: Vec<String> = Page::ALL
+        .iter()
+        .map(|page| page.title().to_lowercase())
+        .collect();
+    let hits = matches(&titles, query);
+    Page::ALL
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| hits.contains(at))
+        .map(|(_, page)| sidebar_item(page.title(), page.title()).symbol(page.symbol()))
         .collect()
 }
 

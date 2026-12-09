@@ -23,7 +23,7 @@ concrete versions from zed's workspace `Cargo.toml` at the revision. The
 
 Everything that differs from upstream lives in `patches/`, one file per
 change, with the reason in the file header. On this tip that is `0001`
-and `0002`. `CHANGELOG.md` records each roll.
+to `0003`. `CHANGELOG.md` records each roll.
 
 ## Rolling
 

@@ -1,0 +1,12 @@
+# Every platform's name, id, icons and manifests come from this file. See docs/app.md.
+[app]
+name = "Hello"
+id = "com.example.hello"            # Reverse DNS you own. It names the app's folders and keys.
+description = "A new Pelage app."
+category = "productivity"
+accent = "#2F6FEB"
+
+[icon]
+source = "icon.png"                 # Square, 1024 px or larger. Platforms add their own corners.
+background = "#2F6FEB"
+linux_svg = "icon.svg"

@@ -21,20 +21,20 @@ pub(crate) fn plan_diff(old: &Model, new: &Model) -> Plan {
         };
     }
 
+    // Every row in both trees is compared, even once the change is known to be structural:
+    // moving and inserting rows does not redraw the ones that stay.
     let mut content = Vec::new();
-    let mut structural = old.roots.len() != new.roots.len() || old.nodes.len() != new.nodes.len();
-    if !structural {
-        structural = !old.child_keys(None).eq(new.child_keys(None));
-        for key in new.preorder() {
-            let (Some(old_node), Some(new_node)) = (old.node(key), new.node(key)) else {
-                structural = true;
-                break;
-            };
-            if old_node.content() != new_node.content() {
-                content.push(key);
-            }
-            structural = structural || !old.child_keys(Some(key)).eq(new.child_keys(Some(key)));
+    let mut structural =
+        old.nodes.len() != new.nodes.len() || !old.child_keys(None).eq(new.child_keys(None));
+    for key in new.preorder() {
+        let (Some(old_node), Some(new_node)) = (old.node(key), new.node(key)) else {
+            structural = true;
+            continue;
+        };
+        if old_node.content() != new_node.content() {
+            content.push(key);
         }
+        structural = structural || !old.child_keys(Some(key)).eq(new.child_keys(Some(key)));
     }
 
     if structural {
@@ -140,6 +140,29 @@ mod tests {
     }
 
     #[test]
+    fn a_row_renamed_alongside_an_added_row_is_still_reloaded() {
+        let mut next = places();
+        next[0].children[0] = sidebar_item("home", "House");
+        next[1].children.push(sidebar_item("blue", "Blue"));
+        let Plan::Structural { content, .. } = plan_diff(&tree(&places()), &tree(&next)) else {
+            panic!("an added row is structural");
+        };
+        assert_eq!(content, [tree(&next).key_for_id("home").unwrap()]);
+    }
+
+    #[test]
+    fn a_row_renamed_after_a_new_one_is_still_reloaded() {
+        let mut next = places();
+        next[0].children.insert(0, sidebar_item("new", "New"));
+        next[0].children.pop();
+        next[1].children[0] = sidebar_item("red", "Crimson");
+        let Plan::Structural { content, .. } = plan_diff(&tree(&places()), &tree(&next)) else {
+            panic!("a replaced row is structural");
+        };
+        assert_eq!(content, [tree(&next).key_for_id("red").unwrap()]);
+    }
+
+    #[test]
     fn a_row_moved_to_another_parent_is_not_diffed_under_its_old_one() {
         let home = || sidebar_item("home", "Home").child(sidebar_item("desk", "Desktop"));
         let old = tree(&[
@@ -162,5 +185,92 @@ mod tests {
         };
         assert!(diffed(&stays));
         assert!(!diffed(&moved));
+    }
+
+    mod properties {
+        use std::collections::HashMap;
+
+        use proptest::prelude::*;
+
+        use super::*;
+
+        /// A tree from rows of `(id, title, depth)`: each row nests under the last row one level
+        /// up, so any list of rows is a valid outline.
+        fn outline(rows: &[(u8, u8, usize)]) -> Vec<SidebarItem> {
+            fn attach(items: &mut Vec<SidebarItem>, depth: usize, item: SidebarItem) {
+                match items.last_mut() {
+                    Some(last) if depth > 0 => attach(&mut last.children, depth - 1, item),
+                    _ => items.push(item),
+                }
+            }
+            let mut items = Vec::new();
+            for (id, title, depth) in rows {
+                attach(
+                    &mut items,
+                    *depth,
+                    sidebar_item(format!("{id}"), format!("{title}")),
+                );
+            }
+            items
+        }
+
+        fn trees() -> impl Strategy<Value = Vec<SidebarItem>> {
+            prop::collection::vec((0u8..10, 0u8..3, 0usize..3), 0..12)
+                .prop_map(|rows| outline(&rows))
+        }
+
+        /// Every row's parent, children and content, by key.
+        fn shape(model: &Model) -> HashMap<u64, (Option<u64>, Vec<u64>, u64)> {
+            model
+                .preorder()
+                .into_iter()
+                .map(|key| {
+                    let node = model.node(key).unwrap();
+                    let children = model.child_keys(Some(key)).collect();
+                    (key, (model.parent_key(key), children, node.content()))
+                })
+                .collect()
+        }
+
+        proptest! {
+            /// The plan names exactly the surviving rows whose content changed, and is
+            /// structural exactly when rows came, went or moved.
+            #[test]
+            fn the_plan_matches_what_changed(old in trees(), new in trees()) {
+                let (old, new) = (tree(&old), tree(&new));
+                let (before, after) = (shape(&old), shape(&new));
+                let changed: Vec<u64> = new
+                    .preorder()
+                    .into_iter()
+                    .filter(|key| before.get(key).is_some_and(|was| was.2 != after[key].2))
+                    .collect();
+                let same_rows = old.child_keys(None).eq(new.child_keys(None))
+                    && before.len() == after.len()
+                    && after.iter().all(|(key, now)| {
+                        before.get(key).is_some_and(|was| was.0 == now.0 && was.1 == now.1)
+                    });
+                match plan_diff(&old, &new) {
+                    Plan::Nothing => {
+                        prop_assert!(!old.nodes.is_empty() || new.nodes.is_empty());
+                        prop_assert!(same_rows && changed.is_empty());
+                    }
+                    Plan::Reload => prop_assert!(old.nodes.is_empty() && !new.nodes.is_empty()),
+                    Plan::Content(keys) => {
+                        prop_assert!(same_rows);
+                        prop_assert_eq!(keys, changed);
+                    }
+                    Plan::Structural { content, old_children } => {
+                        prop_assert!(!same_rows);
+                        prop_assert_eq!(content, changed);
+                        prop_assert_eq!(old_children[0].0, None);
+                        for (parent, was) in &old_children[1..] {
+                            let parent = parent.unwrap();
+                            prop_assert!(after.contains_key(&parent));
+                            prop_assert_eq!(&before[&parent].1, was);
+                        }
+                    }
+                }
+            }
+        }
     }
 }

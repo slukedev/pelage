@@ -553,3 +553,161 @@ fn a_cached_view_that_repaints_records_its_new_views() {
     rig.commit();
     assert_eq!(rig.stack(), [3]);
 }
+
+mod properties {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    /// Keys a multiple of three live in the Below layer, the rest Above.
+    fn layer_of(key: u64) -> Layer {
+        if key.is_multiple_of(3) {
+            Layer::Below
+        } else {
+            Layer::Above
+        }
+    }
+
+    fn frames() -> impl Strategy<Value = Vec<Vec<u64>>> {
+        let keys: Vec<u64> = (1..=12).collect();
+        let frame = prop::sample::subsequence(keys, 0..=12).prop_shuffle();
+        prop::collection::vec(frame, 1..10)
+    }
+
+    impl Rig {
+        fn paint(&self, keys: &[u64]) {
+            for key in keys {
+                let made = self.made.clone();
+                let at = bounds(*key as f32, 0., 10., 10.);
+                self.host
+                    .claim(*key, layer_of(*key), None, at, window(), |fake| {
+                        made.set(made.get() + 1);
+                        let id = fake.mint();
+                        (Made(*key, id), id)
+                    });
+                self.host.record(*key);
+                self.listen(*key, *key);
+            }
+            self.commit();
+        }
+
+        fn layer_stack(&self, layer: u32) -> Vec<u64> {
+            self.host.inspect(|fake, slots| {
+                fake.children
+                    .borrow()
+                    .get(&layer)
+                    .into_iter()
+                    .flatten()
+                    .map(|clip| slots.by_clip(clip).unwrap())
+                    .collect()
+            })
+        }
+    }
+
+    proptest! {
+        /// Whatever came before, every committed frame leaves each layer stacked and focus
+        /// linked in paint order, holds exactly the painted views and routes only their events.
+        #[test]
+        fn every_frame_ends_stacked_and_linked_in_paint_order(frames in frames()) {
+            let rig = Rig::new();
+            for keys in &frames {
+                rig.paint(keys);
+                let in_layer = |layer: Layer| -> Vec<u64> {
+                    keys.iter().copied().filter(|key| layer_of(*key) == layer).collect()
+                };
+                prop_assert_eq!(rig.layer_stack(ABOVE), in_layer(Layer::Above));
+                prop_assert_eq!(rig.layer_stack(BELOW), in_layer(Layer::Below));
+                prop_assert_eq!(&rig.focus_chain(), keys);
+                prop_assert_eq!(rig.host.len(), keys.len());
+                for key in 1..=12 {
+                    prop_assert_eq!(rig.routes(key), keys.contains(&key));
+                }
+            }
+        }
+
+        /// A view painted in consecutive frames is the same view, never rebuilt.
+        #[test]
+        fn a_view_painted_in_consecutive_frames_is_made_once(frames in frames()) {
+            let rig = Rig::new();
+            let mut made = 0;
+            let mut last: Vec<u64> = Vec::new();
+            for keys in &frames {
+                rig.paint(keys);
+                made += keys.iter().filter(|key| !last.contains(key)).count();
+                prop_assert_eq!(rig.made.get(), made);
+                last.clone_from(keys);
+            }
+        }
+    }
+}
+
+/// A surface that does nothing, so a measurement times only [`Host`].
+struct Null([u32; 3], Cell<u32>);
+
+impl Surface for Null {
+    type View = u32;
+    type Sender = ();
+
+    fn new(_: &mut Window, _: &mut App, _: Rc<Dispatch<()>>) -> Self {
+        unreachable!("built with `Host::from_surface`")
+    }
+    fn release(&self) {}
+    fn reader(_: ValueKind) -> Read<()> {
+        Rc::new(|_| Box::new(()))
+    }
+    fn layer(&self, _: Layer) -> &u32 {
+        &self.0[0]
+    }
+    fn terminus(&self) -> &u32 {
+        &self.0[2]
+    }
+    fn clip(&self, _: Bounds<Pixels>) -> u32 {
+        self.1.set(self.1.get() + 1);
+        self.1.get()
+    }
+    fn same(a: &u32, b: &u32) -> bool {
+        a == b
+    }
+    fn add(&self, _: &u32, _: &u32) {}
+    fn insert(&self, _: &u32, _: &u32, _: Edge, _: Option<&u32>) {}
+    fn remove(&self, _: &u32) {}
+    fn set_frame(&self, _: &u32, _: Bounds<Pixels>) {}
+    fn set_hidden(&self, _: &u32, _: bool) {}
+    fn set_alpha(&self, _: &u32, _: f32) {}
+    fn link_focus(&self, _: &u32, _: Option<&u32>) {}
+}
+
+/// How long `Host::commit` takes for thousands of views: `cargo test --release --lib
+/// thousands_of_views -- --ignored --nocapture`. Not timed in CI.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn thousands_of_views_commit_in_linear_time() {
+    use std::time::Instant;
+
+    for count in [2_000u64, 8_000, 32_000] {
+        let host = Host::from_surface(Null([1, 2, 3], Cell::new(100)), Rc::default());
+        let paint = |keys: &mut dyn Iterator<Item = u64>| {
+            for key in keys {
+                host.claim(key, Layer::Above, None, window(), window(), |null| {
+                    ((), null.clip(window()))
+                });
+                host.record(key);
+                host.on_event(
+                    key,
+                    Null::reader(ValueKind::None),
+                    Some(Rc::new(|_, _, _| {})),
+                );
+            }
+            let started = Instant::now();
+            host.commit();
+            started.elapsed()
+        };
+        let created = paint(&mut (1..=count));
+        let reordered = paint(&mut (1..=count).rev());
+        let retired = paint(&mut std::iter::empty());
+        println!(
+            "{count} views: commit {created:?} when created, {reordered:?} when reversed, \
+             {retired:?} when retired"
+        );
+    }
+}

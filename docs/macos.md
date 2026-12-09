@@ -1,0 +1,28 @@
+# macOS
+
+Interactive controls are real AppKit views hosted over GPUI's window, and the window's chrome is
+AppKit's own. macOS 26 or later on Apple silicon.
+
+## Shared API on macOS
+
+| Shared API | macOS |
+|---|---|
+| `native_scroll` | GPUI scrolls the content under the system's scroll bars, an `NSScrollView`'s own scrollers. `on_refresh` and `refreshing` are ignored: the Mac has no pull to refresh, so give the action a Refresh command in the menu bar or the toolbar, as Mail does |
+| `NativeSidebar` | `NSSplitView` with an `NSOutlineView` source list. `on_menu` is the row's right-click menu; `set_inspector` opens a trailing inspector (`NSSplitViewItem` inspector). `on_search` is ignored: put the field in the toolbar with `ToolbarItem::search`, where Mail, Notes and Finder keep theirs |
+
+## macOS-only components
+
+These exist only on macOS and are re-exported from the crate root there. App code that uses them
+needs a `#[cfg(target_os = "macos")]`, as any platform-only module does.
+
+| Component | AppKit |
+|---|---|
+| `set_toolbar`, `set_customizable_toolbar` with `ToolbarItem` | `NSToolbar`: symbol buttons, segmented groups (`ToolbarItem::group`, select one or many), a search field (`ToolbarItem::search`, `set_toolbar_search_active`), pull-down menus (`ToolbarItem::menu`), a share button (`ToolbarItem::share`, an `NSSharingServicePicker`), any view, separators that track the split view's dividers, and spaces. The user can arrange a customizable toolbar; AppKit keeps the arrangement |
+| `present_popover` with `native_anchor` | `NSPopover` pointing at a GPUI element; transient, semitransient or app-defined behavior, any arrow edge. Its anchor follows the element while it shows |
+| `present_sheet` | A window attached as a sheet with `beginSheet:completionHandler:` |
+| `present_share_picker`, `airdrop` | `NSSharingServicePicker` and AirDrop |
+| `quick_look` and kin | The Quick Look panel, full screen and Markup |
+| `window_tabs`, `add_tab` | Native window tabs |
+| `native_tooltip`, `native_callout`, `cursor_region` | AppKit tooltips, callouts and cursor rects over GPUI elements |
+| `materials` | `NSVisualEffectView` materials and Liquid Glass (`NSGlassEffectView`) |
+| `services_selection` | The Services menu over GPUI's selection |

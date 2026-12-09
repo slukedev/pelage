@@ -134,14 +134,25 @@ fn press(
     let task = window.spawn(cx, async move |cx| {
         cx.background_executor().timer(REPEAT_DELAY).await;
         loop {
-            let alive = cx
-                .update(|window, cx| step(&held, spec.clone(), sign, window, cx))
-                .is_ok();
-            if !alive {
+            // A release the window never sees (focus moved away mid-press) must not leave the
+            // value running.
+            let held_down = cx
+                .update(|window, cx| {
+                    let active = window.is_window_active();
+                    if active {
+                        step(&held, spec.clone(), sign, window, cx);
+                    }
+                    active
+                })
+                .unwrap_or(false);
+            if !held_down {
                 break;
             }
             cx.background_executor().timer(REPEAT_EVERY).await;
         }
+        // No mouse up will come to clear it, and `sync` ignores the app's value while it is set.
+        cx.update(|_, cx| held.update(cx, |state, _| state.repeat = None))
+            .ok();
     });
     state.update(cx, |state, _| state.repeat = Some(task));
 }
