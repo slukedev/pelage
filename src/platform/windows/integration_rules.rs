@@ -74,8 +74,10 @@ pub(crate) fn menu_title(title: &str) -> Vec<u16> {
 
 /// Straight RGBA bytes as the straight-alpha `0xAARRGGBB` words an icon's colour bitmap holds.
 pub(crate) fn icon_words(rgba: &[u8]) -> Vec<u32> {
-    rgba.chunks_exact(4)
-        .map(|pixel| u32::from_be_bytes([pixel[3], pixel[0], pixel[1], pixel[2]]))
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&[r, g, b, a]| u32::from_be_bytes([a, r, g, b]))
         .collect()
 }
 
@@ -172,8 +174,10 @@ mod tests {
         assert_eq!(&bytes[..4], &20u32.to_le_bytes());
         assert_eq!(&bytes[16..20], &1u32.to_le_bytes());
         let units: Vec<u16> = bytes[20..]
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| u16::from_le_bytes(pair))
             .collect();
         assert_eq!(units, [b'C' as u16, b':' as u16, 0, b'D' as u16, 0, 0]);
     }

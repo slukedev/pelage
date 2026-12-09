@@ -50,8 +50,10 @@ fn lock(shown: &SharedShown) -> std::sync::MutexGuard<'_, Shown> {
 pub(super) fn argb_pixmap(icon: &RgbaIcon) -> Pixmap {
     let argb = icon
         .rgba
-        .chunks_exact(4)
-        .flat_map(|pixel| [pixel[3], pixel[0], pixel[1], pixel[2]])
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|&[r, g, b, a]| [a, r, g, b])
         .collect();
     (icon.width as i32, icon.height as i32, argb)
 }
