@@ -268,12 +268,11 @@ mod tests {
         let (generated, lines) = plan(&dir, Some(Platform::Windows), true)
             .execute(&defaults())
             .unwrap();
-        let res = dir
-            .join("out")
-            .join("native-app")
-            .join("windows")
-            .join("app-no-manifest.res");
-        assert!(lines.contains(&format!("cargo:rustc-link-arg-bins={}", res.display())));
+        let res = dir.join("out/native-app/windows/app-no-manifest.res");
+        assert!(lines.iter().any(|l| {
+            l.strip_prefix("cargo:rustc-link-arg-bins=")
+                .is_some_and(|path| Path::new(path) == res)
+        }));
         assert!(res.is_file());
         assert!(generated.files.iter().all(|f| f.starts_with("windows")));
     }
