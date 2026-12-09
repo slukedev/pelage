@@ -74,6 +74,18 @@ pub(crate) use macos::feedback;
 #[cfg(target_os = "windows")]
 pub(crate) use windows::feedback;
 
+// `pelage::kit`: each platform's tokens, and how it hosts a view the app made.
+#[cfg(target_os = "android")]
+pub(crate) use android::kit;
+#[cfg(target_os = "ios")]
+pub(crate) use ios::kit;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::kit;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::kit;
+#[cfg(target_os = "windows")]
+pub(crate) use windows::kit;
+
 #[cfg(target_os = "android")]
 pub(crate) use android::feedback::toast_timeout;
 #[cfg(target_os = "android")]

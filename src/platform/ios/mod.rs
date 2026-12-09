@@ -22,6 +22,8 @@ pub(crate) mod haptics;
 #[cfg(target_os = "ios")]
 pub(crate) mod host;
 #[cfg(target_os = "ios")]
+pub(crate) mod kit;
+#[cfg(target_os = "ios")]
 pub(crate) mod menus;
 #[cfg(target_os = "ios")]
 pub(crate) mod root;

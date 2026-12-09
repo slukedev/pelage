@@ -229,6 +229,7 @@ Run the gallery with `cargo run --release --example gallery` (on iOS, `scripts/i
 - **Haptics:** `haptic` plays iPhone's and Android's feedback; a no-op elsewhere.
 - **App services:** notifications, the app badge, sharing, reveal in the file manager, launch at login, keeping the display awake, requesting attention and secure storage, plus the app's folders and identity, in `pelage::system`. `supports` says what a platform cannot do. What each platform uses: [docs/system.md](docs/system.md).
 - **Packaging:** one `NativeApp.toml` describes the app, and `pelage-app` writes every platform's icons, Info.plist, manifests and resources from it, from `build.rs` or the command line. See [docs/app.md](docs/app.md).
+- **Custom components:** `pelage::kit` gives app code each platform's spacing, radii, control heights, type, colours, focus ring, state layers and motion, with hover, press and focus tracking, so a component drawn with GPUI still feels native; `native_view` hosts a view made with AppKit, UIKit or WinUI. See [docs/components.md](docs/components.md).
 - **Platform extras:** pull to refresh on iPhone (`native_scroll(..).on_refresh`). On macOS only: toolbars with groups, search and share items, popovers, sheets, an inspector, liquid glass and materials, Quick Look, Services, AirDrop and share sheets, window tabs; see [docs/macos.md](docs/macos.md).
 
 Platform-only options compile everywhere and are ignored where they do not apply, so app code needs no `cfg`.
@@ -245,6 +246,7 @@ Platform-only options compile everywhere and are ignored where they do not apply
 - [ARCHITECTURE.md](ARCHITECTURE.md): the shared core and the per-platform realizers.
 - [docs/macos.md](docs/macos.md), [docs/ios.md](docs/ios.md), [docs/android.md](docs/android.md), [docs/windows.md](docs/windows.md) and [docs/linux.md](docs/linux.md): platform notes and deployment.
 - [docs/system.md](docs/system.md): app services per platform. [docs/app.md](docs/app.md): `NativeApp.toml` and packaging.
+- [docs/components.md](docs/components.md): building your own components.
 - [CONTRIBUTING.md](CONTRIBUTING.md): building, the gate and commit style.
 - [SECURITY.md](SECURITY.md): reporting a vulnerability.
 

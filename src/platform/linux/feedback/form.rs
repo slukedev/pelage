@@ -196,7 +196,7 @@ fn group(
         .into_any_element()
 }
 
-fn card_shadow(p: &Palette) -> Vec<gpui::BoxShadow> {
+pub(crate) fn card_shadow(p: &Palette) -> Vec<gpui::BoxShadow> {
     let ring = if p.high_contrast {
         p.border()
     } else {
