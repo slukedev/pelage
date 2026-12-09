@@ -581,6 +581,11 @@ impl Element for Line {
         let caret_x = shaped.as_ref().map_or(px(0.), |l| l.x_for_index(cursor));
         let width = shaped.as_ref().map_or(px(0.), |l| l.width());
         let scroll = self.state.update(cx, |state, _| {
+            // As GtkEntry does: text too long to fit reads from its start until edited.
+            if !focused {
+                state.scroll = px(0.);
+                return state.scroll;
+            }
             let visible = bounds.size.width - px(2.);
             let mut scroll = state.scroll.min((width - visible).max(px(0.)));
             if caret_x - scroll > visible {
