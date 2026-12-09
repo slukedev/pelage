@@ -1326,7 +1326,7 @@ pub(crate) fn measured(window: &Window, kind: Kind, props: &[u8], fallback: (f32
 }
 
 #[cfg(target_os = "android")]
-fn measure(window: &Window, kind: Kind, props: &[u8]) -> Option<(f32, f32)> {
+pub(crate) fn measure(window: &Window, kind: Kind, props: &[u8]) -> Option<(f32, f32)> {
     let native = gpui_android::NativeWindow::for_window(window.window_handle())?;
     let env = (
         native.density()?.to_bits(),
@@ -1345,6 +1345,6 @@ fn measure(window: &Window, kind: Kind, props: &[u8]) -> Option<(f32, f32)> {
 }
 
 #[cfg(not(target_os = "android"))]
-fn measure(_: &Window, _: Kind, _: &[u8]) -> Option<(f32, f32)> {
+pub(crate) fn measure(_: &Window, _: Kind, _: &[u8]) -> Option<(f32, f32)> {
     None
 }

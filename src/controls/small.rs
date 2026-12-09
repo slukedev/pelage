@@ -43,6 +43,11 @@ pub struct NativeStepper {
 }
 
 impl NativeStepper {
+    /// Whether the platform's stepper shows its own value: libadwaita's spin button and WinUI's
+    /// `NumberBox` do, so pair a value label with the stepper only where this is `false`
+    /// (macOS, iOS and Android, whose steppers are the two buttons alone).
+    pub const SHOWS_VALUE: bool = cfg!(any(target_os = "linux", target_os = "windows"));
+
     /// The name assistive technology reads for this control. A form row gives its title to a
     /// control without one; an icon-only control needs one.
     pub fn accessible_label(mut self, label: impl Into<SharedString>) -> Self {

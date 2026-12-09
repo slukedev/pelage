@@ -3,6 +3,8 @@
 //! Each control keeps its interaction state in GPUI's keyed element state, so a press or drag
 //! repaints in the same frame as its input; the app's value reconciles on the next render.
 
+mod action;
+mod banner;
 pub(crate) mod button;
 mod check;
 pub(crate) mod color_well;
@@ -18,6 +20,8 @@ mod rule;
 mod scroll_bars;
 mod segmented;
 pub(crate) mod slider;
+mod split_button;
+mod status_page;
 mod stepper;
 mod switch;
 

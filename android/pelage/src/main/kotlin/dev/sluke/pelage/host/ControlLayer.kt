@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.unit.Constraints
 import dev.sluke.pelage.DebugLog
 import dev.sluke.pelage.bridge.Kind
+import dev.sluke.pelage.controls.BannerControl
 import dev.sluke.pelage.controls.ButtonControl
 import dev.sluke.pelage.controls.CheckboxControl
 import dev.sluke.pelage.controls.ColorWellControl
@@ -38,6 +39,8 @@ import dev.sluke.pelage.controls.RuleControl
 import dev.sluke.pelage.controls.SegmentedControl
 import dev.sluke.pelage.controls.SliderControl
 import dev.sluke.pelage.controls.SpinnerControl
+import dev.sluke.pelage.controls.SplitButtonControl
+import dev.sluke.pelage.controls.StatusPageControl
 import dev.sluke.pelage.controls.StepperControl
 import dev.sluke.pelage.controls.SwitchControl
 import dev.sluke.pelage.dialogs.DialogRequests
@@ -202,6 +205,9 @@ internal fun NodeContent(node: ControlNode, host: ControlHost, atOrigin: Boolean
         Kind.LABEL -> LabelControl(node, modifier)
         Kind.SYMBOL -> SymbolControl(node, modifier)
         Kind.RULE -> RuleControl(node, modifier)
+        Kind.BANNER -> BannerControl(node, host, modifier)
+        Kind.STATUS_PAGE -> StatusPageControl(node, host, modifier)
+        Kind.SPLIT_BUTTON -> SplitButtonControl(node, host, modifier)
         else -> Unit
     }
 }

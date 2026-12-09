@@ -23,8 +23,8 @@ use pelage::tokens::{Appearance, SystemColor, accent, system_color, window_backg
 use pelage::{
     Alert, AlertRole, Animation, ControlSize, DateElements, Debounce, Easing, FormRow, FormSection,
     LabelAlign, Latest, LevelStyle, MenuCommand, MenuEntry, MenuOrigin, MenuSection, Motion,
-    NativeScroll, NativeTabs, NativeTextView, Spring, Theme, Toast, TrackingMode, animate,
-    extend_menu, form_button_row, form_row, form_section, install_menus, native_button,
+    NativeScroll, NativeStepper, NativeTabs, NativeTextView, Spring, Theme, Toast, TrackingMode,
+    animate, extend_menu, form_button_row, form_row, form_section, install_menus, native_button,
     native_color_well, native_combo_box, native_context_menu, native_date_picker, native_form,
     native_label, native_level, native_link, native_progress, native_root, native_scroll,
     native_search_field, native_segmented, native_slider, native_spinner, native_stepper,
@@ -820,7 +820,9 @@ impl Gallery {
                         hstack()
                             .justify_end()
                             .gap(px(12.))
-                            .child(secondary(tabular(format!("{}", s.interval))))
+                            .when(!NativeStepper::SHOWS_VALUE, |row| {
+                                row.child(secondary(tabular(format!("{}", s.interval))))
+                            })
                             .child(
                                 native_stepper("interval", s.interval)
                                     .range(1., 120.)

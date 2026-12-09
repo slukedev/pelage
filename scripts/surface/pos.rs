@@ -61,6 +61,11 @@ use pelage::{
     show_toast,
 };
 
+use pelage::{
+    BannerSeverity, NativeBanner, NativeSplitButton, NativeStatusPage, native_banner,
+    native_split_button, native_status_page,
+};
+
 fn main() {
     let _ = MenuCommand::checked::<CheckState>;
     let _ = MenuEntry::file_icon;
@@ -79,4 +84,8 @@ fn main() {
     let _ = |c: pelage::NativeStepper| c.accessible_label("Name");
     let _ = |c: pelage::NativeSwitch| c.accessible_label("Name");
     let _ = |c: pelage::NativeTextField| c.accessible_label("Name");
+    let _ = |c: NativeSplitButton| c.accessible_label("Name");
+    let _ = |c: NativeBanner| c.severity(BannerSeverity::Warning).revealed(false);
+    let _ = |c: NativeStatusPage| c.compact(true);
+    let _ = pelage::NativeStepper::SHOWS_VALUE;
 }

@@ -6,4 +6,5 @@ mod form;
 mod toast;
 
 pub(crate) use alert::{alert_layer, present_alert};
+pub(crate) use form::clamp_width;
 pub(crate) use toast::{announce, toast};
