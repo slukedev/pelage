@@ -151,7 +151,7 @@ unicode-segmentation = "1.10"
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 serde = { version = "1", features = ["derive"] }
 # Asks X11 whether a window manager runs; without one nothing else draws a close button.
-x11rb = { version = "0.13", default-features = false }
+x11rb = { version = "0.14", default-features = false }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 futures = "0.3"
