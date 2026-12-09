@@ -45,22 +45,31 @@ allow = [
 ignore = true
 
 [bans]
+# GPUI's own tree carries many duplicate versions we cannot remove, so a duplicate warns. The
+# crates below must never be duplicated, and the windows-rs split is deliberate.
 multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
 highlight = "simplest-path"
-skip = [
+deny = [
+    # One zed revision for everything (CONTRIBUTING.md, Vendored GPUI crates).
+    { crate = "gpui", deny-multiple-versions = true, reason = "two gpui revisions cannot share a window" },
+]
+skip-tree = [
     # gpui_windows is on windows 0.62; the WinUI bindings need 0.100's Windows App SDK projection.
-    { crate = "windows@0.62", reason = "gpui_windows pins it; WinUI bindings use 0.100" },
-    { crate = "windows-core@0.62", reason = "gpui_windows pins it; WinUI bindings use 0.100" },
+    { crate = "windows-core@0.100", reason = "gpui_windows pins 0.62; WinUI bindings use 0.100" },
+    { crate = "windows-collections@0.100", reason = "gpui_windows pins 0.62; WinUI bindings use 0.100" },
+    { crate = "windows-future@0.100", reason = "gpui_windows pins 0.62; WinUI bindings use 0.100" },
 ]
 
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# zed's gpui pins a proptest fork commit for its test support.
-allow-git = ["https://github.com/proptest-rs/proptest"]
-
-[sources.allow-org]
-github = ["zed-industries"]
+# zed at the pinned revision, and the forks that revision pins in turn. CI checks the revisions.
+allow-git = [
+    "https://github.com/zed-industries/zed",
+    "https://github.com/zed-industries/font-kit",
+    "https://github.com/zed-industries/xim-rs.git",
+    "https://github.com/proptest-rs/proptest",
+]

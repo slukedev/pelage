@@ -2,7 +2,7 @@
 name = "pelage-app"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.95"
+rust-version.workspace = true
 license = "MIT"
 description = "Reads NativeApp.toml and writes every platform's icons, Info.plist, manifests and resources"
 publish = false

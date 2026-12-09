@@ -2,15 +2,20 @@
 
 ## Supported versions
 
-Only the latest commit on `main` gets fixes, on every platform.
+| Version | Security fixes |
+|---|---|
+| `main` | Yes, on every platform |
+| Tagged releases | The newest one, through its next release; older ones get no backports |
+
+No release is tagged yet, so today only `main` is supported.
 
 ## Reporting a problem
 
-Report security problems privately through GitHub: on [slukedev/pelage](https://github.com/slukedev/pelage), open the Security tab and click Report a vulnerability.
+Report it privately through GitHub's private vulnerability reporting: open [the advisory form](https://github.com/slukedev/pelage/security/advisories/new), or the repository's Security tab and then Report a vulnerability.
 
-Please don't open a public issue for a security problem; give us a chance to fix it before it's public.
+Don't open a public issue, pull request or discussion for it before a fix is out.
 
-Include the steps to reproduce it, the OS and version (and on Linux the desktop and session type; on iOS the device or simulator; on Android the device or emulator and its API level), and the commit you built from.
+Include the steps to reproduce it, the OS and version (and on Linux the desktop and session type; on iOS the device or simulator; on Android the device or emulator and its API level), and the commit or release you built from.
 
 ## Response
 
@@ -30,5 +35,6 @@ What the framework does to keep an app built on it safe:
 - **JNI is checked on Android.** Kotlin holds each activity as a handle with a generation, never a pointer, so a stale or forged handle resolves to nothing. Every native method checks that it runs on the UI thread, and a Rust panic aborts instead of unwinding into ART. Rust and Kotlin share a protocol version, and a malformed frame batch is rejected before any of it applies.
 - **Secure fields stay out of keyboards and the clipboard.** On Android a secure field offers no copy or cut and asks for a keyboard that does not learn from it.
 - **The pasteboard is read only on paste.** Enabling Paste asks UIKit whether the pasteboard has text or images, which never shows iOS's paste prompt; its contents are read only when the app pastes. On Android the clipboard is read only when GPUI pastes.
-- **Dependencies are checked in CI.** `cargo deny` runs on every push and pull request: known advisories, yanked crates, a license allowlist and allowed sources (`deny.toml`).
-- **CI runs with least privilege.** Workflows get a read-only token, never persist checkout credentials, never run `pull_request_target`, and pin third-party actions to a commit. The Windows App SDK installer is used only if its Authenticode signature is valid and from Microsoft.
+- **Dependencies are checked in CI.** `cargo deny` runs on every push and pull request: known advisories, yanked crates, a license allowlist, one `gpui` version, and sources limited to crates.io, zed and the forks zed's pinned revision uses (`deny.toml`). `scripts/sources.sh` fails unless every git dependency is pinned to a full commit and every zed crate is at the one revision. Gradle verifies every artifact against a SHA-256 sum and its wrapper against Gradle's published checksums. One toolchain, `rust-toolchain.toml`, builds everything.
+- **CI runs with least privilege.** Every job gets a read-only token unless it states more, checkouts never persist credentials, no workflow runs on `pull_request_target`, and every action is pinned to the full commit its version tag points to. actionlint and zizmor check the workflows on every change. actionlint and the Windows App SDK downloads are checked against pinned SHA-256 sums, and the Windows App SDK installer is used only if its Authenticode signature is valid and from Microsoft.
+- **Releases carry provenance.** A release is drafted only from a version tag, after the full CI passes on it, with SHA-256 sums and a signed build provenance attestation for every file (`gh attestation verify <file> --repo slukedev/pelage`). Nothing is published to crates.io.

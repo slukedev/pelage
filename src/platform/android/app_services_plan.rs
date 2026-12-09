@@ -153,10 +153,7 @@ pub(crate) struct ContextDirs {
 /// `directories`: `getFilesDir`, `getCacheDir` and `getNoBackupFilesDir`.
 pub(crate) fn context_dirs(text: &str) -> Option<ContextDirs> {
     let [files, cache, no_backup] = fields(text)?;
-    let absolute = |path: &str| {
-        let path = Path::new(path);
-        path.is_absolute().then(|| path.to_path_buf())
-    };
+    let absolute = |path: &str| path.starts_with('/').then(|| Path::new(path).to_path_buf());
     Some(ContextDirs {
         files: absolute(files)?,
         cache: absolute(cache)?,
