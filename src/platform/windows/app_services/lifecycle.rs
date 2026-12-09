@@ -216,7 +216,7 @@ fn wide_string(bytes: &[u8]) -> String {
         .as_chunks::<2>()
         .0
         .iter()
-        .map(|&pair| u16::from_le_bytes(pair))
+        .map(|pair| u16::from_le_bytes(*pair))
         .collect();
     let end = units
         .iter()
