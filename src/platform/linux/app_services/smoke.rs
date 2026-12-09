@@ -20,7 +20,7 @@ use std::time::Duration;
 use ashpd::zbus::{self, MessageStream, message::Type, zvariant};
 use futures_util::StreamExt;
 
-use super::{awake, badge, bus, notify, reveal, secret};
+use super::{awake, badge, bus, notify, reveal, secret, tray};
 use crate::core::system::{Notification, NotificationId, SystemError};
 
 type Calls = Arc<Mutex<Vec<String>>>;
@@ -436,5 +436,94 @@ fn secure_storage() {
             assert!(!secret::delete(service, account).await.unwrap());
             assert!(secret::load(service, account).await.unwrap().is_none());
         }
+    });
+}
+
+#[test]
+#[ignore = "needs a session bus: run under dbus-run-session"]
+fn tray() {
+    use crate::core::system::{Tray, TrayEvent, TrayIcon, TrayMenuItem};
+
+    zbus::block_on(async {
+        let connection = bus::session().await.expect("a session bus");
+        let watcher = serve("org.kde.StatusNotifierWatcher", |message, calls| {
+            if member(message) == "RegisterStatusNotifierItem" {
+                let service: String = message.body().deserialize().unwrap();
+                calls.lock().unwrap().push(service);
+            }
+            Reply::Empty
+        });
+
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let shown = Tray::new(TrayIcon::png(png))
+            .tooltip("Smoke")
+            .menu([
+                TrayMenuItem::action("open", "Open_Smoke"),
+                TrayMenuItem::separator(),
+                TrayMenuItem::action("quit", "Quit"),
+            ])
+            .prepare()
+            .unwrap();
+        let (events, mut received) = futures_channel::mpsc::unbounded();
+        let name = tray::item_name(std::process::id(), 99);
+        tray::serve_and_register(&connection, &shown, events, &name)
+            .await
+            .expect("the item is served and registered");
+        assert_eq!(*watcher.lock().unwrap(), std::slice::from_ref(&name));
+
+        // What a host does: read the item, lay out its menu and click a row.
+        let host = zbus::Connection::session().await.unwrap();
+        let item = zbus::Proxy::new(
+            &host,
+            name.as_str(),
+            "/StatusNotifierItem",
+            "org.kde.StatusNotifierItem",
+        )
+        .await
+        .unwrap();
+        let pixmaps: Vec<(i32, i32, Vec<u8>)> = item.get_property("IconPixmap").await.unwrap();
+        assert_eq!(pixmaps, [(2, 2, [255, 255, 0, 0].repeat(4))]);
+        let tooltip: (String, Vec<(i32, i32, Vec<u8>)>, String, String) =
+            item.get_property("ToolTip").await.unwrap();
+        assert_eq!(tooltip.2, "Smoke");
+        let menu_path: zvariant::OwnedObjectPath = item.get_property("Menu").await.unwrap();
+        assert_eq!(menu_path.as_str(), "/MenuBar");
+
+        let menu = zbus::Proxy::new(&host, name.as_str(), "/MenuBar", "com.canonical.dbusmenu")
+            .await
+            .unwrap();
+        let (revision, layout): (u32, tray::Layout) = menu
+            .call("GetLayout", &(0i32, -1i32, Vec::<String>::new()))
+            .await
+            .unwrap();
+        assert_eq!(revision, 1);
+        assert_eq!(layout, tray::layout(shown.menu_items()));
+        let label: zvariant::OwnedValue = menu.call("GetProperty", &(1i32, "label")).await.unwrap();
+        assert_eq!(String::try_from(label).unwrap(), "Open__Smoke");
+
+        let () = menu
+            .call(
+                "Event",
+                &(3i32, "clicked", zvariant::Value::from(0i32), 0u32),
+            )
+            .await
+            .unwrap();
+        let () = item.call("Activate", &(0i32, 0i32)).await.unwrap();
+        assert_eq!(
+            received.next().await,
+            Some(TrayEvent::Action("quit".into()))
+        );
+        assert_eq!(received.next().await, Some(TrayEvent::Activated));
+
+        tray::withdraw(&connection, &name).await;
+        let names = zbus::fdo::DBusProxy::new(&host).await.unwrap();
+        let owned = names
+            .name_has_owner(name.as_str().try_into().unwrap())
+            .await
+            .unwrap();
+        assert!(!owned, "the name is released");
     });
 }

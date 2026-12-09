@@ -2,8 +2,9 @@
 
 `pelage::system` is one API for what an app needs from the system around it:
 notifications, the app badge, sharing, revealing a file, launch at login, keeping the display
-awake, asking for attention, secure storage, the app's folders, and who the app is and what it
-runs on. App code needs no `cfg`.
+awake, asking for attention, secure storage, the app's folders, who the app is and what it runs
+on, the clipboard, dropped and dragged files, a tray item, taskbar progress, and the power,
+network and thermal state. App code needs no `cfg`.
 
 ```rust
 use pelage::system::{self, Capability, Notification, Secret, SecureStore};
@@ -58,6 +59,12 @@ executable name. Configure a real id, or let the build helper set one, before sh
 | `keep_awake` | `IOPMAssertion` (display sleep) | `idleTimerDisabled` | `PowerSetRequest` (display and system) | Inhibit portal (`Idle`), else `org.freedesktop.ScreenSaver.Inhibit` | `FLAG_KEEP_SCREEN_ON` |
 | `request_attention` | `NSApp.requestUserAttention` | Does nothing | `FlashWindowEx` | X11 urgency hint | Does nothing |
 | `SecureStore` | Keychain | Keychain | Credential Manager | Secret Service; the Secret portal's keyring file in a sandbox | AES-GCM with an Android Keystore key |
+| Clipboard text and links | GPUI (`NSPasteboard`); a sensitive copy adds `org.nspasteboard.ConcealedType` | GPUI (`UIPasteboard`); a sensitive copy is local only | GPUI; a sensitive copy is kept out of clipboard history, cloud clipboard and monitors | GPUI (X11 selection or Wayland data device) | `ClipboardManager` through `AppServices`, `EXTRA_IS_SENSITIVE` when sensitive |
+| Clipboard images and files | PNG through GPUI; files as file URLs | PNG through GPUI; no files | PNG through GPUI; files as `CF_HDROP` | Unsupported | Unsupported |
+| `clipboard_change_count` | `NSPasteboard.changeCount` | `UIPasteboard.changeCount` | `GetClipboardSequenceNumber` | Unsupported | Unsupported |
+| `show_tray` | `NSStatusItem` with an `NSMenu` | Unsupported | `Shell_NotifyIconW` with a popup menu | `StatusNotifierItem` and `com.canonical.dbusmenu` | Unsupported |
+| `set_taskbar_progress` | A bar on the `NSDockTile` | Unsupported | `ITaskbarList3::SetProgressState` and `SetProgressValue` | `com.canonical.Unity.LauncherEntry` `progress` | Unsupported |
+| System state | `NSProcessInfo` low power and thermal notifications, `NWPathMonitor`, the power source notification | `NSProcessInfo` notifications, `NWPathMonitor` | `PowerManager` and `NetworkInformation` events | NetworkMonitor and PowerProfileMonitor portals, UPower `OnBattery` | Unsupported |
 
 `app_dirs()` gives four folders named by the app id, created on first use, owner-only on Unix.
 A folder that is a symbolic link or a file is an error, never followed.
@@ -85,6 +92,14 @@ A folder that is a symbolic link or a file is an error, never followed.
 | `SecureStore` service | Reverse DNS, like an app id |
 | Account | 1 to 256 bytes, no control characters |
 | Secret | At most 64 KiB; may be empty |
+| Clipboard text | Not empty, at most 16 MiB, no NUL |
+| Clipboard link | At most 8 KiB, one line, parses as a URL; the schemes `share` refuses are refused here too; the standard form is written |
+| Clipboard and dragged files | 1 to 1,024 absolute paths that exist; resolved off the UI thread |
+| Clipboard PNG | At most 64 MiB, a valid PNG header, at most 16,384 pixels a side |
+| Tray icon | A PNG of at most 1 MiB and 512 pixels a side |
+| Tray tooltip | One line, at most 128 bytes |
+| Tray menu | At most 64 items. Action ids `[A-Za-z0-9._-]`, 1 to 64 characters, unique; titles one line, 1 to 128 bytes. Leading, trailing and repeated separators are dropped |
+| Taskbar progress | A fraction, clamped to 0 to 1; NaN is refused |
 
 Shared links are parsed before any platform sees them, so a malformed link is `InvalidInput`
 everywhere, and the link shared is its standard form (`HTTPS://Example.COM` becomes
@@ -95,6 +110,79 @@ everywhere, and the link shared is its standard form (`HTTPS://Example.COM` beco
 Shared and revealed paths are resolved (symbolic links and `..`) off the UI thread before they
 reach the OS, and the resolved path is what is shared. A file can still change between then and
 when the receiving app reads it.
+
+## Clipboard, drag and drop
+
+```rust
+use pelage::system::{self, ClipboardContent, ClipboardOptions};
+
+// A one-time code: kept out of clipboard history and previews where the platform allows.
+system::write_clipboard(ClipboardContent::Text(code), ClipboardOptions::new().sensitive(true), cx)
+    .detach();
+let pasted = system::read_clipboard(cx); // Task<Result<Option<ClipboardContent>>>
+```
+
+- `read_clipboard` reads once, when called, and never in the background, so an iOS app shows
+  the paste prompt only for a paste the user asked for. What it finds is sorted off the UI
+  thread: files that still exist, else an image converted to PNG, else text, which is a `Url`
+  when it is exactly one `http`, `https` or `mailto` link.
+- `ClipboardContent`'s `Debug` prints the kind and size, never the contents, and nothing here
+  logs them.
+- `sensitive` is a hint. macOS adds the concealed type password managers use; iOS keeps the
+  copy off Universal Clipboard; Windows keeps it out of clipboard history, cloud clipboard and
+  clipboard monitors; Android 13 and later hide it in the copy confirmation. Linux has no such
+  flag, so a sensitive copy is plain text there.
+- `clipboard_change_count` is a number that moves on with every change, so an app can check for
+  a change cheaply (when its window gains focus, say) without reading the clipboard.
+- Dropped files arrive as GPUI's `ExternalPaths`; `dropped_files` resolves them off the UI
+  thread by the rules `share` uses, skipping ones that no longer exist.
+- `file_drag_payload` resolves paths for GPUI's `external_drag_payload`, to drag files out of a
+  view. GPUI starts that drag on macOS and on Wayland; elsewhere it does nothing.
+
+## Tray and taskbar
+
+```rust
+use pelage::system::{self, Tray, TrayEvent, TrayIcon, TrayMenuItem};
+
+let tray = Tray::new(TrayIcon::png(include_bytes!("tray.png").as_slice()).template(true))
+    .tooltip("Sync")
+    .menu([TrayMenuItem::action("open", "Open"), TrayMenuItem::separator(),
+           TrayMenuItem::action("quit", "Quit")]);
+let shown = system::show_tray(tray, cx, |event, cx| match event {
+    TrayEvent::Action(id) if id == "quit" => cx.quit(),
+    _ => {}
+});
+```
+
+- The tray item stays while the `TrayItem` the task answers lives; drop it to remove the item.
+  `TrayItem::update` changes the icon, tooltip and menu in place.
+- `TrayEvent::Activated` is a primary click (or the Enter key on Windows), and the menu shows on
+  a secondary click. On macOS a click shows the menu, as menu bar items do, so an item with a
+  menu never sends `Activated` there. Events reach the callback on the UI thread.
+- A template icon is drawn by macOS in the menu bar's colour; other platforms show it as is.
+- Linux shows the item when a `StatusNotifierWatcher` runs (KDE, and GNOME with the AppIndicator
+  extension), and registers again when one starts later. One tray item per app.
+- `set_taskbar_progress` takes `TaskbarProgress::Hidden`, `Indeterminate`, or `Normal`,
+  `Paused` or `Error` with a fraction. Only Windows draws the indeterminate, paused and error
+  styles; macOS and Linux show the fraction, and nothing for `Indeterminate`.
+
+## System state
+
+```rust
+let _watch = system::observe_system_state(cx, |state, cx| {
+    if state.power.low_power_mode == Some(true) { /* skip the background refresh */ }
+});
+```
+
+- `system_state(cx)` answers the last state seen; `observe_system_state` calls back on each
+  change. Both start watching the first time either is called, and nothing polls: each platform
+  reports changes as they happen.
+- Every field is optional or has an `Unknown` value: a platform that cannot tell leaves it so.
+  `Reachability::Limited` means a network is up but the internet may not be reachable through
+  it (a captive portal, or a path that needs a connection first).
+- `expensive` is a metered, cellular or roaming connection; `constrained` is Low Data Mode or
+  Windows' background data restriction.
+- The thermal state exists on macOS and iOS only.
 
 ## Permissions
 
@@ -149,6 +237,8 @@ the two states `notify` can post in.
 - One share sheet at a time; a second `share` while one is up answers `Unavailable`.
 - No file manager to reveal in and no login items; `request_attention` does nothing.
 - Without `configure`, `app_info()` reads the bundle as on macOS.
+- `read_clipboard` shows iOS's paste prompt unless the user pasted; call it only for a paste.
+  `on_battery` stays `None`: iOS has no public power source API.
 
 ### Windows
 
@@ -185,6 +275,13 @@ the two states `notify` can post in.
   falls out of those 256, posting it again shows a second notification and withdrawing it does
   nothing. Posts and withdrawals to a server run one at a time. The portal keeps the app's ids
   and has none of these limits.
+- The clipboard holds text only: GPUI writes nothing else on X11 or Wayland, and offers only
+  text on Wayland.
+- Taskbar progress is a `LauncherEntry` signal, like the badge; docks such as Plank and Dash to
+  Dock draw it.
+- The network state comes from the NetworkMonitor portal and the low power mode from the
+  PowerProfileMonitor portal, so both need `xdg-desktop-portal`; on battery comes from UPower on
+  the system bus.
 - The badge is a signal on the session bus. The dock decides whether to show it, and finds the
   app by its desktop entry, `<id>.desktop` (the Flatpak id in Flatpak).
 - `reveal_in_file_manager` asks the OpenURI portal only when the file manager answers with an
@@ -234,6 +331,8 @@ the two states `notify` can post in.
   `no_backup/`, so secrets are never backed up. A secret whose key is gone or permanently
   invalidated, or whose file no longer decrypts, is deleted and loads as `None`. Any other
   Keystore failure answers `Unavailable` and deletes nothing.
+- Clipboard text goes through `AppServices`, as GPUI's own write cannot mark it sensitive.
+  The system state, images and files on the clipboard, and change counts are not wired yet.
 - No badge (launchers draw one from notifications), no file manager to reveal in and no login
   items; `request_attention` does nothing.
 
@@ -245,5 +344,7 @@ More on Android in [android.md](android.md#system-services).
   On macOS, iOS, Windows and Android a click brings the app forward, starting it if it is not
   running; on Linux what a click does is up to the desktop. To act on a click, keep the state
   in the app and show it when the app becomes active.
+- No quick actions (dock menu, jump list, home screen shortcuts) yet, and no text dragged into
+  or out of a view: GPUI carries only files.
 - No call withdraws every notification at once, and none opens the system's notification
   settings. Withdraw by the ids `notify` answered.

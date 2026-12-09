@@ -4232,11 +4232,13 @@ dependencies = [
  "pelage-winui",
  "proptest",
  "raw-window-handle",
+ "serde",
  "unicode-segmentation",
  "url",
  "windows 0.62.2",
  "windows-collections 0.3.2",
  "x11rb",
+ "zbus 5.19.0",
  "zeroize",
 ]
 

@@ -15,6 +15,7 @@ pub(crate) mod focus;
 pub(crate) mod geometry;
 pub(crate) mod glyphs;
 pub(crate) mod held;
+pub(crate) mod integration_rules;
 pub(crate) mod palette;
 pub(crate) mod pathbar;
 

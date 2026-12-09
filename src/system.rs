@@ -1,6 +1,8 @@
 //! The system around the app: notifications, the app badge, sharing, the file manager, launch at
 //! login, keeping the display awake, asking for attention, secure storage, the app's folders,
-//! and who the app is and what it runs on. One set of calls on every platform.
+//! the clipboard and drag and drop, the status item and taskbar progress, the device's power,
+//! network and thermal state, and who the app is and what it runs on. One set of calls on every
+//! platform.
 //!
 //! Every input is checked before anything reaches the OS; a bad one is
 //! [`SystemError::InvalidInput`] on every platform. Calls that can block return a [`Task`] that
@@ -26,6 +28,12 @@
 //!   Android 13 and later; no badge; an `ACTION_SEND` chooser with files through a
 //!   `FileProvider`; `FLAG_KEEP_SCREEN_ON`; Android Keystore AES-GCM. No file manager to reveal
 //!   in, no login items, and asking for attention does nothing.
+//!
+//! The clipboard goes through GPUI's, with what GPUI leaves out added per platform: secrets kept
+//! out of history and sync, files, and a change count. The status item is an `NSStatusItem` on
+//! macOS, a notification area icon on Windows and a StatusNotifierItem on Linux; progress shows
+//! on the Dock tile, the taskbar button or the Unity launcher entry. The system state comes from
+//! each platform's own change notifications, never from polling.
 //!
 //! `docs/system.md` in the repository has each platform's caveats.
 //!
@@ -55,6 +63,24 @@ use crate::core::system::{
     AppInfoStore, RevealRequest, ShareRequest, clamp_badge, create_app_dirs, validate_account,
     validate_awake_reason, validate_secret, validate_service,
 };
+pub use crate::core::system::{
+    ClipboardContent, ClipboardOptions, NetworkState, PowerState, Reachability, SystemState,
+    TaskbarProgress, ThermalState, Tray, TrayEvent, TrayIcon, TrayMenuItem,
+};
+pub use clipboard::{
+    clipboard_change_count, dropped_files, file_drag_payload, read_clipboard, write_clipboard,
+};
+pub use state::{observe_system_state, system_state};
+pub use tray::{TrayItem, set_taskbar_progress, show_tray};
+
+mod clipboard;
+mod state;
+mod tray;
+
+#[cfg_attr(target_os = "android", allow(unused_imports))]
+pub(crate) use clipboard::write_with_gpui;
+pub(crate) use state::{StateUpdates, StateWatch};
+pub(crate) use tray::{PlatformTray, TrayEvents};
 
 #[cfg(target_os = "android")]
 use crate::platform::android::app_services as imp;
