@@ -8,7 +8,6 @@ use gpui::{
     App, AppContext, AsyncApp, Bounds, Context, KeyBinding, Keystroke, Render, Window,
     WindowBounds, WindowHandle, div, point, prelude::*, px, rgb, size,
 };
-use native_gpui::{MenuCommand, MenuSection, add_menu, extend_menu, install_menus, window_options};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, Sel};
 use objc2::{MainThreadOnly, sel};
@@ -16,6 +15,7 @@ use objc2_app_kit::{
     NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSView, NSWindow,
 };
 use objc2_foundation::{MainThreadMarker, NSPoint, NSProcessInfo, NSString};
+use pelage::{MenuCommand, MenuSection, add_menu, extend_menu, install_menus, window_options};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 const APP: &str = "{}";

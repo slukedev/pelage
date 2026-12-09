@@ -1,4 +1,4 @@
-# NativeGPUI
+# Pelage
 
 Native controls, chrome and menus for GPUI apps on macOS, iOS, Windows, Linux and Android, from one codebase.
 
@@ -45,7 +45,7 @@ Use the GPUI revision the framework builds against, and take the patched platfor
 
 ```toml
 [dependencies]
-native-gpui = { git = "https://github.com/slukedev/NativeGPUI" }
+pelage = { git = "https://github.com/slukedev/pelage" }
 gpui = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232" }
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232", features = ["font-kit"] }
 
@@ -54,9 +54,9 @@ gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "90d85140
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "90d8514059561f0e44af0a32e84e1c329cef3232", features = ["font-kit", "x11", "wayland"] }
 
 [patch."https://github.com/zed-industries/zed"]
-gpui_macos = { git = "https://github.com/slukedev/NativeGPUI" }
-gpui_windows = { git = "https://github.com/slukedev/NativeGPUI" }
-gpui_platform = { git = "https://github.com/slukedev/NativeGPUI" }
+gpui_macos = { git = "https://github.com/slukedev/pelage" }
+gpui_windows = { git = "https://github.com/slukedev/pelage" }
+gpui_platform = { git = "https://github.com/slukedev/pelage" }
 ```
 
 The patched `gpui_platform` adds the iOS and Android branches zed's lacks; it changes nothing on the other platforms.
@@ -99,7 +99,7 @@ fn launch(cx: &mut App) {
     cx.activate(true);
 }
 
-native_gpui::android_main!(launch);
+pelage::android_main!(launch);
 
 fn main() {
     gpui_platform::application().run(launch);
@@ -119,7 +119,7 @@ A settings page: a switch row, and a button row that asks before it acts and con
 
 ```rust
 use gpui::{App, Context, Render, Window, prelude::*};
-use native_gpui::{
+use pelage::{
     Alert, AlertRole, Toast, form_button_row, form_row, form_section, install_menus, native_form,
     native_root, present_alert, show_toast, window_options,
 };
@@ -179,11 +179,11 @@ fn main() {
 App services: set the app's identity at launch, ask before notifying, and keep a token in the system's secure store.
 
 ```rust
-use native_gpui::system::{self, Notification, NotificationPermission, Secret, SecureStore};
+use pelage::system::{self, Notification, NotificationPermission, Secret, SecureStore};
 
 fn launch(cx: &mut App) {
     // Before any other system call: the id names the app's folders and its secure store.
-    system::configure(native_gpui::app_info!()).expect("a valid app id");
+    system::configure(pelage::app_info!()).expect("a valid app id");
     // ...open the window
 }
 
@@ -227,8 +227,8 @@ Run the gallery with `cargo run --release --example gallery` (on iOS, `scripts/i
 - **Menus:** the menu bar on macOS, hardware keyboard commands on iOS, a title-area menu bar on Windows, a primary menu on Linux, and context menus everywhere, all from one menu model.
 - **Theme and motion:** live light and dark, accent, high contrast and reduced motion from the OS, and dynamic colour from the wallpaper on Android; springs and curves with macOS, Fluent, Adwaita and Material 3 Expressive presets, timed by the display's refresh rate.
 - **Haptics:** `haptic` plays iPhone's and Android's feedback; a no-op elsewhere.
-- **App services:** notifications, the app badge, sharing, reveal in the file manager, launch at login, keeping the display awake, requesting attention and secure storage, plus the app's folders and identity, in `native_gpui::system`. `supports` says what a platform cannot do. What each platform uses: [docs/system.md](docs/system.md).
-- **Packaging:** one `NativeApp.toml` describes the app, and `native-gpui-app` writes every platform's icons, Info.plist, manifests and resources from it, from `build.rs` or the command line. See [docs/app.md](docs/app.md).
+- **App services:** notifications, the app badge, sharing, reveal in the file manager, launch at login, keeping the display awake, requesting attention and secure storage, plus the app's folders and identity, in `pelage::system`. `supports` says what a platform cannot do. What each platform uses: [docs/system.md](docs/system.md).
+- **Packaging:** one `NativeApp.toml` describes the app, and `pelage-app` writes every platform's icons, Info.plist, manifests and resources from it, from `build.rs` or the command line. See [docs/app.md](docs/app.md).
 - **Platform extras (macOS only):** liquid glass and materials, Quick Look, Services, AirDrop and share sheets, window tabs.
 
 Platform-only options compile everywhere and are ignored where they do not apply, so app code needs no `cfg`.

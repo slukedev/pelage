@@ -1,5 +1,5 @@
-//! `native_gpui::system` on Android, through the Kotlin library's `AppServices`
-//! (`dev.sluke.nativegpui.services`), which `NativeGpuiActivity` attaches in `onCreate`.
+//! `pelage::system` on Android, through the Kotlin library's `AppServices`
+//! (`dev.sluke.pelage.services`), which `PelageActivity` attaches in `onCreate`.
 //!
 //! Rust calls its static `@Keep` methods by name. The class is loaded once through the main
 //! thread's context class loader, so the lookup works from GPUI's background threads too, which
@@ -390,7 +390,7 @@ fn wipe(env: &Env<'_>, array: &JByteArray<'_>) {
 }
 
 /// The binary name of the Kotlin object Rust calls.
-const SERVICES: &jni::strings::JNIStr = jni_str!("dev.sluke.nativegpui.services.AppServices");
+const SERVICES: &jni::strings::JNIStr = jni_str!("dev.sluke.pelage.services.AppServices");
 
 static SERVICES_CLASS: OnceLock<Global<JClass<'static>>> = OnceLock::new();
 
@@ -461,9 +461,9 @@ fn call<T>(
             Ok(class) => class,
             Err(failure) => {
                 clear_exception(env);
-                log::error!("{what}: the nativegpui library's AppServices: {failure}");
+                log::error!("{what}: the pelage library's AppServices: {failure}");
                 return Ok(Err(SystemError::Unavailable(
-                    "the nativegpui library's AppServices class".into(),
+                    "the pelage library's AppServices class".into(),
                 )));
             }
         };

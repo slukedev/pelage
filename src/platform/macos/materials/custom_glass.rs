@@ -488,7 +488,7 @@ fn build_filter(recipe: &GlassRecipe) -> Option<Retained<AnyObject>> {
 }
 
 static PRIVATE_API: LazyLock<bool> =
-    LazyLock::new(|| std::env::var_os("NATIVE_GPUI_NO_PRIVATE_GLASS").is_none());
+    LazyLock::new(|| std::env::var_os("PELAGE_NO_PRIVATE_GLASS").is_none());
 
 fn private_class(name: &CStr) -> Option<&'static AnyClass> {
     PRIVATE_API.then(|| AnyClass::get(name)).flatten()

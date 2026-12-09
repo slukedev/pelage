@@ -495,7 +495,7 @@ mod tests {
 
     #[test]
     fn fallback_ids_are_lowercase_and_dashed() {
-        assert_eq!(fallback_app_id("native-gpui"), "app.native-gpui");
+        assert_eq!(fallback_app_id("pelage"), "app.pelage");
         assert_eq!(fallback_app_id("My_Tool 2"), "app.my-tool-2");
         assert_eq!(fallback_app_id("__weird__"), "app.weird");
         assert_eq!(fallback_app_id("日本"), "app.app");

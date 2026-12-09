@@ -9,9 +9,9 @@ use gpui::{
     App, Bounds, Context, Hsla, Render, ScrollHandle, SharedString, UniformListScrollHandle,
     Window, WindowBounds, actions, div, prelude::*, px, size, uniform_list,
 };
-use native_gpui::sidebar::{NativeSidebar, SidebarOptions, sidebar_group, sidebar_item};
-use native_gpui::tokens::{SystemColor, system_color};
-use native_gpui::{
+use pelage::sidebar::{NativeSidebar, SidebarOptions, sidebar_group, sidebar_item};
+use pelage::tokens::{SystemColor, system_color};
+use pelage::{
     CheckState, DateElements, MenuCommand, MenuEntry, MenuSection, TrackingMode, add_menu,
     extend_menu, install_menus, native_button, native_checkbox, native_color_well,
     native_combo_box, native_context_menu, native_date_picker, native_label, native_level,
@@ -238,7 +238,7 @@ impl Showcase {
                             .indeterminate(true)
                             .width(px(160.)),
                     )
-                    .child(native_spinner("spin").control_size(native_gpui::ControlSize::Small))
+                    .child(native_spinner("spin").control_size(pelage::ControlSize::Small))
                     .child(native_level("lv", 3.).width(px(100.))),
             )
             .child(div().h(px(1.)).my(px(8.)).child(native_rule("rule")))

@@ -395,7 +395,7 @@ impl Platform for IosPlatform {
         *self.0.memory_warning.borrow_mut() = Some(callback);
     }
 
-    /// Menus become `UIKeyCommand`s in the NativeGPUI realizer; GPUI's menu model is unused here.
+    /// Menus become `UIKeyCommand`s in the Pelage realizer; GPUI's menu model is unused here.
     fn set_menus(&self, _menus: Vec<Menu>, _keymap: &Keymap) {}
 
     /// There is no dock on iOS.

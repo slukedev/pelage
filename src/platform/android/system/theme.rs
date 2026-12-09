@@ -386,7 +386,7 @@ mod tests {
     fn kotlin_writes_this_version_and_header() {
         let source = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/android/nativegpui/src/main/kotlin/dev/sluke/nativegpui/theme/ThemeWriter.kt"
+            "/android/pelage/src/main/kotlin/dev/sluke/pelage/theme/ThemeWriter.kt"
         ));
         let has = |line: String| source.lines().any(|l| l.trim() == line);
         assert!(has(format!("const val VERSION = {THEME_VERSION}")));
@@ -398,7 +398,7 @@ mod tests {
     fn kotlin_writes_the_roles_in_this_order() {
         let source = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/android/nativegpui/src/main/kotlin/dev/sluke/nativegpui/theme/ThemeWriter.kt"
+            "/android/pelage/src/main/kotlin/dev/sluke/pelage/theme/ThemeWriter.kt"
         ));
         let written: Vec<&str> = source
             .lines()

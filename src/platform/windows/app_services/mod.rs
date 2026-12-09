@@ -1,4 +1,4 @@
-//! `native_gpui::system` on Windows: Windows App SDK notifications, a taskbar overlay badge,
+//! `pelage::system` on Windows: Windows App SDK notifications, a taskbar overlay badge,
 //! `DataTransferManager` sharing, the shell's folder view, the `Run` key or a package's
 //! `StartupTask`, power requests, `FlashWindowEx` and Credential Manager. The pure decisions are
 //! in `app_services_rules`.

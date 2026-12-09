@@ -43,8 +43,8 @@ source "$here/env.sh"
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 adb=(adb -s "$serial")
-package="${ANDROID_APP_ID_PREFIX:-dev.sluke.nativegpui}.$example"
-activity="$package/dev.sluke.nativegpui.NativeGpuiActivity"
+package="${ANDROID_APP_ID_PREFIX:-dev.sluke.pelage}.$example"
+activity="$package/dev.sluke.pelage.PelageActivity"
 log="$out/android-$name.log"
 idle="$out/android-$name-idle.txt"
 
@@ -66,7 +66,7 @@ finish() {
       printf 'smoke: stopped at %s\n' "$stopped_at" >&2
     fi
     printf 'smoke: failed; the last lines from the app and the runtime:\n' >&2
-    grep -E "gpui|nativegpui|AndroidRuntime|DEBUG|libc|linker|$package" "$log" | tail -n 80 >&2 || true
+    grep -E "gpui|pelage|AndroidRuntime|DEBUG|libc|linker|$package" "$log" | tail -n 80 >&2 || true
     # An ANR's stacks, readable on the emulator's debuggable image once adbd runs as root.
     if grep -qF "ANR in $package" "$log"; then
       "${adb[@]}" root >/dev/null 2>&1 && "${adb[@]}" wait-for-device
@@ -310,7 +310,7 @@ sys.exit(1)' "$dump" "$1"
 }
 
 # The library's touch routing lines, for diagnosing a stream that went the wrong way.
-"${adb[@]}" shell setprop log.tag.nativegpui DEBUG >/dev/null 2>&1 || true
+"${adb[@]}" shell setprop log.tag.pelage DEBUG >/dev/null 2>&1 || true
 launch
 pid=$("${adb[@]}" shell pidof "$package" | tr -d '\r' || true)
 [[ $pid =~ ^[0-9]+$ ]] || { printf 'smoke: %s is not running after launch\n' "$package" >&2; exit 1; }

@@ -132,7 +132,7 @@ impl Rows for NSMenu {
 }
 
 #[derive(Clone, PartialEq, Action)]
-#[action(namespace = native_gpui, no_register)]
+#[action(namespace = pelage, no_register)]
 struct Unhandled;
 
 /// gpui answers edit rows through a tag table only `App::set_menus` fills, and deadlocks on a miss.

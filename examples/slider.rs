@@ -1,7 +1,7 @@
 use gpui::{
     App, Bounds, Context, Render, Window, WindowBounds, div, point, prelude::*, px, rgb, size,
 };
-use native_gpui::{native_root, native_slider, window_options};
+use pelage::{native_root, native_slider, window_options};
 
 const TRACK: f32 = 300.;
 const VTRACK: f32 = 180.;

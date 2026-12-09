@@ -216,7 +216,7 @@ mod tests {
     #[test]
     fn kotlin_draws_every_mapped_glyph() {
         let kotlin = include_str!(
-            "../../../../android/nativegpui/src/main/kotlin/dev/sluke/nativegpui/controls/Symbols.kt"
+            "../../../../android/pelage/src/main/kotlin/dev/sluke/pelage/controls/Symbols.kt"
         );
         for name in TABLE
             .iter()

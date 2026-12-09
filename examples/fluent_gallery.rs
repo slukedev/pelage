@@ -9,9 +9,9 @@ use gpui::{
     App, Bounds, Context, Hsla, Render, SharedString, Window, WindowBounds, actions, div, point,
     prelude::*, px, rgb, size,
 };
-use native_gpui::dialogs;
-use native_gpui::sidebar::{NativeSidebar, SidebarMetrics, SidebarOptions};
-use native_gpui::{
+use pelage::dialogs;
+use pelage::sidebar::{NativeSidebar, SidebarMetrics, SidebarOptions};
+use pelage::{
     Alert, AlertRole, AlertStyle, CheckState, ControlSize, DateElements, LevelStyle, MenuCommand,
     MenuEntry, MenuSection, Theme, Toast, add_menu, extend_menu, form_button_row, form_row,
     form_section, install_menus, native_button, native_checkbox, native_color_well,
@@ -427,7 +427,7 @@ impl Render for Gallery {
             .try_global::<SidebarMetrics>()
             .copied()
             .unwrap_or_default();
-        let dark = Theme::global(cx).appearance == native_gpui::core::theme::Appearance::Dark;
+        let dark = Theme::global(cx).appearance == pelage::core::theme::Appearance::Dark;
         let _ = window;
         native_root(
             div()
@@ -464,7 +464,7 @@ impl Render for AboutView {
                 .items_center()
                 .justify_center()
                 .gap_4()
-                .child(native_label("about", "Native GPUI Gallery"))
+                .child(native_label("about", "Pelage Gallery"))
                 .child(
                     native_button("ok", "OK")
                         .default_button(true)

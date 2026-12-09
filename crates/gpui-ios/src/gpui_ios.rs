@@ -4,7 +4,7 @@
 //! [`IosPlatform`] runs `UIApplicationMain` with a UIScene lifecycle: GPUI's launch callback runs
 //! when the first scene connects, and each GPUI window is a full-screen `GPUIView` (a UIView
 //! backed by a `CAMetalLayer`) in that scene. Rendering, text and task dispatch come from
-//! `gpui_apple`. See the crate README for the hooks the NativeGPUI realizer uses.
+//! `gpui_apple`. See the crate README for the hooks the Pelage realizer uses.
 
 mod accessibility;
 mod display;

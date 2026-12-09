@@ -29,14 +29,14 @@ pub use crate::core::value::{
 pub use controls::*;
 
 /// Makes this library an Android app's entry point: writes the `JNI_OnLoad` that
-/// `NativeGpuiActivity` reaches when it loads the library, which runs `launch` once the
+/// `PelageActivity` reaches when it loads the library, which runs `launch` once the
 /// activity's surface exists. Elsewhere it expands to nothing, so the same file keeps its `main`
 /// for desktop:
 ///
 /// ```ignore
 /// fn launch(cx: &mut gpui::App) { /* open windows */ }
 ///
-/// native_gpui::android_main!(launch);
+/// pelage::android_main!(launch);
 ///
 /// fn main() {
 ///     gpui_platform::application().run(launch);
@@ -55,11 +55,11 @@ macro_rules! android_main {
             _reserved: *mut ::core::ffi::c_void,
         ) -> i32 {
             // Named apart from any app function: `$launch` must not resolve to this one.
-            fn __native_gpui_launch(cx: &mut $crate::__gpui::App) {
+            fn __pelage_launch(cx: &mut $crate::__gpui::App) {
                 $crate::__android::launch(cx, $launch);
             }
             // SAFETY: Android calls JNI_OnLoad once per load with the process's JavaVM.
-            unsafe { $crate::__android::on_load(vm.cast(), __native_gpui_launch) }
+            unsafe { $crate::__android::on_load(vm.cast(), __pelage_launch) }
         }
 
         #[cfg(not(target_os = "android"))]

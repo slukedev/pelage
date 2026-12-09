@@ -69,10 +69,7 @@ fn set_attribute<T>(hwnd: HWND, attribute: DWMWINDOWATTRIBUTE, value: &T) {
     };
     // Windows 10 knows neither attribute; the window keeps its defaults there.
     if let Err(error) = result {
-        log::debug!(
-            "native-gpui: DwmSetWindowAttribute({}): {error}",
-            attribute.0
-        );
+        log::debug!("pelage: DwmSetWindowAttribute({}): {error}", attribute.0);
     }
 }
 
@@ -135,7 +132,7 @@ pub(crate) fn on_destroy(hwnd: isize, teardown: impl FnOnce() + 'static) {
         )
     };
     if previous == 0 {
-        log::warn!("native-gpui: cannot watch the window for its teardown; islands close late");
+        log::warn!("pelage: cannot watch the window for its teardown; islands close late");
         return;
     }
     HOOKED.with_borrow_mut(|hooked| {

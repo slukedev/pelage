@@ -281,7 +281,7 @@ pub(super) fn reveal(request: RevealRequest, cx: &App) -> Task<Result<(), System
         wide.push(0);
         let (done, answer) = oneshot::channel();
         std::thread::Builder::new()
-            .name("native-gpui reveal".to_owned())
+            .name("pelage reveal".to_owned())
             .spawn(move || {
                 let _ = done.send(open_and_select(&wide));
             })

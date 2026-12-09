@@ -22,9 +22,9 @@ Take `gpui_platform` from this repository as well as the vendored platform crate
 
 ```toml
 [patch."https://github.com/zed-industries/zed"]
-gpui_macos = { git = "https://github.com/slukedev/NativeGPUI" }
-gpui_windows = { git = "https://github.com/slukedev/NativeGPUI" }
-gpui_platform = { git = "https://github.com/slukedev/NativeGPUI" }
+gpui_macos = { git = "https://github.com/slukedev/pelage" }
+gpui_windows = { git = "https://github.com/slukedev/pelage" }
+gpui_platform = { git = "https://github.com/slukedev/pelage" }
 ```
 
 `gpui_platform`'s `font-kit` feature turns on CoreText text for iOS too. Nothing else changes in
@@ -41,7 +41,7 @@ scripts/ios/bundle.sh gallery --release
 scripts/ios/bundle.sh gallery --binary path/to/exe   # bundle an executable built elsewhere
 ```
 
-It prints the bundle's path. The bundle ID is `dev.sluke.nativegpui.<example>`;
+It prints the bundle's path. The bundle ID is `dev.sluke.pelage.<example>`;
 `IOS_BUNDLE_ID_PREFIX` replaces the prefix. The Info.plist keys an app of your own needs, and why:
 
 | Key | Value | Why |
@@ -82,16 +82,16 @@ A device needs your own team's signature. Pass three things, all from your accou
   `security find-identity -v -p codesigning` lists it.
 - `IOS_PROVISIONING_PROFILE`: the path to a development profile from that team that includes the
   device and covers the bundle ID (an explicit ID or a wildcard).
-- `IOS_BUNDLE_ID_PREFIX`: a prefix your team owns, such as `com.example.nativegpui`. The default
+- `IOS_BUNDLE_ID_PREFIX`: a prefix your team owns, such as `com.example.pelage`. The default
   prefix belongs to another team.
 
 ```sh
 IOS_SIGN_IDENTITY="Apple Development: Your Name (ABCDE12345)" \
-IOS_PROVISIONING_PROFILE=~/Downloads/NativeGPUI.mobileprovision \
-IOS_BUNDLE_ID_PREFIX=com.example.nativegpui \
+IOS_PROVISIONING_PROFILE=~/Downloads/Pelage.mobileprovision \
+IOS_BUNDLE_ID_PREFIX=com.example.pelage \
   scripts/ios/bundle.sh gallery --device --release
 xcrun devicectl device install app --device <device> <printed .app path>
-xcrun devicectl device process launch --device <device> com.example.nativegpui.gallery
+xcrun devicectl device process launch --device <device> com.example.pelage.gallery
 ```
 
 `bundle.sh` embeds the profile, signs with the entitlements in it and stops if the profile does
@@ -159,7 +159,7 @@ writes them to a file of their own in the app's `tmp`, exports a copy where the 
 the answer:
 
 ```rust
-let task = native_gpui::dialogs::save_file_with(
+let task = pelage::dialogs::save_file_with(
     window,
     cx,
     SaveOptions::new().name("Notes.txt"),
@@ -175,7 +175,7 @@ answers its path, whose security scope stays open for the app to write. Prefer `
 
 ## App services
 
-`native_gpui::system` uses `UNUserNotificationCenter` for notifications and the badge,
+`pelage::system` uses `UNUserNotificationCenter` for notifications and the badge,
 `UIActivityViewController` for sharing, `idleTimerDisabled` to keep the screen on and the
 Keychain for `SecureStore`. `notify` answers `Denied` until the user has allowed notifications,
 so call `request_notification_permission` first; the badge also needs the user's badge setting.

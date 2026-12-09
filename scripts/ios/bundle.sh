@@ -8,7 +8,7 @@
 #   certificate (`security find-identity -v -p codesigning` lists them) and
 #   $IOS_PROVISIONING_PROFILE is a development profile for that team covering the bundle ID. The
 #   profile is embedded and its entitlements are signed in.
-# The bundle ID is $IOS_BUNDLE_ID_PREFIX.<example>, the prefix dev.sluke.nativegpui by default;
+# The bundle ID is $IOS_BUNDLE_ID_PREFIX.<example>, the prefix dev.sluke.pelage by default;
 #   a device build for another team needs a prefix of that team's.
 # --binary bundles an executable built elsewhere instead of running cargo.
 # Uses $CARGO_TARGET_DIR when set. Runs offline: nothing here touches the network.
@@ -61,7 +61,7 @@ fi
 [[ -f $binary ]] || { printf 'bundle: no executable at %s\n' "$binary" >&2; exit 1; }
 
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml" | head -n 1)
-prefix=${IOS_BUNDLE_ID_PREFIX:-dev.sluke.nativegpui}
+prefix=${IOS_BUNDLE_ID_PREFIX:-dev.sluke.pelage}
 [[ $prefix =~ ^[A-Za-z0-9.-]+$ ]] || { printf 'bundle: bad bundle ID prefix %s\n' "$prefix" >&2; exit 2; }
 bundle_id="$prefix.${example//_/-}"
 app="$out_dir/$example.app"

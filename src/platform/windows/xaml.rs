@@ -19,7 +19,7 @@ pub(crate) fn report(site: &'static str, result: Result<()>) {
             static SEEN: RefCell<HashSet<&'static str>> = RefCell::new(HashSet::new());
         }
         if SEEN.with_borrow_mut(|seen| seen.insert(site)) {
-            log::warn!("native-gpui: {site}: {error}");
+            log::warn!("pelage: {site}: {error}");
         }
     }
 }
@@ -28,7 +28,7 @@ pub(crate) fn report(site: &'static str, result: Result<()>) {
 /// the event dropped instead.
 pub(crate) fn contain<R: Default>(site: &'static str, run: impl FnOnce() -> R) -> R {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|_| {
-        log::error!("native-gpui: {site} panicked; the event was dropped");
+        log::error!("pelage: {site} panicked; the event was dropped");
         R::default()
     })
 }

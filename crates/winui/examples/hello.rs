@@ -115,13 +115,13 @@ mod app {
                 lpfnWndProc: Some(wndproc),
                 hInstance: instance.into(),
                 hCursor: LoadCursorW(None, IDC_ARROW)?,
-                lpszClassName: w!("NativeGpuiWinUiHello"),
+                lpszClassName: w!("PelageWinUiHello"),
                 ..Default::default()
             };
             RegisterClassW(&class);
             CreateWindowExW(
                 Default::default(),
-                w!("NativeGpuiWinUiHello"),
+                w!("PelageWinUiHello"),
                 w!("WinUI island"),
                 WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                 CW_USEDEFAULT,

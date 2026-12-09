@@ -39,9 +39,7 @@ pub(crate) fn ensure(cx: &mut App) -> bool {
             Some(ManuallyDrop::new(winui))
         }
         Err(error) => {
-            log::error!(
-                "native-gpui: WinUI controls are unavailable and render as nothing. {error}"
-            );
+            log::error!("pelage: WinUI controls are unavailable and render as nothing. {error}");
             None
         }
     };

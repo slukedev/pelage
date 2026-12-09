@@ -4,7 +4,7 @@
 //! decorations. File menu rows Open (Ctrl+O) and Save (Ctrl+S) are added after `install_menus`.
 
 use gpui::{App, Bounds, Context, Render, Window, WindowBounds, div, point, prelude::*, px, size};
-use native_gpui::{
+use pelage::{
     CheckState, MenuCommand, MenuSection, extend_menu, install_menus, native_button,
     native_checkbox, native_root, native_slider, native_stepper, native_switch, native_text_field,
     tokens,

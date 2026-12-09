@@ -9,7 +9,7 @@ use objc2_app_kit::{NSScreen, NSView, NSWindow};
 use objc2_foundation::MainThreadMarker;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use native_gpui::{
+use pelage::{
     GlassInteractionState, GlassSubvariant, GlassVariant, glass, native_root, window_options,
 };
 

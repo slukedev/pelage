@@ -7,17 +7,17 @@ use gpui::{
     App, Bounds, Context, Div, MouseButton, MouseDownEvent, Render, SharedString, Window,
     WindowBounds, WindowOptions, div, point, prelude::*, px, rgb, rgba, size,
 };
-use native_gpui::sidebar::{
-    NativeSidebar, PaneAlign, SidebarDiff, SidebarItem, SidebarMetrics, SidebarOptions,
-    sidebar_group, sidebar_item,
-};
-use native_gpui::{Layer, NativeHost, native_root, window_options};
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
 use objc2_app_kit::{
     NSBackingStoreType, NSColor, NSView, NSWindow, NSWindowOrderingMode, NSWindowStyleMask,
 };
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize};
+use pelage::sidebar::{
+    NativeSidebar, PaneAlign, SidebarDiff, SidebarItem, SidebarMetrics, SidebarOptions,
+    sidebar_group, sidebar_item,
+};
+use pelage::{Layer, NativeHost, native_root, window_options};
 
 type Rect = (f32, f32, f32, f32);
 

@@ -5,11 +5,9 @@ use gpui::{
     App, AppContext, Context, IntoElement, ParentElement, Render, SharedString, Styled, Window,
     WindowOptions, div,
 };
-use native_gpui::core::sidebar::SidebarMetrics;
-use native_gpui::tokens::{SystemColor, system_color};
-use native_gpui::{
-    form_button_row, form_row, form_section, native_form, native_root, native_switch,
-};
+use pelage::core::sidebar::SidebarMetrics;
+use pelage::tokens::{SystemColor, system_color};
+use pelage::{form_button_row, form_row, form_section, native_form, native_root, native_switch};
 
 use super::steps;
 

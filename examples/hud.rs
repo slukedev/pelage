@@ -6,8 +6,8 @@ use std::time::Duration;
 use gpui::{
     App, Bounds, Context, Render, Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
 };
-use native_gpui::tokens::{self, SystemColor, system_color, window_background};
-use native_gpui::{
+use pelage::tokens::{self, SystemColor, system_color, window_background};
+use pelage::{
     Toast, form_button_row, form_row, form_section, native_form, native_root, show_toast,
     window_options,
 };

@@ -8,11 +8,11 @@ use std::time::Duration;
 use gpui::{
     App, AsyncApp, Bounds, Context, Render, Window, WindowBounds, div, point, prelude::*, px, size,
 };
-use native_gpui::{Layer, NativeHost, native_root, window_options};
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSSwitch, NSView};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
+use pelage::{Layer, NativeHost, native_root, window_options};
 
 const FIRST: u64 = 101;
 const MIDDLE: u64 = 102;

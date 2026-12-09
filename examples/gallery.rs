@@ -14,13 +14,13 @@ use gpui::{
     Rgba, ScrollHandle, SharedString, Task, UniformListScrollHandle, Window, WindowBounds,
     WindowHandle, WindowOptions, actions, div, prelude::*, px, relative, size, uniform_list,
 };
-use native_gpui::dialogs::{self, DialogError, OpenOptions, SaveOptions};
-use native_gpui::sidebar::{
+use pelage::dialogs::{self, DialogError, OpenOptions, SaveOptions};
+use pelage::sidebar::{
     NativeSidebar, SidebarItem, SidebarMetrics, SidebarOptions, SidebarRowSize, sidebar_group,
     sidebar_item,
 };
-use native_gpui::tokens::{Appearance, SystemColor, accent, system_color, window_background};
-use native_gpui::{
+use pelage::tokens::{Appearance, SystemColor, accent, system_color, window_background};
+use pelage::{
     Alert, AlertRole, Animation, ControlSize, DateElements, Debounce, Easing, FormRow, FormSection,
     LabelAlign, Latest, LevelStyle, MenuCommand, MenuEntry, MenuOrigin, MenuSection, Motion,
     NativeScroll, Spring, Theme, Toast, TrackingMode, animate, extend_menu, form_button_row,
@@ -363,7 +363,7 @@ impl Gallery {
             list: UniformListScrollHandle::new(),
             opened: Vec::new(),
             saved_to: None,
-            url: "https://github.com/slukedev/NativeGPUI".into(),
+            url: "https://github.com/slukedev/pelage".into(),
             url_refused: false,
             drafts: 1,
             lanes,
@@ -1895,7 +1895,7 @@ fn main() {
 }
 
 // On Android the activity's library calls `launch`; logging goes to logcat there.
-native_gpui::android_main!(launch);
+pelage::android_main!(launch);
 
 fn launch(cx: &mut App) {
     let page = std::env::var("NG_GALLERY_PAGE")
@@ -2043,12 +2043,8 @@ impl Render for AboutView {
                         .child(
                             native_button("about-web", "Website").on_click(|_, window, cx| {
                                 note("open website");
-                                dialogs::open_url(
-                                    window,
-                                    cx,
-                                    "https://github.com/slukedev/NativeGPUI",
-                                )
-                                .detach();
+                                dialogs::open_url(window, cx, "https://github.com/slukedev/pelage")
+                                    .detach();
                             }),
                         ),
                 ),

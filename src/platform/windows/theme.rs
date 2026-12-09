@@ -36,7 +36,7 @@ pub(crate) fn watch(cx: &mut App) {
     let settings = match UISettings::new() {
         Ok(settings) => settings,
         Err(error) => {
-            log::warn!("native-gpui: UISettings is unavailable, the theme stays default: {error}");
+            log::warn!("pelage: UISettings is unavailable, the theme stays default: {error}");
             return;
         }
     };
@@ -108,7 +108,7 @@ fn subscribe(
             .map(drop),
     ];
     for error in results.into_iter().filter_map(Result::err) {
-        log::debug!("native-gpui: a UISettings change event is unavailable: {error}");
+        log::debug!("pelage: a UISettings change event is unavailable: {error}");
     }
     if let Some(accessibility) = accessibility {
         let ring = ring.clone();
@@ -118,7 +118,7 @@ fn subscribe(
                 Ok(())
             });
         if let Err(error) = accessibility.HighContrastChanged(&contrast) {
-            log::debug!("native-gpui: HighContrastChanged is unavailable: {error}");
+            log::debug!("pelage: HighContrastChanged is unavailable: {error}");
         }
     }
 }

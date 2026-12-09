@@ -8,11 +8,11 @@ use std::process::ExitCode;
 
 use gpui::{Context, Render, Window, div, prelude::*, px};
 use hit_probe::{centre_in, class_of, covers, fail, find, gpui_view, hit_rows, report_due};
-use native_gpui::tokens::SystemColor;
-use native_gpui::{
+use objc2_foundation::NSPoint;
+use pelage::tokens::SystemColor;
+use pelage::{
     Blending, Layer, Material, material, native_label, native_root, native_rule, native_switch,
 };
-use objc2_foundation::NSPoint;
 
 const BAND_H: f32 = 60.;
 

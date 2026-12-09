@@ -60,7 +60,7 @@ thread_local! {
 }
 
 fn node_key() -> u64 {
-    hash_of("native-gpui.android.dialogs")
+    hash_of("pelage.android.dialogs")
 }
 
 /// Queues a request for `window`, replacing (and cancelling) one still waiting, and asks GPUI

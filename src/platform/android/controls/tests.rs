@@ -809,7 +809,7 @@ fn labels_symbols_and_rules_send_scheme_roles() {
 fn kotlin_mirrors_the_button_kinds() {
     use rules::ButtonKind::*;
     let kotlin = include_str!(
-        "../../../../android/nativegpui/src/main/kotlin/dev/sluke/nativegpui/controls/Support.kt"
+        "../../../../android/pelage/src/main/kotlin/dev/sluke/pelage/controls/Support.kt"
     );
     for (name, kind) in [
         ("FILLED", Filled),

@@ -27,7 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// `NativeGpuiActivity.textInput` ops: the soft keyboard, and GPUI's focused input changing.
+/// `PelageActivity.textInput` ops: the soft keyboard, and GPUI's focused input changing.
 const TEXT_INPUT_SHOW: i32 = 0;
 const TEXT_INPUT_HIDE: i32 = 1;
 const TEXT_INPUT_FOCUSED: i32 = 2;

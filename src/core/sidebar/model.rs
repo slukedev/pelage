@@ -19,7 +19,7 @@ fn repeated_id(id: &str) {
         static SAID: std::sync::Once = std::sync::Once::new();
         SAID.call_once(|| {
             eprintln!(
-                "native-gpui: sidebar item ids must be unique across the whole tree; `{id}` is \
+                "pelage: sidebar item ids must be unique across the whole tree; `{id}` is \
                  repeated, and later items with it are left out"
             );
         });

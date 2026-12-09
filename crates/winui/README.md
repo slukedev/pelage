@@ -1,4 +1,4 @@
-# native-gpui-winui
+# pelage-winui
 
 WinUI 3 bindings for hosting XAML controls in a foreign Win32 window, generated for
 Windows App SDK 2.7.0 with `windows-bindgen` 0.100. `lib` is `winui`; it compiles to nothing off
@@ -14,7 +14,7 @@ Windows.
 
 ## Deployment
 
-| | Framework-dependent (default) | Self-contained (`self-contained` feature of `native-gpui`) |
+| | Framework-dependent (default) | Self-contained (`self-contained` feature of `pelage`) |
 |---|---|---|
 | Next to the exe | `Microsoft.WindowsAppRuntime.Bootstrap.dll` from the `Microsoft.WindowsAppSDK.Foundation` 2.7.0 NuGet, `runtimes/win-<arch>/native` | the files of `Microsoft.WindowsAppRuntime.2.msix` (`Microsoft.WindowsAppSDK.Runtime` NuGet, `tools/MSIX/win10-<arch>`) and an application manifest registering their classes |
 | On the machine | Windows App Runtime 2.7, from `RUNTIME_INSTALLER_URL` | nothing |

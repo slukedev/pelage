@@ -1,7 +1,7 @@
 # App setup: NativeApp.toml
 
 One file describes the app: its name, id, version, icon, URL schemes, document types and
-permission strings. `crates/native-gpui-app` validates it and writes every platform's icons and
+permission strings. `crates/pelage-app` validates it and writes every platform's icons and
 packaging files from it: an `.icns` and `Info.plist` for macOS, an asset catalog and `Info.plist`
 for iOS, `.ico`, application manifest, resource script, compiled `.res` and MSIX manifest for
 Windows, a desktop entry, AppStream metainfo and hicolor icons for Linux, and launcher icons,
@@ -80,7 +80,7 @@ minimum = "26.0"                    # LSMinimumSystemVersion. Default 26.0.
 minimum = "26.0"                    # MinimumOSVersion. Default 26.0.
 
 [platforms.android]
-min_sdk = 31                        # Default and lowest: 31, the nativegpui library's.
+min_sdk = 31                        # Default and lowest: 31, the pelage library's.
 application_id = "com.example.fieldnotes"  # Optional override; see the id rules.
 
 [platforms.windows]
@@ -155,12 +155,12 @@ Without a category the desktop entry says `Utility` and the others say nothing.
 | `calendars` | `NSCalendarsFullAccessUsageDescription` | `READ_CALENDAR`, `WRITE_CALENDAR` | `appointments` |
 | `bluetooth` | `NSBluetoothAlwaysUsageDescription` | `BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN` | `bluetooth` |
 | `local_network` | `NSLocalNetworkUsageDescription` | `INTERNET` | `privateNetworkClientServer` |
-| `notifications` | none: Apple asks without a string | none: the nativegpui library declares `POST_NOTIFICATIONS` | |
+| `notifications` | none: Apple asks without a string | none: the pelage library declares `POST_NOTIFICATIONS` | |
 
 Android and Windows do not show the sentence; it is still required, so every platform's manifest
 says why. Linux has no permission manifest: portals ask at the time of use.
 
-An Android app gets `POST_NOTIFICATIONS` from the nativegpui library's manifest whether or not
+An Android app gets `POST_NOTIFICATIONS` from the pelage library's manifest whether or not
 it sets `notifications`. One that never notifies removes it in its own manifest:
 
 ```xml
@@ -170,9 +170,9 @@ it sets `notifications`. One that never notifies removes it in its own manifest:
 ## Generating
 
 ```sh
-cargo run -p native-gpui-app -- check                       # validate the manifest and icons
-cargo run -p native-gpui-app -- generate                    # every platform into target/native-app
-cargo run -p native-gpui-app -- generate --manifest app/NativeApp.toml --out dist/app \
+cargo run -p pelage-app -- check                       # validate the manifest and icons
+cargo run -p pelage-app -- generate                    # every platform into target/native-app
+cargo run -p pelage-app -- generate --manifest app/NativeApp.toml --out dist/app \
     --platform ios --platform android
 ```
 
@@ -238,13 +238,13 @@ darkening and an opaque solid colour stays exactly that colour.
 ```toml
 # Cargo.toml
 [build-dependencies]
-native-gpui-app = { git = "https://github.com/slukedev/NativeGPUI" }
+pelage-app = { git = "https://github.com/slukedev/pelage" }
 ```
 
 ```rust
 // build.rs
 fn main() {
-    native_gpui_app::build::configure();
+    pelage_app::build::configure();
 }
 ```
 
@@ -252,18 +252,18 @@ fn main() {
 
 - fails the build with the error message when the manifest or an icon is invalid;
 - prints `cargo:rerun-if-changed` for the manifest and every icon file;
-- sets `NATIVE_GPUI_APP_ID`, `NATIVE_GPUI_APP_NAME`, `NATIVE_GPUI_APP_BUILD` and
-  `NATIVE_GPUI_APP_VERSION` for the crate, which `native_gpui::app_info!()` reads;
+- sets `PELAGE_APP_ID`, `PELAGE_APP_NAME`, `PELAGE_APP_BUILD` and
+  `PELAGE_APP_VERSION` for the crate, which `pelage::app_info!()` reads;
 - generates the target platform's files into `$OUT_DIR/native-app/<platform>/` (no files for a
   target the generator does not know; the icons are still checked);
 - on Windows with the MSVC linker, links `app-no-manifest.res` into the crate's binaries with
   `cargo:rustc-link-arg-bins`, so the executable gets the icon and version information without
   rc.exe.
 
-`native_gpui_app::build::Config` changes the defaults: `.manifest(path)`,
+`pelage_app::build::Config` changes the defaults: `.manifest(path)`,
 `.link_resources(false)`, and `.embed_manifest(true)` to link `app.res`, which carries the
 generated application manifest. That last one is off because GPUI's `windows-manifest` feature,
-on in NativeGPUI's GPUI dependency, embeds a manifest of its own (as id 1, US English), and two
+on in Pelage's GPUI dependency, embeds a manifest of its own (as id 1, US English), and two
 manifest resources with the same id fail the link. GPUI's manifest has the same DPI awareness,
 Windows 10 compatibility and Common Controls 6, but not `longPathAware` or the UTF-8 code page.
 
@@ -368,7 +368,7 @@ android {
 The fragment sets `android:icon`, `android:roundIcon` and `android:label` (`@string/app_name`)
 with `tools:replace`, adds the permissions except `POST_NOTIFICATIONS` (the library declares
 it), and adds intent filters to
-`NativeGpuiActivity`, the launcher activity and the app's only exported component: `VIEW` with
+`PelageActivity`, the launcher activity and the app's only exported component: `VIEW` with
 `DEFAULT` and `BROWSABLE` for each URL scheme, and `VIEW` with `DEFAULT` for each document MIME
 type on `content:` URIs. Nothing else is exported. The app reads the URL or document from its
 launch intent.

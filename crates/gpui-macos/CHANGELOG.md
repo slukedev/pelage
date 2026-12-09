@@ -20,7 +20,7 @@
 From zed-industries/zed `2117a376b97104049f60e843afa92f18fa7f5748` (main, 2026-10-05)
 to `90d8514059561f0e44af0a32e84e1c329cef3232` (main, 2026-10-09), 112 commits.
 Confirmed on zed `main` (`main` was 12 commits ahead of this tip and 0
-behind). All git pins in the root `Cargo.toml` and in `crates/native-gpui`
+behind). All git pins in the root `Cargo.toml` and in `crates/pelage`
 move to the same revision. rustc stays 1.98.1; `futures` stays 0.3.34;
 `strum` stays 0.28. Vendored `crates/gpui` / iOS are not part of this roll.
 
@@ -101,7 +101,7 @@ and in `window_stack`, until the app quits.
 
 Type-checked on Linux for `aarch64-apple-darwin`: `gpui_macos` lib, its
 tests, and its examples (including `idle_frame`), with default features
-and again with `font-kit,screen-capture`. `native-gpui` too. gpui_apple
+and again with `font-kit,screen-capture`. `pelage` too. gpui_apple
 `shaders.metallib` stubbed empty (the library build, the test build, and
 `--features font-kit,screen-capture`). Nothing was executed. Linux cannot verify blurred
 backgrounds on macOS 27, redraw-before-reveal against deferred initial
@@ -111,7 +111,7 @@ visibility/occlusion, traffic-light fullscreen exit, mouse tracking /
 inactive hover, accessory activation policy, frame-journal timestamps, or
 Metal presented-handler timing.
 
-In-repo `crates/native-gpui` pins `gpui` and `gpui_platform` to the same
+In-repo `crates/pelage` pins `gpui` and `gpui_platform` to the same
 90d8514 revision as this roll (path-patched `gpui_macos`).
 
 ## Unreleased: roll to zed-industries/zed 2117a37
@@ -119,7 +119,7 @@ In-repo `crates/native-gpui` pins `gpui` and `gpui_platform` to the same
 From zed-industries/zed `d3ccd5719486b39b6c18cf37a06233ef9833d6d8` (main, 2026-09-28)
 to `2117a376b97104049f60e843afa92f18fa7f5748` (main, 2026-10-05), 112 commits.
 Confirmed tip of zed `main` at start of work (`refs/heads/main` was that
-SHA). All git pins in the root `Cargo.toml` and in `crates/native-gpui`
+SHA). All git pins in the root `Cargo.toml` and in `crates/pelage`
 move to the same revision. rustc stays 1.98.1; `futures` stays 0.3.34;
 `strum` stays 0.28. Features are unchanged. Vendored `crates/gpui` / iOS
 are not part of this roll.
@@ -175,7 +175,7 @@ reproduce this tip.
 Type-checked on Linux for `aarch64-apple-darwin`: `gpui_macos` lib, its
 tests, and its examples (including `idle_frame` and the display-link
 host-time tests), clippy (8 warnings, all in code that came from
-upstream), and `native-gpui`. gpui_apple `shaders.metallib` stubbed
+upstream), and `pelage`. gpui_apple `shaders.metallib` stubbed
 empty. Nothing was executed. Linux cannot verify synthetic-drag stop
 after native menus, Spaces restore, tiled Fill, drag after objc2,
 visibility/occlusion, traffic-light fullscreen exit, mouse tracking /
@@ -183,7 +183,7 @@ inactive hover, idle display-link stop, accessory activation policy,
 frame-journal timestamps, or Metal presented-handler / screenshot-path
 timing.
 
-In-repo `crates/native-gpui` pins `gpui` and `gpui_platform` to the same
+In-repo `crates/pelage` pins `gpui` and `gpui_platform` to the same
 2117a37 revision as this roll (path-patched `gpui_macos`).
 
 ## Unreleased: roll to zed-industries/zed d3ccd57
@@ -193,7 +193,7 @@ to `d3ccd5719486b39b6c18cf37a06233ef9833d6d8` (main, 2026-09-28), 93 commits.
 Confirmed tip of zed `main` at start of work. All git pins in the root
 `Cargo.toml` move to the same revision. rustc stays 1.98.1; `futures`
 stays 0.3.34; `strum` stays 0.28. Features and this crate's dependency
-list are unchanged. Vendored `crates/gpui` / iOS / native-gpui are not
+list are unchanged. Vendored `crates/gpui` / iOS / pelage are not
 part of this roll.
 
 Upstream `main` commits touching `crates/gpui_macos` in this range:
@@ -233,7 +233,7 @@ visibility/occlusion, traffic-light fullscreen exit, mouse tracking /
 inactive hover, idle display-link stop, or Metal presented-handler
 timing.
 
-In-repo `crates/native-gpui` now pins `gpui` and `gpui_platform` to the
+In-repo `crates/pelage` now pins `gpui` and `gpui_platform` to the
 same d3ccd57 revision as this roll (path-patched `gpui_macos`).
 
 ## Unreleased: idle display link

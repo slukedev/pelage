@@ -67,11 +67,11 @@ startup.
 
 ## App services
 
-`native_gpui::system` posts notifications through the Windows App SDK's `AppNotificationManager`,
+`pelage::system` posts notifications through the Windows App SDK's `AppNotificationManager`,
 so they need the runtime above; an unpackaged app is registered with Windows the first time it
 posts, and an elevated process gets none. All notifications share one toast group, so `thread`
 has no effect; a click brings the app's front window forward. Under MSIX the package declares a
-toast activator, which `native-gpui-app` generates. The badge is a taskbar overlay icon. `share` answers `Cancelled` for a dismissed
+toast activator, which `pelage-app` generates. The badge is a taskbar overlay icon. `share` answers `Cancelled` for a dismissed
 sheet only on Windows 10 2004 and later, and `Unavailable` when Windows never asks for the
 content or the window closes. Launch at login is the `Run` key, or the package's
 startup task under MSIX; one the user turned off in Task Manager reads `RequiresApproval`.

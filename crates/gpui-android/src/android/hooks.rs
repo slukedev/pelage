@@ -1,4 +1,4 @@
-//! The hooks the NativeGPUI realizer uses to host Compose controls over a GPUI window: the
+//! The hooks the Pelage realizer uses to host Compose controls over a GPUI window: the
 //! window's geometry, the [`ControlLayer`] that hands each frame's batch to Kotlin and takes its
 //! events back, and control measurement.
 

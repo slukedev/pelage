@@ -9,10 +9,10 @@
         android:intentMatchingFlags="enforceIntentFilter"
         android:label="${ngLabel}"
         android:supportsRtl="true"
-        android:theme="@style/Theme.NativeGpui">
+        android:theme="@style/Theme.Pelage">
 
         <activity
-            android:name="dev.sluke.nativegpui.NativeGpuiActivity"
+            android:name="dev.sluke.pelage.PelageActivity"
             android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|fontWeightAdjustment|grammaticalGender|assetsPaths"
             android:exported="true"
             android:launchMode="singleTask"
@@ -22,7 +22,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
             <meta-data
-                android:name="dev.sluke.nativegpui.lib_name"
+                android:name="dev.sluke.pelage.lib_name"
                 android:value="${ngLib}" />
         </activity>
     </application>

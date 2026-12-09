@@ -1,5 +1,5 @@
 //! The JNI boundary: `JNI_OnLoad`'s work, the native methods of
-//! `dev.sluke.nativegpui.bridge.NativeBridge` (bound with `RegisterNatives`, never by symbol
+//! `dev.sluke.pelage.bridge.NativeBridge` (bound with `RegisterNatives`, never by symbol
 //! name), and nothing else. Every entry runs inside [`guard`], checks it is on the UI thread,
 //! resolves its handle through the generation-checked table, and turns JNI errors into log
 //! lines with any Java exception cleared.
@@ -34,7 +34,7 @@ thread_local! {
     static APP: RefCell<Option<ApplicationHandle>> = const { RefCell::new(None) };
 }
 
-/// `JNI_OnLoad` for an app built on this platform; `native_gpui::android_main!` calls it with
+/// `JNI_OnLoad` for an app built on this platform; `pelage::android_main!` calls it with
 /// the app's launch function. Registers the native methods and returns the JNI version, or
 /// `JNI_ERR` when the Kotlin library does not match.
 ///
@@ -66,7 +66,7 @@ pub unsafe fn on_load(vm: *mut jni::sys::JavaVM, launch: fn(&mut App)) -> jint {
             log::warn!("JNI_OnLoad ran twice; keeping the first launch function");
         }
         let registered = vm.attach_current_thread(|env| -> JniResult<()> {
-            let class = env.find_class(jni_str!("dev/sluke/nativegpui/bridge/NativeBridge"))?;
+            let class = env.find_class(jni_str!("dev/sluke/pelage/bridge/NativeBridge"))?;
             // SAFETY: each function pointer below has exactly the parameters and return type of
             // the JNI signature it is registered with, and all are static methods taking the
             // class as their second parameter.
@@ -95,7 +95,7 @@ fn natives() -> [NativeMethod<'static>; 16] {
     [
         native!(
             "nativeInit",
-            "(Ldev/sluke/nativegpui/NativeGpuiActivity;I)J",
+            "(Ldev/sluke/pelage/PelageActivity;I)J",
             native_init
                 as extern "system" fn(
                     EnvUnowned<'static>,
@@ -322,7 +322,7 @@ extern "system" fn native_init<'local>(
         }
         if protocol != PROTOCOL_VERSION {
             log::error!(
-                "the nativegpui Kotlin library speaks protocol {protocol}, this native library {PROTOCOL_VERSION}; rebuild both from the same commit"
+                "the pelage Kotlin library speaks protocol {protocol}, this native library {PROTOCOL_VERSION}; rebuild both from the same commit"
             );
             return 0;
         }
@@ -811,7 +811,7 @@ extern "system" fn native_redraw<'local>(
     })
 }
 
-/// Lifecycle phases as `NativeGpuiActivity` numbers them.
+/// Lifecycle phases as `PelageActivity` numbers them.
 const STARTED: jint = 0;
 const RESUMED: jint = 1;
 const PAUSED: jint = 2;

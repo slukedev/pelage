@@ -49,7 +49,7 @@ const MENU_PICK: u16 = 4;
 const SCROLLED: u16 = 5;
 
 fn node_key() -> u64 {
-    hash_of("native-gpui.android.navigation")
+    hash_of("pelage.android.navigation")
 }
 
 #[derive(Clone, Debug)]

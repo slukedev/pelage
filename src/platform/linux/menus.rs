@@ -95,7 +95,7 @@ pub fn install_menus(cx: &mut App) {
     bind_all(cx);
 }
 
-gpui::actions!(native_gpui, [Quit, CloseWindow, ToggleSidebar]);
+gpui::actions!(pelage, [Quit, CloseWindow, ToggleSidebar]);
 
 pub fn add_menu(title: &str, commands: impl IntoIterator<Item = MenuCommand>) {
     let commands = commands.into_iter().collect();

@@ -1,7 +1,7 @@
 use gpui::{
     App, Bounds, Context, Render, Window, WindowBounds, div, point, prelude::*, px, rgb, size,
 };
-use native_gpui::{native_root, native_switch, window_options};
+use pelage::{native_root, native_switch, window_options};
 
 struct Smoke {
     on: bool,

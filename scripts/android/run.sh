@@ -4,7 +4,7 @@
 #   scripts/android/run.sh <example> [serial] [-- build.sh options]
 #
 # The device defaults to $ANDROID_SERIAL, else the only one adb sees. Environment variables named
-# NG_<NAME> are passed to a debug build as launch extras, which NativeGpuiActivity sets in the
+# NG_<NAME> are passed to a debug build as launch extras, which PelageActivity sets in the
 # app's environment before loading the library.
 set -euo pipefail
 
@@ -26,7 +26,7 @@ adb=(adb)
 [[ -n $serial ]] && adb+=(-s "$serial")
 
 apk=$("$here/build.sh" "$example" "$@")
-package="${ANDROID_APP_ID_PREFIX:-dev.sluke.nativegpui}.$example"
+package="${ANDROID_APP_ID_PREFIX:-dev.sluke.pelage}.$example"
 
 # adb joins its arguments into one command line for the device's shell, so each value is
 # single-quoted for that shell.
@@ -40,5 +40,5 @@ done < <(compgen -e)
 "${adb[@]}" install -r -t "$apk" >&2
 # The sample opts into Android 16's enforceIntentFilter, so the launch names the launcher
 # filter's action and category, not only the component.
-"${adb[@]}" shell am start -W -S -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$package/dev.sluke.nativegpui.NativeGpuiActivity" "${extras[@]}" >&2
+"${adb[@]}" shell am start -W -S -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$package/dev.sluke.pelage.PelageActivity" "${extras[@]}" >&2
 "${adb[@]}" shell pidof "$package"

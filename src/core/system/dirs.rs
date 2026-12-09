@@ -405,6 +405,7 @@ mod tests {
         assert_eq!(create_private_dir(&path), Ok(()));
     }
 
+    #[cfg(unix)]
     #[test]
     fn creating_app_dirs_creates_all_four() {
         let temp = TempDir::new();

@@ -1,7 +1,7 @@
 use gpui::{
     App, Bounds, Context, Render, Window, WindowBounds, div, point, prelude::*, px, rgb, size,
 };
-use native_gpui::{
+use pelage::{
     NativeTextField, install_menus, native_root, native_search_field, native_secure_field,
     native_text_field, window_options,
 };

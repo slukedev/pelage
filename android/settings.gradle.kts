@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nativegpui-android"
-include(":nativegpui", ":sample")
+rootProject.name = "pelage-android"
+include(":pelage", ":sample")
