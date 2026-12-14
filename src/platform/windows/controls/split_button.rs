@@ -55,7 +55,7 @@ impl NativeElement for NativeSplitButton {
         let fallback = (width + CHEVRON_WIDTH, height);
         measured(window, cx, "SplitButton", inputs, fallback, || {
             let button = SplitButton::new()?;
-            let content = face(&self.title, self.symbol.as_deref(), false, size_)?;
+            let content = face(&self.title, self.symbol.as_deref(), false, false, size_)?;
             button.cast::<ContentControl>()?.SetContent(&content)?;
             button
                 .cast::<winui::bindings::Control>()?
@@ -83,7 +83,7 @@ impl NativeElement for NativeSplitButton {
         let size_ = self.text_size();
         let wanted = (self.title.clone(), self.symbol.clone(), size_.to_bits());
         if changed(&mut shadow.face, wanted) {
-            let result = face(&self.title, self.symbol.as_deref(), false, size_)
+            let result = face(&self.title, self.symbol.as_deref(), false, false, size_)
                 .and_then(|content| live.x.cast::<ContentControl>()?.SetContent(&content));
             report("split_button.face", result);
         }

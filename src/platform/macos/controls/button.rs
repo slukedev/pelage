@@ -63,7 +63,7 @@ fn sync_state(button: &NSButton, state: CheckState) {
     }
 }
 
-fn sync_symbol(button: &NSButton, symbol: Option<&str>, label: &str, only: bool) {
+fn sync_symbol(button: &NSButton, symbol: Option<&str>, label: &str, only: bool, leads: bool) {
     let image = symbol.and_then(|name| symbol_image(name, Some(label)));
     if button.image() != image {
         button.setImage(image.as_deref());
@@ -71,6 +71,7 @@ fn sync_symbol(button: &NSButton, symbol: Option<&str>, label: &str, only: bool)
     let position = match symbol {
         None => NSCellImagePosition::NoImage,
         Some(_) if only => NSCellImagePosition::ImageOnly,
+        Some(_) if leads => NSCellImagePosition::ImageLeading,
         Some(_) => NSCellImagePosition::ImageTrailing,
     };
     if button.imagePosition() != position {
@@ -226,6 +227,7 @@ impl NativeElement for NativeButton {
             &self.title,
             &self.symbol,
             self.symbol_only,
+            self.symbol_leads,
             self.bezel,
             self.control_size,
             self.font_size,
@@ -243,6 +245,7 @@ impl NativeElement for NativeButton {
                 self.symbol.as_deref(),
                 &self.title,
                 self.symbol_only,
+                self.symbol_leads,
             );
             button.fittingSize()
         });
@@ -265,6 +268,7 @@ impl NativeElement for NativeButton {
             self.symbol.as_deref(),
             &self.title,
             self.symbol_only,
+            self.symbol_leads,
         );
         if let Some(font) = self.font() {
             if button.font().as_ref() != Some(&font) {

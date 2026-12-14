@@ -83,6 +83,9 @@ impl Showcase {
                     .child(native_button("b-off", "Disabled").enabled(false))
                     .child(native_button("b-add", "Add").symbol("plus"))
                     .child(native_button("b-trash", "Delete").symbol("trash"))
+                    .child(
+                        native_button("b-import", "Import").leading_symbol("square.and.arrow.down"),
+                    )
                     .child(native_button("b-on", "Bold").on(true)),
             )
             .child(
