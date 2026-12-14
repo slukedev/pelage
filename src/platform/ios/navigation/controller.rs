@@ -23,7 +23,6 @@ use objc2_ui_kit::{
     UIViewController, UIViewControllerAnimatedTransitioning, UIViewControllerContextTransitioning,
     UIViewControllerInteractiveTransitioning,
 };
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use super::list::{self, ListController};
 use super::navigator::{Ended, Frame, Navigator, Op, PARALLAX};
@@ -33,7 +32,7 @@ use crate::core::sidebar::model::Model;
 use crate::core::sidebar::plan::plan_diff;
 use crate::core::sidebar::{SidebarDiff, SidebarExpand};
 use crate::platform::ios::host::defer;
-use crate::platform::ios::uikit::{gpui_view, guard};
+use crate::platform::ios::uikit::{gpui_controller, gpui_view, guard};
 
 pub(crate) type SelectHandler = Rc<dyn Fn(&Option<SharedString>, &mut Window, &mut App)>;
 pub(crate) type ExpandHandler = Rc<dyn Fn(&SidebarExpand, &mut Window, &mut App)>;
@@ -664,20 +663,6 @@ enum Touches {
     All,
     Bar,
     None,
-}
-
-fn gpui_controller(window: &Window) -> Retained<UIViewController> {
-    let handle = HasWindowHandle::window_handle(window)
-        .expect("gpui's iOS window always exposes a UIKit window handle");
-    let RawWindowHandle::UiKit(uikit) = handle.as_raw() else {
-        unreachable!("the iOS realizer saw a non-UIKit window handle");
-    };
-    let controller = uikit
-        .ui_view_controller
-        .expect("gpui's UIKit handle always carries its view controller");
-    // SAFETY: the handle carries the live root view controller of this window.
-    unsafe { Retained::retain(controller.as_ptr().cast::<UIViewController>()) }
-        .expect("the view controller pointer is not null")
 }
 
 fn build(shared: &Rc<Shared>, window: &Window, gpui: Retained<UIView>) -> Views {

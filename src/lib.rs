@@ -153,7 +153,11 @@ pub use platform::ios::sidebar::{self, *};
 #[cfg(target_os = "ios")]
 pub use platform::ios::system::tokens;
 #[cfg(target_os = "ios")]
+pub use platform::ios::tabs::NativeNavigation;
+#[cfg(target_os = "ios")]
 pub use platform::ios::uikit::{fitting_size, fitting_size_keyed, focus_gpui};
+#[cfg(not(target_os = "ios"))]
+pub use platform::pages::NativeNavigation;
 
 #[cfg(target_os = "linux")]
 pub use platform::linux::chrome::frame::window_options;

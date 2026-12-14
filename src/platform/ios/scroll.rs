@@ -53,6 +53,11 @@ pub(crate) fn yield_to_inner() {
     }
 }
 
+/// Whether the content painting now sits inside a scroll.
+pub(crate) fn is_nested() -> bool {
+    DEPTH.get() > 0
+}
+
 type RefreshHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// One scroll's state, shared by its GPUI element and its UIKit views.
@@ -688,6 +693,9 @@ impl Element for ScrollElement {
             || proxy.isDecelerating()
             || proxy.isScrollAnimating()
             || animating(&proxy);
+        if depth == 0 {
+            crate::platform::ios::tabs::page_scrolls(window, cx, &proxy);
+        }
         *shared.proxy.borrow_mut() = Some(proxy);
         // While UIKit moves the content, GPUI draws on its own display link and reads the offset
         // then: steadier than drawing from UIKit's callbacks. It stops the frame UIKit settles.

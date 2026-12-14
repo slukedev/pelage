@@ -16,6 +16,7 @@ pub(crate) mod image;
 pub(crate) mod label;
 pub(crate) mod link;
 pub(crate) mod menu;
+pub(crate) mod navigation;
 pub(crate) mod progress;
 pub(crate) mod rule;
 pub(crate) mod scroll;
@@ -48,6 +49,10 @@ pub use link::{NativeLink, native_link};
 pub use menu::{
     MenuEntry, MenuOrigin, MenuView, NativeContextMenu, NativePopup, native_context_menu,
     native_popup,
+};
+pub use navigation::{
+    BarItem, NativePage, NativePages, PageRef, Tab, TabAccessory, bar_button, bar_group, bar_menu,
+    native_page, native_pages, tab, tab_accessory,
 };
 pub use progress::{
     LevelStyle, NativeLevel, NativeProgress, NativeSpinner, native_level, native_progress,

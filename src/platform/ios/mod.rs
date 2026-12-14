@@ -34,4 +34,6 @@ pub mod sidebar;
 #[cfg(target_os = "ios")]
 pub(crate) mod system;
 #[cfg(target_os = "ios")]
+pub mod tabs;
+#[cfg(target_os = "ios")]
 pub(crate) mod uikit;

@@ -678,6 +678,9 @@ impl Element for FormList {
                 redraw(window, cx);
             }
         }
+        if !crate::platform::ios::scroll::is_nested() {
+            crate::platform::ios::tabs::page_scrolls(window, cx, &list);
+        }
         crate::platform::ios::scroll::yield_to_inner();
         let model = list.ivars().model.clone();
         {

@@ -11,6 +11,7 @@ use crate::platform::ios::haptics;
 use crate::platform::ios::host::NativeHost;
 use crate::platform::ios::navigation::{content_top, navigation_page, set_root_title};
 use crate::platform::ios::system::tokens;
+use crate::platform::ios::tabs;
 use crate::platform::ios::uikit::focus_gpui;
 
 /// iOS gives a window no background of its own, so the root paints the window colour.
@@ -141,15 +142,19 @@ impl NativeRoot {
 }
 
 /// The safe area and keyboard as [`SidebarMetrics`], where content on every platform starts:
-/// an iPhone's sidebar is a pushed list, so the insets are the system's and its bar's.
+/// an iPhone's sidebar is a pushed list, so the insets are the system's and its bar's; with tabs,
+/// the page's bar above and the tab bar below.
 fn publish_safe_area(window: &mut Window, cx: &mut App) {
     let viewport = window.viewport_size();
     let visible = window.fully_visible_bounds();
+    let bars = tabs::insets(window, cx);
+    let top = bars.map(|(top, _)| top).or_else(|| content_top(window, cx));
+    let bottom = viewport.height - visible.bottom();
     let metrics = SidebarMetrics {
         left: visible.left(),
-        top: content_top(window, cx).map_or(visible.top(), |top| top.max(visible.top())),
+        top: top.map_or(visible.top(), |top| top.max(visible.top())),
         right: viewport.width - visible.right(),
-        bottom: viewport.height - visible.bottom(),
+        bottom: bars.map_or(bottom, |(_, tab_bar)| tab_bar.max(bottom)),
         thickness: px(0.),
         collapsed: true,
     };
