@@ -652,6 +652,7 @@ pub(crate) fn shown(sidebar: &NativeSidebar, window: &Window, palette: &Palette)
         easing: Motion::ADWAITA.quick,
         started,
         reduced: palette.reduced_motion,
+        when_reduced: crate::core::motion::WhenReduced::Jump,
     };
     let t = animate(window, &animation);
     if animation.is_done(Instant::now()) {

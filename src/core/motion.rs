@@ -1,7 +1,7 @@
 //! Motion as data and time: springs and curves sampled by elapsed time, never by frame count.
 
 use std::f32::consts::TAU;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::Window;
@@ -302,53 +302,148 @@ fn unscaled(elapsed: Duration, scale: f32) -> Duration {
     }
 }
 
-/// A transition from 0 to 1 that started at an instant. With reduced motion it is already over.
+/// How long Reduce Motion's crossfade lasts.
+pub const CROSSFADE: Duration = Duration::from_millis(150);
+
+/// The crossfade's ease-out: quick to show the change, gentle as it settles.
+const CROSSFADE_CURVE: Curve = Curve::new(0., 0., 0.58, 1.);
+
+/// The system's Reduce Motion setting as the platform last reported it.
+static SYSTEM_REDUCED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the system asks for reduced motion now: Reduce Motion, "Remove animations", Windows'
+/// animation effects turned off, GNOME's animations turned off. It changes live, as the
+/// platform reports it; [`Theme::reduced_motion`](crate::Theme::reduced_motion) is the same
+/// setting for code that renders from the theme.
+pub fn system_reduces_motion() -> bool {
+    SYSTEM_REDUCED.load(Ordering::Relaxed)
+}
+
+pub(crate) fn set_system_reduces_motion(reduced: bool) {
+    SYSTEM_REDUCED.store(reduced, Ordering::Relaxed);
+}
+
+/// What Reduce Motion does to an [`Animation`].
+#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, Default)]
+pub enum WhenReduced {
+    /// Movement lands at once and [`Animation::crossfade`] runs from 0 to 1 over [`CROSSFADE`],
+    /// so the change fades in instead of popping. Follows the system's setting live: the
+    /// animation is reduced while `reduced` is set or the system asks for it.
+    #[default]
+    Crossfade,
+    /// Lands at once, with no crossfade, and only when `reduced` is set. For code that draws its
+    /// own reduced variant.
+    Jump,
+}
+
+/// A transition from 0 to 1 that started at an instant. Under Reduce Motion it moves nothing:
+/// see [`WhenReduced`].
 #[derive(Copy, Clone, PartialEq, Debug)]
 pub struct Animation {
     pub easing: Easing,
     pub started: Instant,
+    /// Reduce Motion as the caller read it, usually from [`Theme`](crate::Theme).
     pub reduced: bool,
+    pub when_reduced: WhenReduced,
 }
 
 impl Animation {
+    /// Starts now; reduced motion becomes a crossfade.
     pub fn new(easing: Easing, reduced: bool) -> Self {
         Self {
             easing,
             started: Instant::now(),
             reduced,
+            when_reduced: WhenReduced::Crossfade,
         }
     }
 
+    /// The same animation, landing at once under reduced motion instead of crossfading.
+    pub fn jump_when_reduced(self) -> Self {
+        Self {
+            when_reduced: WhenReduced::Jump,
+            ..self
+        }
+    }
+
+    /// How far it has moved: the eased progress, 1 at once when reduced.
     pub fn progress(&self, now: Instant) -> f32 {
-        self.progress_at(now, duration_scale())
+        self.progress_at(now, duration_scale(), system_reduces_motion())
+    }
+
+    /// How far a reduced animation's crossfade has run, 0 to 1; 1 when motion is not reduced or
+    /// the animation jumps. Multiply what the change shows (its opacity) by it:
+    /// `opacity * progress.clamp(0., 1.) * crossfade` fades with the motion normally and over
+    /// [`CROSSFADE`] when reduced.
+    pub fn crossfade(&self, now: Instant) -> f32 {
+        self.crossfade_at(now, duration_scale(), system_reduces_motion())
     }
 
     pub fn is_done(&self, now: Instant) -> bool {
-        self.is_done_at(now, duration_scale())
+        self.is_done_at(now, duration_scale(), system_reduces_motion())
     }
 
-    fn progress_at(&self, now: Instant, scale: f32) -> f32 {
-        if self.is_done_at(now, scale) {
+    /// Whether reduced motion applies, given the system's setting.
+    fn is_reduced(&self, system: bool) -> bool {
+        self.reduced || (system && self.when_reduced == WhenReduced::Crossfade)
+    }
+
+    fn progress_at(&self, now: Instant, scale: f32, system: bool) -> f32 {
+        if self.is_reduced(system) {
             return 1.;
         }
-        self.easing
-            .sample(unscaled(now.saturating_duration_since(self.started), scale))
+        let elapsed = unscaled(now.saturating_duration_since(self.started), scale);
+        if elapsed >= self.easing.duration() {
+            return 1.;
+        }
+        self.easing.sample(elapsed)
     }
 
-    fn is_done_at(&self, now: Instant, scale: f32) -> bool {
-        self.reduced
-            || unscaled(now.saturating_duration_since(self.started), scale)
-                >= self.easing.duration()
+    fn crossfade_at(&self, now: Instant, scale: f32, system: bool) -> f32 {
+        if !self.is_reduced(system) || self.when_reduced == WhenReduced::Jump {
+            return 1.;
+        }
+        let elapsed = unscaled(now.saturating_duration_since(self.started), scale);
+        if elapsed >= CROSSFADE {
+            return 1.;
+        }
+        CROSSFADE_CURVE.sample(elapsed.as_secs_f32() / CROSSFADE.as_secs_f32())
     }
+
+    fn is_done_at(&self, now: Instant, scale: f32, system: bool) -> bool {
+        let elapsed = unscaled(now.saturating_duration_since(self.started), scale);
+        if !self.is_reduced(system) {
+            return elapsed >= self.easing.duration();
+        }
+        self.when_reduced == WhenReduced::Jump || elapsed >= CROSSFADE
+    }
+}
+
+/// What an animation shows at one frame.
+#[derive(Copy, Clone, PartialEq, Debug)]
+pub struct Frame {
+    /// [`Animation::progress`].
+    pub progress: f32,
+    /// [`Animation::crossfade`].
+    pub crossfade: f32,
 }
 
 /// The animation's progress now, asking for another frame only while it is still moving.
 pub fn animate(window: &Window, animation: &Animation) -> f32 {
+    animate_frame(window, animation).progress
+}
+
+/// The animation's progress and crossfade now, asking for another frame only while either is
+/// still changing.
+pub fn animate_frame(window: &Window, animation: &Animation) -> Frame {
     let now = Instant::now();
     if !animation.is_done(now) {
         window.request_animation_frame();
     }
-    animation.progress(now)
+    Frame {
+        progress: animation.progress(now),
+        crossfade: animation.crossfade(now),
+    }
 }
 
 #[cfg(test)]
@@ -409,6 +504,7 @@ mod tests {
                 easing: Easing::Spring(spring),
                 started: Instant::now(),
                 reduced: false,
+                when_reduced: WhenReduced::Jump,
             };
             let later = animation.started + MAX_SETTLING;
             assert!(animation.is_done(later), "{spring:?}");
@@ -468,6 +564,7 @@ mod tests {
             easing: Easing::Curve(Curve::LINEAR, Duration::from_millis(100)),
             started,
             reduced: false,
+            when_reduced: WhenReduced::Jump,
         };
         let at = |ms| animation.progress(started + Duration::from_millis(ms));
         assert!((at(50) - 0.5).abs() < 1e-3);
@@ -515,18 +612,19 @@ mod tests {
             easing: Easing::Curve(Curve::LINEAR, Duration::from_millis(100)),
             started,
             reduced: false,
+            when_reduced: WhenReduced::Jump,
         };
         let at = started + Duration::from_millis(100);
-        assert!((animation.progress_at(at, 2.) - 0.5).abs() < 1e-3);
-        assert!(!animation.is_done_at(at, 2.));
-        assert!(animation.is_done_at(started + Duration::from_millis(200), 2.));
+        assert!((animation.progress_at(at, 2., false) - 0.5).abs() < 1e-3);
+        assert!(!animation.is_done_at(at, 2., false));
+        assert!(animation.is_done_at(started + Duration::from_millis(200), 2., false));
     }
 
     #[test]
     fn a_zero_duration_scale_lands_at_once() {
         let animation = Animation::new(Motion::MATERIAL.standard, false);
-        assert!(animation.is_done_at(animation.started, 0.));
-        assert_eq!(animation.progress_at(animation.started, 0.), 1.);
+        assert!(animation.is_done_at(animation.started, 0., false));
+        assert_eq!(animation.progress_at(animation.started, 0., false), 1.);
     }
 
     #[test]
@@ -534,8 +632,8 @@ mod tests {
         let animation = Animation::new(Motion::ADWAITA.standard, false);
         let later = animation.started + Duration::from_secs(1);
         for scale in [f32::MIN_POSITIVE, 1e-40, 1e-30] {
-            assert!(animation.is_done_at(later, scale), "{scale}");
-            assert_eq!(animation.progress_at(later, scale), 1.);
+            assert!(animation.is_done_at(later, scale, false), "{scale}");
+            assert_eq!(animation.progress_at(later, scale, false), 1.);
         }
     }
 
@@ -554,9 +652,59 @@ mod tests {
     }
 
     #[test]
-    fn reduced_motion_lands_at_once() {
+    fn reduced_motion_lands_at_once_and_crossfades() {
         let animation = Animation::new(Motion::APPLE.standard, true);
-        assert!(animation.is_done(animation.started));
-        assert_eq!(animation.progress(animation.started), 1.);
+        let started = animation.started;
+        assert_eq!(animation.progress_at(started, 1., false), 1.);
+        assert_eq!(animation.crossfade_at(started, 1., false), 0.);
+        assert!(!animation.is_done_at(started, 1., false));
+        let halfway = animation.crossfade_at(started + CROSSFADE / 2, 1., false);
+        assert!(halfway > 0.5 && halfway < 1., "{halfway}");
+        assert_eq!(animation.crossfade_at(started + CROSSFADE, 1., false), 1.);
+        assert!(animation.is_done_at(started + CROSSFADE, 1., false));
+    }
+
+    #[test]
+    fn a_jump_lands_at_once_with_nothing_to_fade() {
+        let animation = Animation::new(Motion::APPLE.standard, true).jump_when_reduced();
+        assert!(animation.is_done_at(animation.started, 1., false));
+        assert_eq!(animation.progress_at(animation.started, 1., false), 1.);
+        assert_eq!(animation.crossfade_at(animation.started, 1., false), 1.);
+    }
+
+    #[test]
+    fn a_crossfade_follows_the_system_setting_live_and_a_jump_does_not() {
+        let crossfade = Animation::new(Motion::ADWAITA.standard, false);
+        let at = crossfade.started + Duration::from_millis(50);
+        assert!(crossfade.progress_at(at, 1., false) < 1.);
+        assert_eq!(crossfade.crossfade_at(at, 1., false), 1.);
+        assert_eq!(crossfade.progress_at(at, 1., true), 1.);
+        assert!(crossfade.crossfade_at(at, 1., true) < 1.);
+
+        let jump = crossfade.jump_when_reduced();
+        assert_eq!(
+            jump.progress_at(at, 1., true),
+            jump.progress_at(at, 1., false)
+        );
+        assert_eq!(jump.crossfade_at(at, 1., true), 1.);
+    }
+
+    #[test]
+    fn removed_animations_end_the_crossfade_at_once() {
+        let animation = Animation::new(Motion::MATERIAL.standard, true);
+        assert_eq!(animation.crossfade_at(animation.started, 0., false), 1.);
+        assert!(animation.is_done_at(animation.started, 0., false));
+    }
+
+    #[test]
+    fn a_crossfade_never_goes_back() {
+        let animation = Animation::new(Motion::APPLE.standard, true);
+        let samples: Vec<f32> = (0..=30)
+            .map(|ms| {
+                animation.crossfade_at(animation.started + Duration::from_millis(ms * 6), 1., false)
+            })
+            .collect();
+        assert!(samples.windows(2).all(|pair| pair[1] >= pair[0]));
+        assert_eq!(samples.last(), Some(&1.));
     }
 }

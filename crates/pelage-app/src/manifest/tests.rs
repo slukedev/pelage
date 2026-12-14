@@ -268,6 +268,35 @@ fn linux_svg_needs_svg_extension() {
 }
 
 #[test]
+fn symbols_are_named_symbolic_svgs_listed_once() {
+    let manifest = parse(&with_icon(
+        "symbols = [\"icons/school-symbolic.svg\", \"money-symbolic.svg\"]",
+    ))
+    .unwrap();
+    assert_eq!(
+        manifest.icon.symbols,
+        [
+            PathBuf::from("icons/school-symbolic.svg"),
+            PathBuf::from("money-symbolic.svg")
+        ]
+    );
+    assert!(parse(MINIMAL).unwrap().icon.symbols.is_empty());
+    for bad in [
+        "school.svg",
+        "school-symbolic.png",
+        "/abs/school-symbolic.svg",
+        "café-symbolic.svg",
+    ] {
+        let message = error(&with_icon(&format!("symbols = [\"{bad}\"]")));
+        assert!(message.starts_with("[icon] symbols"), "{bad}: {message}");
+    }
+    let message = error(&with_icon(
+        "symbols = [\"a/school-symbolic.svg\", \"b/school-symbolic.svg\"]",
+    ));
+    assert!(message.contains("listed twice"), "{message}");
+}
+
+#[test]
 fn android_inset_range_is_checked() {
     assert!(error(&with_icon("android_inset = 37")).starts_with("[icon] android_inset"));
     assert!(error(&with_icon("android_inset = -1")).starts_with("[icon] android_inset"));

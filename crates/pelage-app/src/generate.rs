@@ -88,6 +88,8 @@ pub(crate) struct Icons {
     pub dark: Option<Resizer>,
     pub tinted: Option<Resizer>,
     pub linux_svg: Option<Vec<u8>>,
+    /// `[icon] symbols`: each icon's name and checked SVG.
+    pub symbols: Vec<(String, Vec<u8>)>,
 }
 
 /// Largest scalable icon copied, in bytes.
@@ -95,7 +97,10 @@ const MAX_SVG_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Checks the scalable icon: at most 4 MiB of UTF-8 that [`crate::svg::check`] accepts.
 fn check_svg(path: &Path) -> Result<Vec<u8>> {
-    let field = "[icon] linux_svg";
+    check_svg_as("[icon] linux_svg", path)
+}
+
+fn check_svg_as(field: &'static str, path: &Path) -> Result<Vec<u8>> {
     let metadata = std::fs::metadata(path).map_err(|e| Error::io("read", path, e))?;
     if metadata.len() > MAX_SVG_BYTES {
         return Err(Error::icon(
@@ -149,11 +154,28 @@ fn load_icons(manifest: &Manifest, manifest_dir: &Path, decode: bool) -> Result<
             )?)
         })
         .transpose()?;
+    let symbols = manifest
+        .icon
+        .symbols
+        .iter()
+        .map(|relative| {
+            let field = "[icon] symbols";
+            let name = crate::manifest::symbol_name(relative)
+                .map_err(|why| Error::invalid(field, why))?
+                .to_owned();
+            let svg = check_svg_as(
+                field,
+                &output::resolve_input(field, manifest_dir, relative)?,
+            )?;
+            Ok((name, svg))
+        })
+        .collect::<Result<Vec<_>>>()?;
     Ok(source.map(|source| Icons {
         source,
         dark,
         tinted,
         linux_svg,
+        symbols,
     }))
 }
 

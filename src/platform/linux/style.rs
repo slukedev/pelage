@@ -409,6 +409,7 @@ pub(crate) fn refresh(theme: &Theme) {
 /// Before the portal answers: Light, the desktop's default accent and font.
 pub(crate) fn linux_default_theme() -> Theme {
     let kde = Desktop::current().is_kde();
+    let locale = super::locale::current();
     let (family, points) = if kde {
         breeze::typography::UI_FONT
     } else {
@@ -426,6 +427,8 @@ pub(crate) fn linux_default_theme() -> Theme {
         accent: hsla(accent),
         font_family: family.into(),
         font_size: px(adwaita::typography::pt_to_px(points, 96.)),
+        clock: locale.clock,
+        first_weekday: locale.first_weekday,
         ..Theme::default()
     }
 }

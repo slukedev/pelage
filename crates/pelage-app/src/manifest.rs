@@ -117,6 +117,9 @@ pub struct Icon {
     pub android_inset: u8,
     /// Scalable icon for Linux, copied as is.
     pub linux_svg: Option<PathBuf>,
+    /// The app's own symbolic icons, each `<name>-symbolic.svg`, installed into hicolor so the
+    /// icon theme finds them by name on Linux.
+    pub symbols: Vec<PathBuf>,
 }
 
 /// The default Android inset: 21 dp per side keeps the art in the 66 dp safe zone.
@@ -336,6 +339,8 @@ struct RawIcon {
     background: Option<String>,
     android_inset: Option<i64>,
     linux_svg: Option<String>,
+    #[serde(default)]
+    symbols: Vec<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -660,6 +665,19 @@ impl RawIcon {
         {
             return Err(Error::invalid("[icon] linux_svg", "must name an .svg file"));
         }
+        let mut symbols: Vec<PathBuf> = Vec::new();
+        for value in &self.symbols {
+            let path = relative_path("[icon] symbols", value)?;
+            let name = symbol_name(&path)
+                .map_err(|why| Error::invalid("[icon] symbols", format!("{value:?} {why}")))?;
+            if symbols.iter().any(|p| symbol_name(p).ok() == Some(name)) {
+                return Err(Error::invalid(
+                    "[icon] symbols",
+                    format!("{name} is listed twice"),
+                ));
+            }
+            symbols.push(path);
+        }
         let background = self
             .background
             .as_deref()
@@ -682,8 +700,35 @@ impl RawIcon {
             background,
             android_inset,
             linux_svg,
+            symbols,
         })
     }
+}
+
+/// The icon name a symbol file installs as: its file stem, which must end in `-symbolic` and
+/// hold only ASCII letters, digits, `-`, `_` and `.`.
+pub fn symbol_name(path: &Path) -> std::result::Result<&str, &'static str> {
+    if path
+        .extension()
+        .is_none_or(|e| !e.eq_ignore_ascii_case("svg"))
+    {
+        return Err("must name an .svg file");
+    }
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or("must have a UTF-8 file name")?;
+    if !stem.ends_with("-symbolic") || stem == "-symbolic" {
+        return Err("must be named <icon>-symbolic.svg, as freedesktop symbolic icons are");
+    }
+    if !stem
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        || stem.starts_with('.')
+    {
+        return Err("must be named with ASCII letters, digits, '-', '_' and '.'");
+    }
+    Ok(stem)
 }
 
 impl RawPlatforms {

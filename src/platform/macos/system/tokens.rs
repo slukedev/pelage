@@ -295,6 +295,7 @@ const DISTRIBUTED_NOTIFICATIONS: &[&str] = &[
 const LOCAL_NOTIFICATIONS: &[&str] = &[
     "NSSystemColorsDidChangeNotification",
     "NSApplicationDidChangeScreenParametersNotification",
+    crate::platform::apple::locale::CHANGED,
 ];
 
 define_class!(
@@ -336,6 +337,7 @@ fn bump(cx: &AsyncApp) {
 fn feed_theme(cx: &mut App) {
     let workspace = NSWorkspace::sharedWorkspace();
     let (appearance, accent) = (current_appearance(), accent());
+    let (clock, first_weekday) = crate::platform::apple::locale::read();
     theme::feed(cx, |theme| {
         theme.appearance = appearance;
         theme.accent = accent;
@@ -344,6 +346,8 @@ fn feed_theme(cx: &mut App) {
         theme.reduced_transparency = workspace.accessibilityDisplayShouldReduceTransparency();
         theme.font_family = system_font_family().into();
         theme.font_size = system_font_size();
+        theme.clock = clock;
+        theme.first_weekday = first_weekday;
     });
 }
 

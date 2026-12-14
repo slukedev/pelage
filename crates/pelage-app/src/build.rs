@@ -140,6 +140,7 @@ impl Plan {
         ]
         .into_iter()
         .flatten()
+        .chain(&icon.symbols)
         {
             instructions.push(format!(
                 "cargo:rerun-if-changed={}",

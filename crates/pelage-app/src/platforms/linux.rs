@@ -33,6 +33,12 @@ pub(crate) fn generate(manifest: &Manifest, icons: &mut Icons, out: &mut Output)
     if let Some(svg) = &icons.linux_svg {
         out.write(&format!("linux/icons/hicolor/scalable/apps/{id}.svg"), svg)?;
     }
+    for (name, svg) in &icons.symbols {
+        out.write(
+            &format!("linux/icons/hicolor/symbolic/apps/{name}.svg"),
+            svg,
+        )?;
+    }
     Ok(())
 }
 

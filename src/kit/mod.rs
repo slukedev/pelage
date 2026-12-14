@@ -16,7 +16,7 @@ mod design;
 mod interaction;
 mod native_view;
 
-pub use animated::Animated;
+pub use animated::{Animated, Crossfade};
 pub use design::{
     Container, Design, DesignStyled, FocusRing, Idiom, Radii, Spacing, StateLayers, TextRole,
     TypeStyle,
@@ -25,7 +25,10 @@ pub use interaction::{Control, Interaction};
 pub use native_view::{NativeView, NoView, PlatformView, ViewEvents, native_view};
 
 pub use crate::core::a11y::{accessible_name, titled_name};
-pub use crate::core::motion::{Animation, Curve, Easing, Motion, Spring, animate};
+pub use crate::core::motion::{
+    Animation, CROSSFADE, Curve, Easing, Frame, Motion, Spring, WhenReduced, animate,
+    animate_frame, system_reduces_motion,
+};
 pub use crate::core::theme::{Appearance, SystemColor};
 pub use crate::core::value::{ControlSize, Layer, NativeValue};
 

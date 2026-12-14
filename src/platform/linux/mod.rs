@@ -10,6 +10,7 @@ pub(crate) mod feedback;
 pub(crate) mod glyph;
 pub(crate) mod icons;
 pub(crate) mod kit;
+pub(crate) mod locale;
 pub(crate) mod menus;
 pub(crate) mod popover;
 pub(crate) mod root;

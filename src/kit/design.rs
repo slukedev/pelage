@@ -201,7 +201,8 @@ impl Design {
         content.opacity(self.state_alpha(interaction))
     }
 
-    /// An animation of `easing` starting now, already over under Reduce Motion.
+    /// An animation of `easing` starting now. Under Reduce Motion it lands at once and crossfades
+    /// for [`CROSSFADE`](crate::CROSSFADE).
     pub fn animation(&self, easing: Easing) -> Animation {
         Animation::new(easing, self.reduced_motion)
     }
@@ -426,10 +427,9 @@ pub(crate) mod tests {
         };
         let design = Design::assemble(table(), ink(), &theme, 1.);
         assert_eq!(design.appearance, Appearance::Dark);
-        assert!(
-            design
-                .animation(Motion::APPLE.standard)
-                .is_done(std::time::Instant::now())
-        );
+        let animation = design.animation(Motion::APPLE.standard);
+        let now = std::time::Instant::now();
+        assert_eq!(animation.progress(now), 1.);
+        assert!(animation.is_done(now + crate::CROSSFADE));
     }
 }

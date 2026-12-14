@@ -200,6 +200,7 @@ pub(crate) fn toast(view: ToastView, window: &mut Window, _: &mut App) -> AnyEle
                 easing: Motion::APPLE.exit,
                 started,
                 reduced: false,
+                when_reduced: crate::core::motion::WhenReduced::Jump,
             };
             let progress = animate(window, &exit);
             let sink = if view.reduced_motion { 0. } else { 8. };
@@ -215,6 +216,7 @@ pub(crate) fn toast(view: ToastView, window: &mut Window, _: &mut App) -> AnyEle
                 easing,
                 started: view.entered,
                 reduced: false,
+                when_reduced: crate::core::motion::WhenReduced::Jump,
             };
             let progress = animate(window, &enter);
             let travel = if view.reduced_motion {

@@ -17,6 +17,10 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 - `present_sheet` and `dismiss_sheet`: a GPUI view as a page sheet with detents on iOS and a window sheet on macOS. `gpui_ios` presents `Dialog` windows instead of making them the scene's root.
 - Swipe actions on iOS form rows: `FormRow::leading_swipe`, `trailing_swipe` and `swipe_action`.
 - Android: `NativeNavigation` as Material 3 Expressive's navigation bar and navigation rail, pages pushed and popped with Material's shared axis motion and a predictive back preview, and each `native_page` bar as top app bar actions, a floating action button or FAB menu, a floating toolbar (`NativePage::toolbar`) and a search bar with its search view (`NativePage::search`, `page_search`). `present_sheet` is a modal bottom sheet dragged between its detents, and form rows take swipe actions. The `sections` example shows them.
+- `pelage::icons::register`: an app's own symbolic icons by name, drawn on Linux without installing them; a registered name wins over the icon theme. `pelage-app` installs `[icon] symbols` (`<name>-symbolic.svg`) into hicolor's `symbolic/apps`.
+- `Theme::clock` (`ClockFormat`) and `Theme::first_weekday` (`Weekday`), followed live: the locale and the user's own settings on macOS and iOS, the user locale on Windows, GNOME's `clock-format` with the locale behind it on Linux, and `DateFormat.is24HourFormat` and the regional first day on Android. The Linux date picker starts its weeks there.
+- `pelage::window_state`: `restore`, `save` and `remember` keep a window's size, position, display and maximized or full screen state between launches, clamped to the displays there are now.
+- Reduce Motion as a crossfade: `Animation::new` and `Animated` land at once and fade over `CROSSFADE` (150 ms) while the system asks for reduced motion, following the setting live; `Animation::jump_when_reduced` keeps the old jump, `Animation::crossfade`, `animate_frame` and `Animated::crossfade` give the fade.
 
 ### Changed
 
@@ -25,6 +29,7 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 
 ### Fixed
 
+- Linux: `native_context_menu` takes its child's size instead of filling its parent, as on the other platforms, so a row keeps its height in a list.
 - Android: a render thread panic aborts instead of freezing the window, the startup renderer never touches a destroyed surface, and a swapchain that keeps refusing frames is redrawn only four times.
 - Android: a frame painted before an edit's handler runs no longer undoes the edit, and hidden controls stay composed, so a scroll never rebuilds them.
 - An inverted stepper, level or slider range no longer crashes a TalkBack adjust.

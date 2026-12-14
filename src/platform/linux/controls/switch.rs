@@ -91,6 +91,7 @@ impl ComposedElement for NativeSwitch {
                     easing: Easing::Curve(EASE_OUT_CUBIC, adw::SWITCH_SLIDE),
                     started,
                     reduced: p.reduced_motion,
+                    when_reduced: crate::core::motion::WhenReduced::Jump,
                 };
                 let t = animate(window, &animation);
                 from + (target - from) * t

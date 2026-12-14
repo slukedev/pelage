@@ -4,14 +4,31 @@ use std::time::Instant;
 
 use gpui::Window;
 
-use crate::core::motion::{Animation, Easing, animate};
+use crate::core::motion::{Animation, Easing, animate_frame};
 
 /// A number that eases toward the last target it was given, sampled by elapsed time.
 ///
 /// Keep one in keyed state (`window.use_keyed_state`) and call [`set`](Self::set) with the
 /// value the component should show each render: a changed target starts a move from wherever
 /// the value is now, so input in the middle of a move redirects it without a jump. Sampling
-/// with [`value`](Self::value) asks for another frame only while it moves.
+/// with [`value`](Self::value) asks for another frame only while it moves, at the display's
+/// rate.
+///
+/// Keyed state lives only while its key is rendered: a row that stops rendering mid-move, say
+/// because a data reload dropped it, loses its value with it. Keep such a row until its move has
+/// shown.
+///
+/// Under Reduce Motion the value lands at once and [`crossfade`](Self::crossfade) fades the
+/// change in over [`CROSSFADE`](crate::core::motion::CROSSFADE) instead, following the system's
+/// setting live:
+///
+/// ```ignore
+/// let fill = window.use_keyed_state("fill", cx, |_, _| Animated::new(0.));
+/// fill.update(cx, |fill, _| fill.set(target, design.motion.quick, design.reduced_motion));
+/// let fill = fill.read(cx);
+/// let scale = fill.value(window);
+/// let opacity = fill.crossfade(window).map_or(1., |fade| fade.amount);
+/// ```
 #[derive(Copy, Clone, PartialEq, Debug)]
 pub struct Animated {
     from: f32,
@@ -33,20 +50,33 @@ impl Animated {
     }
 
     /// Moves toward `target` with `easing`; nothing changes when it already is the target.
-    /// With `reduced` (Reduce Motion) it is there at once.
+    /// With `reduced` (Reduce Motion), or while the system asks for reduced motion, it is
+    /// there at once and crossfades.
     pub fn set(&mut self, target: f32, easing: Easing, reduced: bool) {
         self.set_at(target, easing, reduced, Instant::now());
     }
 
-    /// The value now, asking `window` for another frame while it moves.
+    /// The value now, asking `window` for another frame while it moves or crossfades.
     pub fn value(&self, window: &Window) -> f32 {
         match &self.animation {
             Some(animation) => {
-                let progress = animate(window, animation);
+                let progress = animate_frame(window, animation).progress;
                 self.from + (self.to - self.from) * progress
             }
             None => self.to,
         }
+    }
+
+    /// While Reduce Motion turns the last move into a crossfade: the value it moved from, to
+    /// draw fading out, and how far the new value has faded in. `None` once it is done, or
+    /// when motion is not reduced.
+    pub fn crossfade(&self, window: &Window) -> Option<Crossfade> {
+        let animation = self.animation.as_ref()?;
+        let amount = animate_frame(window, animation).crossfade;
+        (amount < 1.).then_some(Crossfade {
+            from: self.from,
+            amount,
+        })
     }
 
     fn set_at(&mut self, target: f32, easing: Easing, reduced: bool, now: Instant) {
@@ -56,9 +86,8 @@ impl Animated {
         self.from = self.value_at(now);
         self.to = target;
         self.animation = Some(Animation {
-            easing,
             started: now,
-            reduced,
+            ..Animation::new(easing, reduced)
         });
     }
 
@@ -68,6 +97,15 @@ impl Animated {
             None => self.to,
         }
     }
+}
+
+/// A reduced move as a crossfade: draw [`from`](Self::from) at `1 - amount` under the new
+/// value at `amount`.
+#[derive(Copy, Clone, PartialEq, Debug)]
+pub struct Crossfade {
+    pub from: f32,
+    /// 0 to 1.
+    pub amount: f32,
 }
 
 #[cfg(test)]

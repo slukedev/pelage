@@ -13,12 +13,18 @@ mod platform;
 
 pub mod controls;
 pub mod dialogs;
+pub mod icons;
 pub mod kit;
 pub mod system;
+pub mod window_state;
 
 pub use crate::core::exec::{Debounce, Latest, Ticket, debounce, spawn_background};
+pub use crate::core::locale::{ClockFormat, Weekday};
 pub use crate::core::menu::{MenuCommand, MenuSection, TextCommand};
-pub use crate::core::motion::{Animation, Curve, Easing, Motion, Spring, animate};
+pub use crate::core::motion::{
+    Animation, CROSSFADE, Curve, Easing, Frame, Motion, Spring, WhenReduced, animate,
+    animate_frame, system_reduces_motion,
+};
 pub use crate::core::sidebar::{
     SidebarDiff, SidebarDrop, SidebarExpand, SidebarIcon, SidebarItem, SidebarMove, sidebar_group,
     sidebar_item,

@@ -248,6 +248,11 @@ name = "linux_click"
 path = "probes/linux_click.rs"
 required-features = ["gpui_linux/x11"]
 
+# Every platform: keyed `Animated` state in a view's render keeps frames coming while it moves.
+[[example]]
+name = "animated_fill"
+path = "probes/animated_fill.rs"
+
 [[example]]
 name = "button"
 path = "examples/button.rs"

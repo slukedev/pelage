@@ -71,6 +71,7 @@ impl Transition {
             easing: if reduced { FADE } else { AXIS },
             started,
             reduced: false,
+            when_reduced: crate::core::motion::WhenReduced::Jump,
         })
     }
 
