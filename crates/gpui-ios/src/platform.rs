@@ -122,12 +122,19 @@ impl PlatformState {
         windows.iter().filter_map(Weak::upgrade).collect()
     }
 
-    /// The window shown in the scene: the newest open one.
+    /// The window shown in the scene: the newest open one that is not presented over another.
     fn front_window(&self) -> Option<Rc<WindowState>> {
         self.live_windows()
             .into_iter()
             .rev()
-            .find(|window| !window.is_closed())
+            .find(|window| !window.is_closed() && !window.is_presented_kind())
+    }
+
+    /// The window in front of the person: a presented one on screen, else the scene's.
+    fn top_window(&self) -> Option<Rc<WindowState>> {
+        self.live_windows().into_iter().rev().find(|window| {
+            !window.is_closed() && (!window.is_presented_kind() || window.is_attached())
+        })
     }
 
     fn attach_front_window(&self) {
@@ -277,7 +284,7 @@ impl Platform for IosPlatform {
 
     fn active_window(&self) -> Option<AnyWindowHandle> {
         self.0
-            .front_window()
+            .top_window()
             .filter(|window| window.is_active())
             .map(|window| window.handle)
     }
