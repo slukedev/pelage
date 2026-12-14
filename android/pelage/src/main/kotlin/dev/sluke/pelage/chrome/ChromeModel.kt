@@ -12,6 +12,8 @@ internal object TabChannel {
     const val INSET_RIGHT = 2
     const val INSET_BOTTOM = 3
     const val BACK = 4
+    const val BACK_PROGRESS = 5
+    const val BACK_CANCEL = 6
 }
 
 /** Event channels on the page chrome node, as `chrome.rs` numbers them. */

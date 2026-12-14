@@ -1,26 +1,35 @@
 //! [`NativeNavigation`] on Android: the tabs as Material 3 Expressive's navigation bar under
 //! 600 dp and navigation rail from there (expanded from 1200 dp), Kotlin drawing either over
 //! GPUI's surface; each tab keeps its own stack of pages, the selected tab's top page drawn under
-//! the top app bar. A pushed page's bar shows the back arrow, and the system back gesture, with
-//! its predictive preview, pops it. Each page's [`NativePage`] bar becomes its top app bar
+//! the top app bar. Pages push and pop with Material's shared axis; a pushed page's bar shows
+//! the back arrow, and the system back gesture scrubs the pop as it goes, as Navigation Compose
+//! does. Each page's [`NativePage`] bar becomes its top app bar
 //! actions, floating action button and floating toolbar ([`chrome`](super::chrome)).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 #[cfg(target_os = "android")]
 use gpui::{
     AnyElement, Bounds, Element, ElementId, GlobalElementId, InspectorElementId,
-    InteractiveElement, IntoElement, LayoutId, ParentElement, Pixels, Styled, div,
+    InteractiveElement, IntoElement, LayoutId, ParentElement, Pixels, Styled, div, px,
 };
 use gpui::{AnyWindowHandle, App, AsyncWindowContext, Global, SharedString, Window};
 
 #[cfg(target_os = "android")]
-use crate::controls::navigation::{NativePage, NativePages, PageRef};
-use crate::controls::navigation::{Tab, TabAccessory};
+use crate::controls::navigation::{NativePage, NativePages};
+use crate::controls::navigation::{PageRef, Tab, TabAccessory};
+use crate::core::motion::{Animation, Curve, Easing};
+#[cfg(target_os = "android")]
+use crate::core::theme::Theme;
 #[cfg(target_os = "android")]
 use crate::platform::android::chrome;
+#[cfg(target_os = "android")]
+use crate::platform::android::root::native_opacity;
+#[cfg(target_os = "android")]
+use crate::platform::android::rules::{PageMotion, shared_axis};
 
 type TabHandler = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 type StackHandler = Rc<dyn Fn(&SharedString, &[SharedString], &mut Window, &mut App)>;
@@ -35,6 +44,55 @@ pub(crate) struct State {
     on_stack: RefCell<Option<StackHandler>>,
     /// Bumped by every change Kotlin shows; the tab bar's props are rewritten only then.
     generation: Cell<u64>,
+    transition: RefCell<Option<Transition>>,
+    /// Set while a back gesture's pop lands, so the pop keeps the gesture's transition.
+    committing: Cell<bool>,
+}
+
+/// Material's emphasized decelerate curve over the shared axis's 300 ms.
+const AXIS: Easing = Easing::Curve(Curve::new(0.05, 0.7, 0.1, 1.), Duration::from_millis(300));
+/// Reduce Motion crossfades instead.
+const FADE: Easing = Easing::Curve(Curve::LINEAR, Duration::from_millis(150));
+
+/// A push or pop under way: `t` runs from `from` to `to` once `started`, or rests at `from`
+/// while a back gesture scrubs it.
+pub(crate) struct Transition {
+    pub(crate) leaving: PageRef,
+    pub(crate) arriving: PageRef,
+    pub(crate) forward: bool,
+    from: f32,
+    to: f32,
+    started: Option<Instant>,
+}
+
+impl Transition {
+    fn animation(&self, reduced: bool) -> Option<Animation> {
+        self.started.map(|started| Animation {
+            easing: if reduced { FADE } else { AXIS },
+            started,
+            reduced: false,
+        })
+    }
+
+    /// Where the transition is, and whether it has finished.
+    pub(crate) fn at(&self, window: &Window, reduced: bool) -> (f32, bool) {
+        match self.animation(reduced) {
+            Some(motion) => {
+                let p = crate::core::motion::animate(window, &motion);
+                let done = motion.is_done(Instant::now());
+                (self.from + (self.to - self.from) * p, done)
+            }
+            None => (self.from, false),
+        }
+    }
+}
+
+fn page_ref(tab: &SharedString, pages: &[SharedString]) -> PageRef {
+    PageRef {
+        tab: tab.clone(),
+        key: pages.last().cloned().unwrap_or_else(|| tab.clone()),
+        depth: pages.len(),
+    }
 }
 
 /// A window's tabs and their stacks of pages; see the iOS documentation of this type.
@@ -59,6 +117,8 @@ impl NativeNavigation {
             on_select: RefCell::default(),
             on_stack: RefCell::default(),
             generation: Cell::new(1),
+            transition: RefCell::default(),
+            committing: Cell::new(false),
         }));
         if cx.try_global::<Navigations>().is_none() {
             cx.on_window_closed(|cx, closed| {
@@ -100,6 +160,7 @@ impl NativeNavigation {
         }
         if self.0.selected.borrow().as_deref() != Some(id) {
             *self.0.selected.borrow_mut() = Some(SharedString::from(id.to_owned()));
+            *self.0.transition.borrow_mut() = None;
             self.changed();
         }
     }
@@ -114,14 +175,28 @@ impl NativeNavigation {
     }
 
     pub fn set_stack(&self, tab: &str, pages: &[SharedString]) {
+        let tab = SharedString::from(tab.to_owned());
         let old = self
             .0
             .stacks
             .borrow_mut()
-            .insert(SharedString::from(tab.to_owned()), pages.to_vec());
-        if old.as_deref() != Some(pages) {
-            self.changed();
+            .insert(tab.clone(), pages.to_vec())
+            .unwrap_or_default();
+        if old == pages {
+            return;
         }
+        let shown = self.0.selected.borrow().as_ref() == Some(&tab);
+        if shown && !self.0.committing.get() {
+            *self.0.transition.borrow_mut() = Some(Transition {
+                leaving: page_ref(&tab, &old),
+                arriving: page_ref(&tab, pages),
+                forward: pages.len() > old.len(),
+                from: 0.,
+                to: 1.,
+                started: Some(Instant::now()),
+            });
+        }
+        self.changed();
     }
 
     pub fn stack(&self, tab: &str) -> Vec<SharedString> {
@@ -193,6 +268,7 @@ impl NativeNavigation {
             return;
         }
         *self.0.selected.borrow_mut() = Some(id.clone());
+        *self.0.transition.borrow_mut() = None;
         self.0.generation.set(self.0.generation.get() + 1);
         let handler = self.0.on_select.borrow().clone();
         if let Some(handler) = handler {
@@ -201,7 +277,38 @@ impl NativeNavigation {
         window.refresh();
     }
 
-    /// A person went back on the selected tab: the app hears it as a pop.
+    /// The back gesture's progress over a pushed page: the pop, scrubbed to `progress`.
+    pub(crate) fn preview(&self, progress: f32, window: &mut Window) {
+        let Some(tab) = self.selected_tab() else {
+            return;
+        };
+        let pages = self.stack(&tab);
+        if pages.is_empty() {
+            return;
+        }
+        *self.0.transition.borrow_mut() = Some(Transition {
+            leaving: page_ref(&tab, &pages),
+            arriving: page_ref(&tab, &pages[..pages.len() - 1]),
+            forward: false,
+            from: progress.clamp(0., 1.),
+            to: progress.clamp(0., 1.),
+            started: None,
+        });
+        window.refresh();
+    }
+
+    /// The back gesture was let go before it committed: the page settles back.
+    pub(crate) fn cancel_preview(&self, window: &mut Window) {
+        let mut transition = self.0.transition.borrow_mut();
+        if let Some(scrub) = transition.as_mut().filter(|t| t.started.is_none()) {
+            scrub.to = 0.;
+            scrub.started = Some(Instant::now());
+        }
+        window.refresh();
+    }
+
+    /// A person went back on the selected tab: the app hears it as a pop. A gesture's pop
+    /// finishes from where the gesture left it.
     pub(crate) fn back(&self, window: &mut Window, cx: &mut App) {
         let Some(tab) = self.selected_tab() else {
             return;
@@ -210,7 +317,20 @@ impl NativeNavigation {
         if pages.pop().is_none() {
             return;
         }
+        let scrubbed = {
+            let mut transition = self.0.transition.borrow_mut();
+            match transition.as_mut().filter(|t| t.started.is_none()) {
+                Some(scrub) => {
+                    scrub.to = 1.;
+                    scrub.started = Some(Instant::now());
+                    true
+                }
+                None => false,
+            }
+        };
+        self.0.committing.set(scrubbed);
         self.set_stack(&tab, &pages);
+        self.0.committing.set(false);
         let handler = self.0.on_stack.borrow().clone();
         if let Some(handler) = handler {
             handler(&tab, &pages, window, cx);
@@ -239,15 +359,67 @@ impl NativePages {
         let Some(tab) = navigation.selected_tab() else {
             return div().size_full().into_any_element();
         };
-        let pages = navigation.stack(&tab);
-        let page = PageRef {
-            key: pages.last().cloned().unwrap_or_else(|| tab.clone()),
-            depth: pages.len(),
-            tab,
+        let page = page_ref(&tab, &navigation.stack(&tab));
+        let reduced = Theme::global(cx).reduced_motion;
+        let moving = {
+            let mut transition = navigation.0.transition.borrow_mut();
+            let at = transition
+                .as_ref()
+                .filter(|t| t.leaving.tab == tab)
+                .map(|t| t.at(window, reduced));
+            match at {
+                Some((t, false)) => transition
+                    .as_ref()
+                    .map(|m| (m.leaving.clone(), m.arriving.clone(), m.forward, t)),
+                _ => {
+                    *transition = None;
+                    None
+                }
+            }
         };
+        let Some((leaving, arriving, forward, t)) = moving else {
+            return self.page(&page, None, window, cx);
+        };
+        let (out, into) = shared_axis(t, forward, reduced);
+        let leaving = self.page(&leaving, Some(out), window, cx);
+        let arriving = self.page(&arriving, Some(into), window, cx);
+        // The page painted last declares the bar, so the bar changes halfway through.
+        let (under, over) = if t < 0.5 {
+            (arriving, leaving)
+        } else {
+            (leaving, arriving)
+        };
+        div()
+            .relative()
+            .size_full()
+            .child(under)
+            .child(over)
+            .into_any_element()
+    }
+
+    fn page(
+        &self,
+        page: &PageRef,
+        motion: Option<PageMotion>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
         let id = ElementId::Name(format!("pelage-page:{}:{}", page.tab, page.key).into());
-        let child = (self.content)(&page, window, cx);
-        div().id(id).size_full().child(child).into_any_element()
+        let child = (self.content)(page, window, cx);
+        let Some(motion) = motion else {
+            return div().id(id).size_full().child(child).into_any_element();
+        };
+        native_opacity(
+            motion.opacity,
+            div()
+                .id(id)
+                .absolute()
+                .top_0()
+                .left(px(motion.dx))
+                .size_full()
+                .child(child),
+        )
+        .into_any_element()
     }
 }
 

@@ -32,12 +32,15 @@ const SUBMIT: u16 = 5;
 const PICK: u16 = 6;
 
 /// Channels on the tab bar node: a tab's id, the room the rail or bar takes from the page's
-/// left, right and bottom edges in dp, and Back on a pushed page.
+/// left, right and bottom edges in dp, and Back on a pushed page: committed, its gesture's
+/// progress, and the gesture let go.
 const TAB: u16 = 0;
 const INSET_LEFT: u16 = 1;
 const INSET_RIGHT: u16 = 2;
 const INSET_BOTTOM: u16 = 3;
 const BACK: u16 = 4;
+const BACK_PROGRESS: u16 = 5;
+const BACK_CANCEL: u16 = 6;
 
 thread_local! {
     /// The bar of the page painted this frame; the last one painted wins.
@@ -391,6 +394,35 @@ fn wire_tabs(host: &NativeHost, key: u64, state: &Rc<State>, navigation: &Native
         NativeNavigation(navigation).back(window, cx);
     });
     host.on_event_channel(key, key ^ u64::from(BACK), event_read(), Some(dispatch));
+    let weak = Rc::downgrade(&navigation.0);
+    let dispatch: NativeDispatch = Rc::new(move |value: Box<dyn Any>, window, _| {
+        let (Some(navigation), Ok(event)) = (weak.upgrade(), value.downcast::<NativeEvent>())
+        else {
+            return;
+        };
+        if let EventPayload::Number(progress) = event.payload {
+            NativeNavigation(navigation).preview(progress as f32, window);
+        }
+    });
+    host.on_event_channel(
+        key,
+        key ^ u64::from(BACK_PROGRESS),
+        event_read(),
+        Some(dispatch),
+    );
+    let weak = Rc::downgrade(&navigation.0);
+    let dispatch: NativeDispatch = Rc::new(move |value: Box<dyn Any>, window, _| {
+        let (Some(navigation), Ok(_)) = (weak.upgrade(), value.downcast::<NativeEvent>()) else {
+            return;
+        };
+        NativeNavigation(navigation).cancel_preview(window);
+    });
+    host.on_event_channel(
+        key,
+        key ^ u64::from(BACK_CANCEL),
+        event_read(),
+        Some(dispatch),
+    );
     for channel in [INSET_LEFT, INSET_RIGHT, INSET_BOTTOM] {
         let weak = Rc::downgrade(state);
         let dispatch: NativeDispatch = Rc::new(move |value: Box<dyn Any>, window, _| {

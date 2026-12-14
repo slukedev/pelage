@@ -75,14 +75,16 @@ internal fun TabNavigation(host: ControlHost) {
     val selected = node.string(Prop.TEXT).orEmpty()
     val covered = sheetCovers(host)
     val pick: (TabRow) -> Unit = { row -> if (!covered) host.sendText(node, row.id, TabChannel.PICK) }
-    // A pushed page pops when the gesture commits; the top app bar's arrow comes through here too.
+    // The gesture scrubs the pop in Rust and commits it; the top app bar's arrow comes through
+    // here too, with no progress.
     val pushed = node.double(Prop.VALUE, 0.0) > 0.0
     PredictiveBackHandler(enabled = pushed && !covered) { progress ->
         try {
-            progress.collect {}
+            progress.collect { host.sendNumber(node, it.progress.toDouble(), TabChannel.BACK_PROGRESS) }
             host.sendTap(node, TabChannel.BACK)
-        } catch (_: CancellationException) {
-            // The person let go before the gesture committed: the page stays.
+        } catch (cancelled: CancellationException) {
+            host.sendTap(node, TabChannel.BACK_CANCEL)
+            throw cancelled
         }
     }
     BoxWithConstraints(Modifier.fillMaxSize().outsideSheet(host)) {
