@@ -147,25 +147,6 @@ jobs:
           SMOKE_BINARY: target/aarch64-apple-ios-sim/release/examples/tabs
           SMOKE_NAME: tabs-scrolled
           SIMCTL_CHILD_NG_TABS_SCROLL: "1"
-          SIMCTL_CHILD_PELAGE_IOS_DIAG: "1"
-      - name: Smoke the tabs scrolled with an edge interaction (diag)
-        run: scripts/ios/smoke.sh tabs "$UDID" shots "$SMOKE_SECONDS"
-        env:
-          UDID: ${{ steps.simulator.outputs.udid }}
-          SMOKE_BINARY: target/aarch64-apple-ios-sim/release/examples/tabs
-          SMOKE_NAME: tabs-scrolled-edge
-          SIMCTL_CHILD_NG_TABS_SCROLL: "1"
-          SIMCTL_CHILD_PELAGE_IOS_DIAG: "1"
-          SIMCTL_CHILD_PELAGE_IOS_EDGE: "1"
-      - name: Smoke the tabs scrolled inside the page view (diag)
-        run: scripts/ios/smoke.sh tabs "$UDID" shots "$SMOKE_SECONDS"
-        env:
-          UDID: ${{ steps.simulator.outputs.udid }}
-          SMOKE_BINARY: target/aarch64-apple-ios-sim/release/examples/tabs
-          SMOKE_NAME: tabs-scrolled-page
-          SIMCTL_CHILD_NG_TABS_SCROLL: "1"
-          SIMCTL_CHILD_PELAGE_IOS_DIAG: "1"
-          SIMCTL_CHILD_PELAGE_IOS_REPARENT: "1"
       - name: Smoke the tabs with the sheet on the simulator
         run: scripts/ios/smoke.sh tabs "$UDID" shots "$SMOKE_SECONDS"
         env:

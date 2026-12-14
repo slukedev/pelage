@@ -14,7 +14,8 @@ use gpui::{
     GlobalElementId, Hsla, InspectorElementId, InteractiveElement, IntoElement, KeyDownEvent,
     LayoutId, ParentElement, Pixels, SharedString, Styled, Window, div, px,
 };
-use objc2_ui_kit::UIScrollView;
+use objc2::rc::Retained;
+use objc2_ui_kit::{UIScrollView, UIView};
 
 use crate::controls::navigation::{NativePage, NativePages, PageRef, Tab, TabAccessory};
 use crate::core::element::wrapper_element;
@@ -167,6 +168,15 @@ pub(crate) fn page_scrolls(window: &Window, cx: &App, scroll: &UIScrollView) {
     if let Some(navigation) = NativeNavigation::get(window, cx) {
         navigation.0.page_scrolls(&page.tab, &page.key, scroll);
     }
+}
+
+/// The view of the page painting now: UIKit gives a bar's scroll edge effect only to a content
+/// scroll view inside its page's view, so the page's outermost list is hosted there.
+pub(crate) fn page_view(window: &Window, cx: &App) -> Option<Retained<UIView>> {
+    let page = PAINTING.with_borrow(Clone::clone)?;
+    NativeNavigation::get(window, cx)?
+        .0
+        .page_view(&page.tab, &page.key)
 }
 
 pub(crate) fn insets(window: &Window, cx: &App) -> Option<(Pixels, Pixels)> {

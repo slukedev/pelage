@@ -665,15 +665,32 @@ impl Element for FormList {
             .size
             .height
             .max(window.viewport_size().height - mask.origin.y);
-        // A page's list runs under its bars and scrolls its rows under them.
-        let under = (!crate::platform::ios::scroll::is_nested())
+        // A page's list runs under its bars and scrolls its rows under them, inside the page's
+        // view, where the bars give it their scroll edge effect.
+        let outermost = !crate::platform::ios::scroll::is_nested();
+        let under = outermost
             .then(|| crate::platform::ios::tabs::under_bars(window, cx, bounds))
             .flatten();
         let frame = under.map_or(bounds, |under| under.frame);
         let mask = mask.union(&frame);
-        let list = host.place(element_key(id), Layer::Above, frame, mask, |mtm, _| {
-            List::new(mtm)
-        });
+        let page = outermost
+            .then(|| crate::platform::ios::tabs::page_view(window, cx))
+            .flatten();
+        let place = || {
+            host.place(element_key(id), Layer::Above, frame, mask, |mtm, _| {
+                List::new(mtm)
+            })
+        };
+        let list = match page {
+            Some(page) => {
+                let origin = page.convertPoint_toView(CGPoint::ZERO, Some(&gpui_view(window)));
+                let origin = gpui::point(px(origin.x as f32), px(origin.y as f32));
+                let mut placed = None;
+                NativeHost::within(&page, origin, || placed = Some(place()));
+                placed.expect("within runs its closure")
+            }
+            None => place(),
+        };
         list.sync_under_bars(under.map(|under| (under.top, under.bottom)));
         list.sync_keyboard(crate::core::scroll::keyboard_inset(
             frame.intersect(&mask).bottom().to_f64(),
@@ -837,7 +854,7 @@ impl Element for FormList {
         // Under a page's bars, only once the list clears them, or the row would land under them.
         let settled = under.is_some() || !crate::platform::ios::tabs::is_installed(window, cx);
         if let Some(row) = self.scroll_to.take().filter(|_| settled) {
-            list.scroll_to_row(row);
+            list.ask_scroll_to(row);
         }
     }
 }
@@ -911,7 +928,12 @@ struct ListIvars {
     tap: OnceCell<Retained<TapAway>>,
     /// The insets that clear a page's bars while the list runs under them.
     under: Cell<Option<(f64, f64)>>,
+    /// A row to scroll to after the next layout pass, and how many passes it may still take.
+    scroll_to: RefCell<Option<(String, u8)>>,
 }
+
+/// Layout passes a scroll to a row may take to land as the rows above it size themselves.
+const SCROLL_PASSES: u8 = 4;
 
 define_class!(
     /// A tap in the list outside the field being edited ends editing, as a tap on another row
@@ -991,6 +1013,15 @@ define_class!(
     struct List;
 
     unsafe impl NSObjectProtocol for List {}
+
+    impl List {
+        #[unsafe(method(layoutSubviews))]
+        fn layout_subviews(&self) {
+            // SAFETY: UIKit's own layout pass runs first, as overrides of it must.
+            let _: () = unsafe { msg_send![super(self), layoutSubviews] };
+            guard(|| self.land_scroll());
+        }
+    }
 
     unsafe impl UIScrollViewDelegate for List {
         #[unsafe(method(scrollViewDidScroll:))]
@@ -1143,24 +1174,40 @@ impl List {
             }
         }
     }
-    /// Puts `row` at the top of what shows, once per row asked for.
-    fn scroll_to_row(&self, row: String) {
+    /// Puts `row` at the top of what shows, once per row asked for. The scroll waits for UIKit's
+    /// own layout pass: rows size themselves only as they come into view, so it repeats until
+    /// the sizes above the row stop moving it.
+    fn ask_scroll_to(&self, row: String) {
         if self.ivars().model.borrow().scrolled.as_ref() == Some(&row) {
             return;
         }
+        self.ivars().model.borrow_mut().scrolled = Some(row.clone());
+        self.ivars().scroll_to.replace(Some((row, SCROLL_PASSES)));
+        self.setNeedsLayout();
+    }
+
+    /// Runs after UIKit lays the list out, while a scroll asked for is still landing.
+    fn land_scroll(&self) {
+        let Some((row, passes)) = self.ivars().scroll_to.take() else {
+            return;
+        };
         let Some(source) = self.ivars().source.borrow().clone() else {
             return;
         };
         let Some(path) = source.indexPathForItemIdentifier(&NSString::from_str(&row)) else {
             return;
         };
-        self.layoutIfNeeded();
+        let before = self.contentOffset();
         self.scrollToItemAtIndexPath_atScrollPosition_animated(
             &path,
             UICollectionViewScrollPosition::Top,
             false,
         );
-        self.ivars().model.borrow_mut().scrolled = Some(row);
+        let moved = (self.contentOffset().y - before.y).abs() > 0.5;
+        if moved && passes > 1 {
+            self.ivars().scroll_to.replace(Some((row, passes - 1)));
+            self.setNeedsLayout();
+        }
     }
 
     /// Under a page's bars the list keeps clear of them itself, as UIKit's automatic insets
@@ -1219,6 +1266,7 @@ impl List {
             clear: Cell::new(false),
             tap: OnceCell::new(),
             under: Cell::new(None),
+            scroll_to: RefCell::new(None),
         });
         // SAFETY: UICollectionView's designated initializer, with a list layout.
         let this: Retained<Self> = unsafe {

@@ -567,6 +567,13 @@ impl Shared {
             .setTabBarMinimizeBehavior(minimize_behavior(minimizes));
     }
 
+    /// The view of a page in the stack, the parent a page's list runs under the bars in.
+    pub(crate) fn page_view(&self, tab: &str, key: &str) -> Option<Retained<UIView>> {
+        let state = self.tab(tab)?;
+        self.page_if_any(&state, &SharedString::from(key.to_owned()))?
+            .viewIfLoaded()
+    }
+
     /// The scroll view a page's content scrolls with: the bar's large title collapses and the
     /// tab bar minimizes as it moves.
     pub(crate) fn page_scrolls(&self, tab: &str, key: &str, scroll: &UIScrollView) {
@@ -583,7 +590,6 @@ impl Shared {
                 NSDirectionalRectEdge::Top | NSDirectionalRectEdge::Bottom,
             );
         }
-        diag_dump(&page, scroll);
     }
 
     pub(crate) fn set_accessory(&self, accessory: Option<&TabAccessory>) {
@@ -892,11 +898,15 @@ fn animate(
     };
     to.setFrame(context.finalFrameForViewController(&to_vc));
     container.addSubview(&to);
-    // The pages are clear: GPUI draws them. UIKit needs a running animation to scrub the bar's.
-    to.setAlpha(0.);
+    // GPUI moves the pages, and the page's own list moves with GPUI's frame. UIKit needs a
+    // running animation to scrub the bar's, so an empty view of no size runs it.
+    let pace = UIView::initWithFrame(UIView::alloc(shared.mtm), CGRect::ZERO);
+    pace.setUserInteractionEnabled(false);
+    pace.setAlpha(0.);
+    container.addSubview(&pace);
     let animations = {
-        let to = to.clone();
-        RcBlock::new(move || to.setAlpha(1.))
+        let pace = pace.clone();
+        RcBlock::new(move || pace.setAlpha(1.))
     };
     let completion = {
         let weak = Rc::downgrade(shared);
@@ -904,7 +914,7 @@ fn animate(
         let context = context.retain();
         RcBlock::new(move |_: Bool| {
             guard(|| {
-                to.setAlpha(1.);
+                pace.removeFromSuperview();
                 let cancelled = context.transitionWasCancelled();
                 context.completeTransition(!cancelled);
                 if let Some(shared) = weak.upgrade() {
@@ -1252,66 +1262,5 @@ impl TapTarget {
         let this = Self::alloc(mtm).set_ivars(TapIvars { cx, tap });
         // SAFETY: NSObject's `init`.
         unsafe { msg_send![super(this), init] }
-    }
-}
-
-// DIAG: temporary, removed before merge.
-fn diag_dump(page: &UIViewController, scroll: &UIScrollView) {
-    thread_local! {
-        static ARMED: Cell<bool> = const { Cell::new(false) };
-    }
-    if std::env::var_os("PELAGE_IOS_DIAG").is_none() || ARMED.replace(true) {
-        return;
-    }
-    if std::env::var_os("PELAGE_IOS_EDGE").is_some() {
-        if let Some(nav) = page.navigationController() {
-            let bar = nav.navigationBar();
-            let interaction =
-                objc2_ui_kit::UIScrollEdgeElementContainerInteraction::new(page.mtm());
-            interaction.setScrollView(Some(scroll));
-            interaction.setEdge(UIRectEdge::Top);
-            bar.addInteraction(ProtocolObject::from_ref(&*interaction));
-            eprintln!("DIAG added edge interaction to {:p}", &*bar);
-        }
-    }
-    if std::env::var_os("PELAGE_IOS_REPARENT").is_some() {
-        if let Some(view) = page.view() {
-            view.addSubview(scroll);
-            eprintln!("DIAG moved the list into the page view {:p}", &*view);
-        }
-    }
-    let page = page.retain();
-    let scroll = scroll.retain();
-    let block =
-        RcBlock::new(move |_: NonNull<objc2_foundation::NSTimer>| diag_print(&page, &scroll));
-    // SAFETY: a main-thread timer whose block runs on the main thread.
-    let _ = unsafe {
-        objc2_foundation::NSTimer::scheduledTimerWithTimeInterval_repeats_block(4., false, &block)
-    };
-}
-
-fn diag_print(page: &UIViewController, scroll: &UIScrollView) {
-    let top = page.contentScrollViewForEdge(NSDirectionalRectEdge::Top);
-    let bottom = page.contentScrollViewForEdge(NSDirectionalRectEdge::Bottom);
-    eprintln!(
-        "DIAG scroll={:p} top={:?} bottom={:?} frame={:?} inset={:?} adjusted={:?} offset={:?} topfx hidden={} style={:?} bottomfx hidden={} style={:?}",
-        scroll,
-        top.as_ref().map(|v| &**v as *const UIScrollView),
-        bottom.as_ref().map(|v| &**v as *const UIScrollView),
-        scroll.frame(),
-        scroll.contentInset(),
-        scroll.adjustedContentInset(),
-        scroll.contentOffset(),
-        scroll.topEdgeEffect().isHidden(),
-        scroll.topEdgeEffect().style(),
-        scroll.bottomEdgeEffect().isHidden(),
-        scroll.bottomEdgeEffect().style(),
-    );
-    if let Some(window) = scroll.window() {
-        // SAFETY: a debugging method every UIView answers with an NSString.
-        let text: Retained<NSString> = unsafe { msg_send![&*window, recursiveDescription] };
-        for line in text.to_string().lines() {
-            eprintln!("DIAG {line}");
-        }
     }
 }
