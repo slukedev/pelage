@@ -729,8 +729,8 @@ impl Render for Gallery {
                 .text_color(system_color(SystemColor::Label))
                 .child(page),
         )
-        .title("Gallery")
-        .subtitle(self.page.title())
+        .sidebar_title("Gallery")
+        .title(self.page.title())
     }
 }
 

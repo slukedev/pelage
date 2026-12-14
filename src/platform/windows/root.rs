@@ -6,6 +6,7 @@ use gpui::{
 
 use crate::controls::toast::toast_layer;
 use crate::core::element::wrapper_element;
+use crate::core::sidebar::SidebarMetrics;
 use crate::core::theme::Theme;
 use crate::platform::windows::palette::chrome;
 use crate::platform::windows::sidebar::NativeSidebar;
@@ -197,7 +198,11 @@ impl NativeRoot {
         });
         menus::flush(cx);
         child.paint(window, cx);
-        sidebar::sync(window, cx, self.chrome + menus::bar_height(), bounds);
+        let top = self.chrome + menus::bar_height();
+        sidebar::sync(window, cx, top, bounds);
+        if NativeSidebar::get(window, cx).is_none() {
+            publish_metrics(top, window, cx);
+        }
         host.commit();
     }
 }
@@ -262,6 +267,23 @@ impl IntoElement for NativeRoot {
     fn into_element(self) -> Self {
         self
     }
+}
+
+/// Without a sidebar to publish them, the title and menu bars above the content as
+/// [`SidebarMetrics::chrome`].
+fn publish_metrics(top: Pixels, window: &mut Window, cx: &mut App) {
+    let metrics = SidebarMetrics {
+        chrome: gpui::size(px(0.), top),
+        ..SidebarMetrics::default()
+    };
+    if cx.try_global::<SidebarMetrics>() == Some(&metrics) {
+        return;
+    }
+    let handle = window.window_handle();
+    cx.defer(move |cx| {
+        cx.set_global(metrics);
+        let _ = handle.update(cx, |_, window, _| window.refresh());
+    });
 }
 
 /// Windows 11 22H2, the first with Mica as a window backdrop.

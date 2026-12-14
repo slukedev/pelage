@@ -174,6 +174,7 @@ fn publish_safe_area(
         top: visible.top() + bar,
         right: (viewport.width - visible.right()).max(px(right)),
         bottom: (viewport.height - visible.bottom()).max(px(bottom)),
+        chrome: gpui::Size::default(),
         thickness: px(0.),
         collapsed: true,
     };

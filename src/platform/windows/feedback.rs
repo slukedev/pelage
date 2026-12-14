@@ -519,6 +519,7 @@ impl ComposedElement for NativeForm {
     fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
         let ink = Rc::new(ink(cx));
         let sections = std::mem::take(&mut self.sections);
+        let header = self.header.take();
         div()
             .w_full()
             .flex()
@@ -532,6 +533,7 @@ impl ComposedElement for NativeForm {
                     .pb(px(36.))
                     .flex()
                     .flex_col()
+                    .children(header.map(|header| div().pb(px(30.)).child(header)))
                     .children(sections.into_iter().enumerate().map(|(index, section)| {
                         render_section(section, index == 0, &ink, window, cx)
                     })),

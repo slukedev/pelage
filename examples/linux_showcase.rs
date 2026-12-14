@@ -331,13 +331,19 @@ impl Render for Showcase {
             },
         );
         native_root(div().size_full().child(page).child(timing))
-            .title("Showcase")
-            .subtitle(if self.page.as_ref() == "list" {
-                "1000 rows"
+            .sidebar_title("Showcase")
+            .title(if self.page.as_ref() == "list" {
+                "List"
             } else {
                 "Controls"
             })
+            .subtitle(if self.page.as_ref() == "list" {
+                "1000 rows"
+            } else {
+                "Every control"
+            })
             .header_start(native_button("hb-new", "New").symbol("plus"))
+            .header_end(native_button("hb-share", "Share").symbol("square.and.arrow.up"))
     }
 }
 
@@ -346,6 +352,11 @@ fn main() {
         .unwrap_or_else(|_| "controls".into())
         .into();
     let frames = std::env::var_os("SHOWCASE_FRAMES").is_some();
+    // A narrower window shows the sidebar and the content one at a time.
+    let width = std::env::var("SHOWCASE_WIDTH")
+        .ok()
+        .and_then(|width| width.parse::<f32>().ok())
+        .unwrap_or(980.);
     gpui_platform::application().run(move |cx: &mut App| {
         tokens::init(cx);
         install_menus(cx);
@@ -361,13 +372,21 @@ fn main() {
         cx.on_action(|_: &Refresh, _| eprintln!("refresh"));
         cx.on_action(|_: &About, _| eprintln!("about"));
 
-        let bounds = Bounds::centered(None, size(px(980.), px(720.)), cx);
+        let bounds = Bounds::centered(None, size(px(width), px(720.)), cx);
         let options = gpui::WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..window_options()
         };
         cx.open_window(options, move |window, cx| {
-            let sidebar = NativeSidebar::install(window, cx, SidebarOptions::default());
+            let sidebar = NativeSidebar::install(
+                window,
+                cx,
+                SidebarOptions {
+                    reorderable: true,
+                    draggable_rows: true,
+                    ..SidebarOptions::default()
+                },
+            );
             sidebar.update(&[
                 sidebar_group("g-show", "Showcase").children([
                     sidebar_item("controls", "Controls").symbol("square.grid.2x2"),
@@ -380,12 +399,21 @@ fn main() {
                     sidebar_item("docs", "Documents")
                         .symbol("folder")
                         .children([
-                            sidebar_item("work", "Work").symbol("folder"),
-                            sidebar_item("taxes", "Taxes").symbol("folder"),
+                            sidebar_item("work", "Work")
+                                .symbol("folder")
+                                .draggable(true),
+                            sidebar_item("taxes", "Taxes")
+                                .symbol("folder")
+                                .draggable(true),
                         ]),
-                    sidebar_item("trash", "Trash").symbol("trash"),
+                    sidebar_item("trash", "Trash")
+                        .symbol("trash")
+                        .accepts_drops(true),
                 ]),
             ]);
+            sidebar.on_reorder(|moved, _, _| eprintln!("reorder {moved:?}"));
+            sidebar.on_drop_row(|dropped, _, _| eprintln!("drop row {dropped:?}"));
+            sidebar.on_drop_paths(|dropped, _, _| eprintln!("drop paths {dropped:?}"));
             sidebar.set_selected(Some(page.as_ref()));
             let view = cx.new(|_| Showcase {
                 page: page.clone(),

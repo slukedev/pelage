@@ -155,6 +155,7 @@ fn publish_safe_area(window: &mut Window, cx: &mut App) {
         top: top.map_or(visible.top(), |top| top.max(visible.top())),
         right: viewport.width - visible.right(),
         bottom: bars.map_or(bottom, |(_, tab_bar)| tab_bar.max(bottom)),
+        chrome: gpui::Size::default(),
         thickness: px(0.),
         collapsed: true,
     };

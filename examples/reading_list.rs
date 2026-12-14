@@ -1279,8 +1279,8 @@ impl Render for ReadingList {
                 .text_color(system_color(SystemColor::Label))
                 .child(content),
         )
-        .title("Reading List")
-        .subtitle(self.place.title());
+        .sidebar_title("Reading List")
+        .title(self.place.title());
         if self.os == Os::Linux && self.place != Place::Settings {
             root = root.header_start(self.add_button(cx));
         }

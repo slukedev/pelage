@@ -250,7 +250,16 @@ impl ComposedElement for NativeForm {
             }
             list.sections.push(Prepared { id, section, rows });
         }
-        list.into_any_element()
+        match self.header.take() {
+            Some(header) => div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(div().flex_none().child(header))
+                .child(list)
+                .into_any_element(),
+            None => list.into_any_element(),
+        }
     }
 }
 
