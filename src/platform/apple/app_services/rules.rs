@@ -157,9 +157,9 @@ pub(crate) fn keychain_status(status: i32) -> KeychainStatus {
         ERR_SEC_DUPLICATE_ITEM => KeychainStatus::Duplicate,
         ERR_SEC_MISSING_ENTITLEMENT => KeychainStatus::MissingEntitlement,
         ERR_SEC_USER_CANCELED | ERR_SEC_AUTH_FAILED => KeychainStatus::Error(SystemError::Denied),
-        ERR_SEC_INTERACTION_NOT_ALLOWED => KeychainStatus::Error(SystemError::Unavailable(
-            "the Keychain, until the device is unlocked".into(),
-        )),
+        // The device has not been unlocked since it started, or the login keychain is locked
+        // and no prompt may show.
+        ERR_SEC_INTERACTION_NOT_ALLOWED => KeychainStatus::Error(SystemError::Locked),
         ERR_SEC_NOT_AVAILABLE => {
             KeychainStatus::Error(SystemError::Unavailable("a Keychain".into()))
         }
@@ -412,16 +412,15 @@ mod tests {
     }
 
     #[test]
-    fn a_locked_or_missing_keychain_is_unavailable() {
-        for status in [ERR_SEC_INTERACTION_NOT_ALLOWED, ERR_SEC_NOT_AVAILABLE] {
-            assert!(
-                matches!(
-                    keychain_status(status),
-                    KeychainStatus::Error(SystemError::Unavailable(_))
-                ),
-                "{status}"
-            );
-        }
+    fn a_locked_keychain_is_locked_and_a_missing_one_unavailable() {
+        assert_eq!(
+            keychain_status(ERR_SEC_INTERACTION_NOT_ALLOWED),
+            KeychainStatus::Error(SystemError::Locked)
+        );
+        assert!(matches!(
+            keychain_status(ERR_SEC_NOT_AVAILABLE),
+            KeychainStatus::Error(SystemError::Unavailable(_))
+        ));
         assert!(matches!(missing_entitlement(), SystemError::Unavailable(_)));
     }
 

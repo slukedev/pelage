@@ -29,6 +29,7 @@ android/res/mipmap-xxxhdpi/ic_launcher.png
 android/res/mipmap-xxxhdpi/ic_launcher_round.png
 android/res/values/ic_launcher_background.xml
 android/res/values/strings.xml
+ios/App.entitlements
 ios/AppIcon-1024.png
 ios/Assets.xcassets/AccentColor.colorset/Contents.json
 ios/Assets.xcassets/AppIcon.appiconset/AppIcon-Dark.png
@@ -51,6 +52,7 @@ linux/icons/hicolor/512x512/apps/com.example.field-notes.png
 linux/icons/hicolor/64x64/apps/com.example.field-notes.png
 linux/icons/hicolor/scalable/apps/com.example.field-notes.svg
 linux/mime/packages/com.example.field-notes.xml
+macos/App.entitlements
 macos/AppIcon.icns
 macos/Info.plist
 windows/app-no-manifest.res

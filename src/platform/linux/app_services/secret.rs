@@ -107,9 +107,7 @@ fn service_error(error: dbus::Error) -> SystemError {
                 _ => bus::bus_error(&error, "the Secret Service"),
             }
         }
-        dbus::Error::Service(dbus::ServiceError::IsLocked(_)) => {
-            SystemError::Unavailable("an unlocked keyring".into())
-        }
+        dbus::Error::Service(dbus::ServiceError::IsLocked(_)) => SystemError::Locked,
         dbus::Error::Service(dbus::ServiceError::NoSession(_)) => {
             SystemError::Failed("the Secret Service closed the session".into())
         }
@@ -125,6 +123,15 @@ fn service_error(error: dbus::Error) -> SystemError {
     }
 }
 
+/// A dismissed unlock prompt leaves the keyring locked: that is [`SystemError::Locked`], not a
+/// refusal of this app.
+fn unlock_error(error: dbus::Error) -> SystemError {
+    match error {
+        dbus::Error::Dismissed => SystemError::Locked,
+        other => service_error(other),
+    }
+}
+
 fn keyring_error(error: oo7::Error) -> SystemError {
     match error {
         oo7::Error::DBus(error) => service_error(error),
@@ -135,9 +142,7 @@ fn keyring_error(error: oo7::Error) -> SystemError {
             Fault::Denied | Fault::Cancelled => SystemError::Denied,
             Fault::Other => SystemError::Failed(format!("Secret portal: {error}")),
         },
-        oo7::Error::File(oo7::file::Error::Locked) => {
-            SystemError::Unavailable("an unlocked keyring".into())
-        }
+        oo7::Error::File(oo7::file::Error::Locked) => SystemError::Locked,
         oo7::Error::File(_) => SystemError::Failed("the app's keyring file failed".into()),
     }
 }
@@ -173,7 +178,7 @@ async fn open(session: &mut Option<Service>) -> Result<Store, SystemError> {
     };
     let collection = service.default_collection().await.map_err(service_error)?;
     if collection.is_locked().await.map_err(service_error)? {
-        collection.unlock(None).await.map_err(service_error)?;
+        collection.unlock(None).await.map_err(unlock_error)?;
     }
     Ok(Store::Service(collection))
 }
@@ -235,7 +240,7 @@ pub(super) async fn load(service: &str, account: &str) -> Result<Option<Secret>,
                     return Ok(None);
                 };
                 if item.is_locked().await.map_err(service_error)? {
-                    item.unlock(None).await.map_err(service_error)?;
+                    item.unlock(None).await.map_err(unlock_error)?;
                 }
                 item.secret().await.map_err(service_error)?
             }
@@ -333,13 +338,18 @@ mod tests {
     }
 
     #[test]
-    fn a_locked_item_is_unavailable_and_errors_never_echo_the_service_text() {
-        assert!(matches!(
+    fn a_locked_item_is_locked_and_errors_never_echo_the_service_text() {
+        assert_eq!(
             service_error(dbus::Error::Service(dbus::ServiceError::IsLocked(
                 "ana".into()
             ))),
-            SystemError::Unavailable(_)
-        ));
+            SystemError::Locked
+        );
+        assert_eq!(unlock_error(dbus::Error::Dismissed), SystemError::Locked);
+        assert_eq!(
+            keyring_error(oo7::Error::File(oo7::file::Error::Locked)),
+            SystemError::Locked
+        );
         let text = service_error(dbus::Error::Service(dbus::ServiceError::NoSuchObject(
             "ana".into(),
         )))

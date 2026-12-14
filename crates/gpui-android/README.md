@@ -30,6 +30,10 @@ activity calls `on_reopen`.
 | `onDestroy` while finishing | windows close |
 | `onConfigurationChanged` | insets, density, display and appearance updated in place |
 
+GPUI's `App` has no lifecycle callback, so [`lifecycle_phase`] and [`observe_lifecycle`] give
+the current activity's phase to code outside the platform (`pelage::system::observe_app_phase`
+uses them).
+
 ## Threads
 
 GPUI's main thread is the UI thread. Main-thread tasks are queued in the dispatcher's own

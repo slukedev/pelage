@@ -12,9 +12,9 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::core::system::{
-    Activation, AppInfo, DeviceKind, NotificationAction, NotificationPermission,
-    NotificationResponse, ShareItem, SystemError, SystemInfo, Target, activations_for,
-    create_private_dir, normalize_os_app_id, targets_from_urls,
+    Activation, AppInfo, DeviceKind, NetworkState, NotificationAction, NotificationPermission,
+    NotificationResponse, Reachability, ShareItem, SystemError, SystemInfo, Target,
+    activations_for, create_private_dir, normalize_os_app_id, targets_from_urls,
 };
 
 /// `AppServices`' status codes; `AppServices.kt` declares the same numbers.
@@ -38,8 +38,31 @@ pub(crate) mod code {
     pub(crate) const NOT_ATTACHED: i32 = 9;
     /// No app can take what was shared.
     pub(crate) const NO_APP: i32 = 10;
+    /// The user has not unlocked the device since it started: credential storage is closed.
+    pub(crate) const LOCKED: i32 = 11;
     /// The answer comes later through `nativeAnswer`.
     pub(crate) const PENDING: i32 = -1;
+}
+
+/// `NetworkRules`' reachability codes; `NetworkWatch.kt` declares the same numbers.
+pub(crate) mod network {
+    pub(crate) const OFFLINE: i32 = 0;
+    /// A network that Android has not found to reach the internet: a captive portal, or a
+    /// local network only.
+    pub(crate) const LIMITED: i32 = 1;
+    pub(crate) const ONLINE: i32 = 2;
+}
+
+/// The default network as `NetworkWatch` reports it.
+pub(crate) fn network_state(reachability: i32, expensive: bool, constrained: bool) -> NetworkState {
+    let reachability = match reachability {
+        network::OFFLINE => Reachability::Offline,
+        network::LIMITED => Reachability::Limited,
+        network::ONLINE => Reachability::Online,
+        _ => return NetworkState::new(Reachability::Unknown, None, None),
+    };
+    let expensive = (reachability != Reachability::Offline).then_some(expensive);
+    NetworkState::new(reachability, expensive, Some(constrained))
 }
 
 /// The error a code that is not a success stands for.
@@ -56,6 +79,7 @@ pub(crate) fn error(status: i32) -> SystemError {
             SystemError::Unavailable("PelageActivity; AppServices was never attached to it".into())
         }
         code::NO_APP => SystemError::Unavailable("an app to share with".into()),
+        code::LOCKED => SystemError::Locked,
         code::FAILED => SystemError::Failed("Android refused the request".into()),
         other => SystemError::Failed(format!("unexpected answer {other} from AppServices")),
     }
@@ -462,6 +486,8 @@ mod tests {
             loaded(&[code::NO_KEYSTORE as u8]),
             Err(SystemError::Unavailable(_))
         ));
+        assert_eq!(loaded(&[code::LOCKED as u8]), Err(SystemError::Locked));
+        assert_eq!(deleted(code::LOCKED), Err(SystemError::Locked));
     }
 
     #[test]
@@ -721,5 +747,26 @@ mod tests {
         assert_eq!(read.len(), 2);
         assert!(matches!(&read[0], Activation::Notification(tap) if tap.action.is_none()));
         assert!(matches!(&read[1], Activation::OpenUrls(_)));
+    }
+
+    #[test]
+    fn the_default_network_reads_as_the_shared_state() {
+        let online = network_state(network::ONLINE, true, false);
+        assert_eq!(online.reachability, Reachability::Online);
+        assert_eq!(
+            (online.expensive, online.constrained),
+            (Some(true), Some(false))
+        );
+        let offline = network_state(network::OFFLINE, true, true);
+        assert_eq!(offline.reachability, Reachability::Offline);
+        assert_eq!((offline.expensive, offline.constrained), (None, Some(true)));
+        assert_eq!(
+            network_state(network::LIMITED, false, false).reachability,
+            Reachability::Limited
+        );
+        assert_eq!(
+            network_state(9, true, true),
+            NetworkState::new(Reachability::Unknown, None, None)
+        );
     }
 }

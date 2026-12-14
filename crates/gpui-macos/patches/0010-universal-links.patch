@@ -1,0 +1,75 @@
+Deliver universal links through application:continueUserActivity:restorationHandler:
+
+This change applies to zed-industries/zed 90d8514059561f0e44af0a32e84e1c329cef3232
+after patches/0001–0009. It uses string_from_ns, which 0008 adds.
+
+What it does:
+- An https link the app's associated domains claim (applinks:) reaches the
+  app delegate as an NSUserActivityTypeBrowsingWeb activity, not through
+  application:openURLs:. The delegate now answers it and hands the
+  activity's webpageURL to the same on_open_urls callback, so an app sees
+  universal links where it sees custom-scheme links. Any other activity
+  answers NO, as before.
+
+Re-apply on a roll: git apply --3way patches/0010-universal-links.patch
+---
+diff --git a/src/platform.rs b/src/platform.rs
+index e7d0d6c..bce192c 100644
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -149,6 +149,10 @@ unsafe fn build_classes() {
+                 sel!(application:openURLs:),
+                 open_urls as extern "C" fn(&mut Object, Sel, id, id),
+             );
++            decl.add_method(
++                sel!(application:continueUserActivity:restorationHandler:),
++                continue_user_activity as extern "C" fn(&mut Object, Sel, id, id, id) -> BOOL,
++            );
+ 
+             decl.add_method(
+                 sel!(onKeyboardLayoutChange:),
+@@ -1525,6 +1529,44 @@ extern "C" fn open_urls(this: &mut Object, _: Sel, _: id, urls: id) {
+     }
+ }
+ 
++/// A universal link (an https link the app's associated domains claim) arrives as a browsing
++/// activity; its URL goes where `application:openURLs:` sends links.
++extern "C" fn continue_user_activity(
++    this: &mut Object,
++    _: Sel,
++    _: id,
++    activity: id,
++    _: id,
++) -> BOOL {
++    let url = unsafe {
++        if activity.is_null() {
++            return NO;
++        }
++        let kind: id = msg_send![activity, activityType];
++        if crate::window::string_from_ns(kind).as_deref() != Some("NSUserActivityTypeBrowsingWeb") {
++            return NO;
++        }
++        let url: id = msg_send![activity, webpageURL];
++        if url.is_null() {
++            return NO;
++        }
++        match crate::window::string_from_ns(url.absoluteString()) {
++            Some(url) => url,
++            None => return NO,
++        }
++    };
++    let platform = unsafe { get_mac_platform(this) };
++    let mut lock = platform.0.lock();
++    if let Some(mut callback) = lock.open_urls.take() {
++        drop(lock);
++        callback(vec![url]);
++        platform.0.lock().open_urls.get_or_insert(callback);
++        YES
++    } else {
++        NO
++    }
++}
++
+ extern "C" fn handle_menu_item(this: &mut Object, _: Sel, item: id) {
+     unsafe {
+         let platform = get_mac_platform(this);

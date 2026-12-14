@@ -56,33 +56,44 @@ pub use crate::app_info;
 use crate::core::dialogs::OPENABLE_SCHEMES;
 pub use crate::core::system::{Activation, NotificationAction, NotificationResponse};
 pub use crate::core::system::{
-    AppDirs, AppInfo, Attention, Capability, DeviceKind, LoginItemStatus, Notification,
-    NotificationId, NotificationPermission, Os, Secret, ShareItem, ShareOutcome, SystemError,
-    SystemInfo,
+    AppDirs, AppInfo, AppPhase, Attention, BackgroundRun, Capability, DeviceKind, LoginItemStatus,
+    Notification, NotificationId, NotificationPermission, OPEN_URL_MAX_BYTES, Os,
+    REFRESH_INTERVAL_MAX, REFRESH_INTERVAL_MIN, RefreshSchedule, Secret, ShareItem, ShareOutcome,
+    SystemError, SystemInfo,
 };
 use crate::core::system::{
     AppInfoStore, RevealRequest, ShareRequest, clamp_badge, create_app_dirs, validate_account,
-    validate_awake_reason, validate_secret, validate_service,
+    validate_awake_reason, validate_secret, validate_service, variant_service,
 };
 pub use crate::core::system::{
     ClipboardContent, ClipboardOptions, NetworkState, PowerState, Reachability, SystemState,
     TaskbarProgress, ThermalState, Tray, TrayEvent, TrayIcon, TrayMenuItem,
 };
 use crate::core::system::{
-    activations_for, deliver_activation, subscribe_activations, targets_from_urls,
+    activations_for, check_open_url, deliver_activation, subscribe_activations, targets_from_urls,
+    validate_app_schemes,
+};
+pub use background::{
+    cancel_background_refresh, register_background_refresh, schedule_background_refresh,
 };
 pub use clipboard::{
     clipboard_change_count, dropped_files, file_drag_payload, read_clipboard, write_clipboard,
 };
-pub use state::{observe_system_state, system_state};
+pub use phase::{app_phase, observe_app_phase};
+pub use state::{observe_network, observe_system_state, system_state};
 pub use tray::{TrayItem, set_taskbar_progress, show_tray};
 
+mod background;
 mod clipboard;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub(crate) mod desktop_phase;
+mod phase;
 mod state;
 mod tray;
 
 #[cfg_attr(target_os = "android", allow(unused_imports))]
 pub(crate) use clipboard::write_with_gpui;
+pub(crate) use phase::PhaseUpdates;
 pub(crate) use state::{StateUpdates, StateWatch};
 pub(crate) use tray::{PlatformTray, TrayEvents};
 
@@ -355,6 +366,60 @@ pub fn open_urls(urls: Vec<String>) {
     }
 }
 
+/// Opens `url` in the user's handler for it, without a window: an `http` or `https` link in the
+/// default browser, a `mailto` link in the mail app. To open another scheme, such as a sign-in
+/// page's custom callback, use [`open_url_allowing`]. The link is checked first (at most
+/// 8 KiB, one line, a valid URL) and opened in its standard form.
+///
+/// - macOS: `NSWorkspace.openURL`.
+/// - iOS: `UIApplication.open(_:options:completionHandler:)`.
+/// - Windows: `ShellExecuteW` with `open`, off the UI thread.
+/// - Linux: the OpenURI portal, else `xdg-open`.
+/// - Android: a Custom Tab for web links, else an `ACTION_VIEW` intent.
+///
+/// It answers `Ok` once the system took the link: macOS, iOS, Windows and Linux report a link
+/// no app would open as [`SystemError::Failed`]; Android reports it as soon as it starts the
+/// activity.
+pub fn open_url(url: &str, cx: &App) -> Task<Result<(), SystemError>> {
+    open_url_allowing(url, &OPENABLE_SCHEMES, cx)
+}
+
+/// As [`open_url`], with the app's own list of schemes it may open. `file`, `content`,
+/// `intent`, `android-app`, `javascript`, `data` and `vbscript` links are refused whatever the
+/// list says.
+pub fn open_url_allowing(url: &str, schemes: &[&str], cx: &App) -> Task<Result<(), SystemError>> {
+    match check_open_url(url, schemes) {
+        Ok(url) => imp::open_url(url, cx),
+        Err(error) => Task::ready(Err(error)),
+    }
+}
+
+/// Makes the system open the app for links of `schemes` (`bureau` for `bureau://...`), where an
+/// install does not already. Links then arrive through [`on_activation`] as
+/// [`Activation::OpenUrls`]. Declare the same schemes in `NativeApp.toml`'s `[urls]`, which
+/// `pelage-app` writes into every package.
+///
+/// - macOS, iOS and Android, and Windows and Linux when installed from a package (MSIX,
+///   Flatpak, Snap, a system package's desktop entry): the package declares them. This checks
+///   the schemes and does nothing else.
+/// - Windows without a package: each scheme's `HKEY_CURRENT_USER\Software\Classes` key, which
+///   starts this executable with the link as its argument.
+/// - Linux without a package: a hidden desktop entry, `$XDG_DATA_HOME/applications/<id>.desktop`,
+///   that starts this executable (or its AppImage) with the link, listed for each
+///   `x-scheme-handler/<scheme>` in `$XDG_CONFIG_HOME/mimeapps.list`'s `[Added Associations]`.
+///   A default the user chose for the scheme stays theirs.
+///
+/// Pair it with [`single_instance`], so a link opened while the app runs reaches the running
+/// instance. Each scheme is 2 to 39 lowercase letters, digits, `+`, `-` and `.`, starting with
+/// a letter, and not a web, file, script or system scheme.
+pub fn register_url_schemes(schemes: &[&str], cx: &App) -> Task<Result<(), SystemError>> {
+    if let Err(error) = validate_app_schemes(schemes) {
+        return Task::ready(Err(error));
+    }
+    let schemes = schemes.iter().map(|scheme| (*scheme).to_owned()).collect();
+    imp::register_url_schemes(schemes, cx)
+}
+
 /// What [`single_instance`] made of this process.
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
 #[non_exhaustive]
@@ -433,7 +498,9 @@ pub fn request_attention(attention: Attention, window: &Window, cx: &App) {
 
 /// Secrets kept by the system's own store, encrypted and tied to this device: the Keychain on
 /// Apple platforms, Credential Manager on Windows, Secret Service on Linux, a Keystore key on
-/// Android. Each secret is named by the store's service and an account.
+/// Android. Each secret is named by the store's service and an account; a missing secret loads
+/// as `None`, and a store that is locked answers [`SystemError::Locked`] (the device not yet
+/// unlocked since it started, a keyring the user did not unlock), never `None`.
 ///
 /// Items are this device's only and readable once the user has unlocked it after a restart (on
 /// iOS, and on macOS in the data protection keychain,
@@ -460,6 +527,17 @@ impl SecureStore {
         Self {
             service: app_info().id,
         }
+    }
+
+    /// The app's store for one environment or purpose, `<app id>.<variant>`: say
+    /// `for_app_variant("development")` beside the production [`for_app`](Self::for_app), so a
+    /// development build never reads or overwrites production's secrets. Stores never see each
+    /// other's items on any platform. `variant` is 1 to 32 ASCII letters, digits and `-`,
+    /// starting with a letter.
+    pub fn for_app_variant(variant: &str) -> Result<Self, SystemError> {
+        Ok(Self {
+            service: variant_service(&app_info().id, variant)?,
+        })
     }
 
     pub fn service(&self) -> &str {
@@ -521,6 +599,17 @@ mod tests {
     #[test]
     fn the_apps_store_is_named_by_a_valid_id() {
         assert_eq!(validate_service(SecureStore::for_app().service()), Ok(()));
+    }
+
+    #[test]
+    fn a_variant_store_sits_beside_the_apps() {
+        let store = SecureStore::for_app_variant("development").expect("a valid variant");
+        assert_eq!(
+            store.service(),
+            format!("{}.development", SecureStore::for_app().service())
+        );
+        assert_ne!(store, SecureStore::for_app());
+        assert!(SecureStore::for_app_variant("dev.x").is_err());
     }
 
     #[test]

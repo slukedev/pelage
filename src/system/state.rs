@@ -7,7 +7,7 @@ use futures_util::StreamExt;
 use gpui::{App, Global, Subscription, Task};
 
 use super::imp;
-use crate::core::system::{StateUpdate, SystemState};
+use crate::core::system::{NetworkState, StateUpdate, SystemState};
 
 /// Where a platform reports changes. Sending never blocks and never calls into GPUI.
 pub(crate) type StateUpdates = mpsc::UnboundedSender<StateUpdate>;
@@ -39,7 +39,7 @@ pub fn system_state(cx: &mut App) -> SystemState {
 /// change, until the subscription is dropped. Nothing polls: each platform's own notifications
 /// drive it (`NSProcessInfo` and `NWPathMonitor` on Apple platforms, `PowerManager` and
 /// `NetworkInformation` on Windows, UPower and the NetworkMonitor and PowerProfileMonitor
-/// portals on Linux, `PowerManager` and `ConnectivityManager` on Android).
+/// portals on Linux, `ConnectivityManager` on Android).
 pub fn observe_system_state(
     cx: &mut App,
     mut on_change: impl FnMut(SystemState, &mut App) + 'static,
@@ -48,6 +48,27 @@ pub fn observe_system_state(
     cx.observe_global::<Watched>(move |cx| {
         let state = cx.global::<Watched>().state;
         on_change(state, cx);
+    })
+}
+
+/// Calls `on_change` on the UI thread with the network state each time it changes: when the
+/// device comes online or goes offline, or the connection becomes metered or constrained. Power
+/// and thermal changes do not call it. A sync client resumes on [`Reachability::Online`] here.
+/// Every platform reports it ([`Capability::Network`](crate::system::Capability::Network)).
+///
+/// [`Reachability::Online`]: crate::system::Reachability::Online
+pub fn observe_network(
+    cx: &mut App,
+    mut on_change: impl FnMut(NetworkState, &mut App) + 'static,
+) -> Subscription {
+    start(cx);
+    let mut last = cx.global::<Watched>().state.network;
+    cx.observe_global::<Watched>(move |cx| {
+        let network = cx.global::<Watched>().state.network;
+        if network != last {
+            last = network;
+            on_change(network, cx);
+        }
     })
 }
 

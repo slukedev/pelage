@@ -76,7 +76,7 @@ impl Observers {
 
 /// Unsubscribes when dropped.
 #[must_use = "dropping a Subscription unsubscribes"]
-pub struct Subscription(Option<Box<dyn FnOnce()>>);
+pub struct Subscription(pub(crate) Option<Box<dyn FnOnce()>>);
 
 impl Subscription {
     /// Keeps the subscription for the window's lifetime.

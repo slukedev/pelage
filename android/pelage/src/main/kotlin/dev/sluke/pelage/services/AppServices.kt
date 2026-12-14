@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
+import android.os.UserManager
 import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -44,6 +45,7 @@ object AppServices {
     const val NO_KEYSTORE = 8
     const val NOT_ATTACHED = 9
     const val NO_APP = 10
+    const val LOCKED = 11
     const val PENDING = -1
 
     private const val TAG = "pelage"
@@ -325,6 +327,7 @@ object AppServices {
     fun secureSave(service: String, account: String, secret: ByteArray): Int {
         try {
             if (onMain()) return FAILED
+            if (!userUnlocked()) return LOCKED
             val store = secureStore() ?: return NOT_ATTACHED
             return store.save(service, account, secret)
         } finally {
@@ -337,6 +340,7 @@ object AppServices {
     @Keep
     fun secureLoad(service: String, account: String): ByteArray {
         if (onMain()) return byteArrayOf(FAILED.toByte())
+        if (!userUnlocked()) return byteArrayOf(LOCKED.toByte())
         val store = secureStore() ?: return byteArrayOf(NOT_ATTACHED.toByte())
         return store.load(service, account)
     }
@@ -346,14 +350,111 @@ object AppServices {
     @Keep
     fun secureDelete(service: String, account: String): Int {
         if (onMain()) return FAILED
+        if (!userUnlocked()) return LOCKED
         val store = secureStore() ?: return NOT_ATTACHED
         return store.delete(service, account)
+    }
+
+    /**
+     * Whether credential-encrypted storage is open: false from boot until the user first
+     * unlocks, when the store's folder and Keystore key cannot be reached.
+     */
+    private fun userUnlocked(): Boolean {
+        val ctx = context ?: return true
+        return ctx.getSystemService(UserManager::class.java)?.isUserUnlocked ?: true
     }
 
     private fun secureStore(): SecureStore? {
         val ctx = context ?: return null
         return SecureStore(File(ctx.noBackupFilesDir, SecureStore.FOLDER), KeystoreKeys)
     }
+
+    private var network: NetworkWatch? = null
+
+    /** Reports the default network through [nativeNetwork] until [unwatchNetwork]. UI thread. */
+    @JvmStatic
+    @Keep
+    fun watchNetwork(): Int {
+        val ctx = context ?: return NOT_ATTACHED
+        if (!onMain()) return FAILED
+        if (network != null) return OK
+        val watch = NetworkWatch(ctx) { reachability, expensive, constrained ->
+            try {
+                nativeNetwork(reachability, expensive, constrained)
+            } catch (error: UnsatisfiedLinkError) {
+                Log.e(TAG, "nativeNetwork is not registered", error)
+            }
+        }
+        if (!watch.start()) return FAILED
+        network = watch
+        return OK
+    }
+
+    /** UI thread. */
+    @JvmStatic
+    @Keep
+    fun unwatchNetwork(): Int {
+        if (!onMain()) return FAILED
+        network?.stop()
+        network = null
+        return OK
+    }
+
+    /** Rust's refresh handler is set: runs reach it from now on. Any thread. */
+    @JvmStatic
+    @Keep
+    fun refreshReady(): Int {
+        BackgroundRefresh.ready = true
+        return OK
+    }
+
+    /** Periodic work named [name] about every [minutes]. Off the UI thread. */
+    @JvmStatic
+    @Keep
+    fun scheduleRefresh(name: String, minutes: Long, needsNetwork: Boolean): Int {
+        val ctx = context ?: return NOT_ATTACHED
+        return try {
+            BackgroundRefresh.schedule(ctx, name, minutes, needsNetwork)
+            OK
+        } catch (error: Exception) {
+            Log.w(TAG, "scheduleRefresh: ${error.javaClass.simpleName}")
+            FAILED
+        }
+    }
+
+    /** Off the UI thread. */
+    @JvmStatic
+    @Keep
+    fun cancelRefresh(name: String): Int {
+        val ctx = context ?: return NOT_ATTACHED
+        return try {
+            BackgroundRefresh.cancel(ctx, name)
+            OK
+        } catch (error: Exception) {
+            Log.w(TAG, "cancelRefresh: ${error.javaClass.simpleName}")
+            FAILED
+        }
+    }
+
+    /** Rust finished run [run]. Any thread. */
+    @JvmStatic
+    @Keep
+    fun finishRefresh(run: Long, success: Boolean): Int {
+        BackgroundRefresh.finished(run, success)
+        return OK
+    }
+
+    /** The default network changed; registered by Rust when it loads this class. */
+    @JvmStatic
+    external fun nativeNetwork(reachability: Int, expensive: Boolean, constrained: Boolean)
+
+    /** Starts background run [run] in Rust, on the UI thread; registered by Rust. */
+    @JvmStatic
+    external fun nativeBackgroundRefresh(run: Long)
+
+    /** Android stopped run [run] early; registered by Rust. */
+    @JvmStatic
+    external fun nativeBackgroundExpired(run: Long)
 
     /** Completes request [request] in Rust; registered by Rust when it loads this class. */
     @JvmStatic

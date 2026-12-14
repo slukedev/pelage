@@ -26,6 +26,10 @@ linux_svg = "icon.svg"
 
 [urls]
 schemes = ["fieldnotes"]
+links = ["https://notes.example.com/open/"]
+
+[background]
+refresh = true
 
 [[documents]]
 name = "Field Notes Document"

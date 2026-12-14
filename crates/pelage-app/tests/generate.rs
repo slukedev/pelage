@@ -68,7 +68,17 @@ fn generate_into(dir: &Path, out: &Path) -> Vec<PathBuf> {
 fn is_text(path: &Path) -> bool {
     matches!(
         path.extension().and_then(|e| e.to_str()),
-        Some("plist" | "json" | "xml" | "rc" | "manifest" | "desktop" | "properties" | "svg")
+        Some(
+            "plist"
+                | "entitlements"
+                | "json"
+                | "xml"
+                | "rc"
+                | "manifest"
+                | "desktop"
+                | "properties"
+                | "svg"
+        )
     )
 }
 
@@ -428,6 +438,7 @@ fn only_the_requested_platforms_are_written() {
     assert_eq!(
         files,
         [
+            PathBuf::from("macos/App.entitlements"),
             PathBuf::from("macos/AppIcon.icns"),
             PathBuf::from("macos/Info.plist")
         ]

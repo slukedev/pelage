@@ -5,6 +5,7 @@
 
 mod awake;
 mod integration;
+mod lifecycle;
 mod notifications;
 mod share;
 
@@ -21,15 +22,15 @@ use objc2_ui_kit::UIDevice;
 
 use crate::core::system::{
     AppDirs, AppInfo, Attention, Capability, DeviceKind, LoginItemStatus, NotificationId,
-    NotificationPermission, PreparedNotification, RevealRequest, Secret, ShareOutcome,
-    ShareRequest, SystemError, SystemInfo, apple_dirs,
+    NotificationPermission, PreparedNotification, RefreshSchedule, RevealRequest, Secret,
+    ShareOutcome, ShareRequest, SystemError, SystemInfo, apple_dirs,
 };
 use crate::platform::apple::app_services::keychain;
 use crate::platform::apple::app_services::rules::{
     BundleFields, Keychain, bundle_app_info, os_version,
 };
 use crate::platform::ios::app_services_rules::device_kind;
-use crate::system::AwakeToken;
+use crate::system::{AwakeToken, PhaseUpdates, StateWatch};
 
 pub(crate) use integration::{
     clipboard_change_count, set_taskbar_progress, show_tray, watch_system_state, write_clipboard,
@@ -50,7 +51,9 @@ pub(crate) fn supports(capability: Capability) -> bool {
         | Capability::Thermal
         | Capability::NotificationActions
         | Capability::NotificationReplies
-        | Capability::NotificationSettings => true,
+        | Capability::NotificationSettings
+        | Capability::Lifecycle
+        | Capability::BackgroundRefresh => true,
         Capability::RevealInFileManager
         | Capability::LaunchAtLogin
         | Capability::RequestAttention
@@ -235,4 +238,37 @@ pub(crate) fn secure_delete(
     cx.background_executor().spawn(async move {
         keychain::delete(Keychain::DataProtection, &service, &account)?.entitled()
     })
+}
+
+pub(crate) fn watch_app_phase(
+    updates: PhaseUpdates,
+    _: &mut App,
+) -> Result<StateWatch, SystemError> {
+    lifecycle::watch_app_phase(updates)
+}
+
+/// `url` is checked; `UIApplication` opens it in the app that handles its scheme.
+pub(crate) fn open_url(url: String, cx: &App) -> Task<Result<(), SystemError>> {
+    lifecycle::open_url(url, cx)
+}
+
+/// The app's `CFBundleURLTypes`, which `pelage-app` writes, claim the schemes at install; iOS
+/// has no run-time registration.
+pub(crate) fn register_url_schemes(_: Vec<String>, _: &App) -> Task<Result<(), SystemError>> {
+    Task::ready(Ok(()))
+}
+
+pub(crate) fn register_background_refresh(app_id: &str) -> Result<(), SystemError> {
+    lifecycle::register_background_refresh(app_id)
+}
+
+pub(crate) fn schedule_background_refresh(
+    app_id: &str,
+    schedule: RefreshSchedule,
+) -> Result<(), SystemError> {
+    lifecycle::schedule_background_refresh(app_id, schedule)
+}
+
+pub(crate) fn cancel_background_refresh(app_id: &str) -> Result<(), SystemError> {
+    lifecycle::cancel_background_refresh(app_id)
 }

@@ -1,4 +1,4 @@
-//! macOS: `AppIcon.icns` and `Info.plist`.
+//! macOS: `AppIcon.icns`, `Info.plist`, and `App.entitlements` when the app claims links.
 
 use crate::error::Result;
 use crate::generate::Icons;
@@ -14,6 +14,9 @@ pub(crate) fn generate(manifest: &Manifest, icons: &mut Icons, out: &mut Output)
         .map(|(kind, size)| (*kind, icons.source.square(*size).to_png()))
         .collect();
     out.write("macos/AppIcon.icns", &icns::write(&entries))?;
+    if let Some(entitlements) = apple::entitlements(manifest) {
+        out.write("macos/App.entitlements", entitlements.as_bytes())?;
+    }
     out.write("macos/Info.plist", info_plist(manifest).as_bytes())
 }
 

@@ -33,11 +33,12 @@ class AppServicesTest {
     fun statusCodesMatchRust() {
         // app_services_plan.rs `code`.
         assertEquals(
-            listOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, -1),
+            listOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, -1),
             listOf(
                 AppServices.OK, AppServices.DENIED, AppServices.NOT_DETERMINED, AppServices.NO_ACTIVITY,
                 AppServices.BUSY, AppServices.NOT_DECLARED, AppServices.FAILED, AppServices.NOT_FOUND,
-                AppServices.NO_KEYSTORE, AppServices.NOT_ATTACHED, AppServices.NO_APP, AppServices.PENDING,
+                AppServices.NO_KEYSTORE, AppServices.NOT_ATTACHED, AppServices.NO_APP, AppServices.LOCKED,
+                AppServices.PENDING,
             ),
         )
     }

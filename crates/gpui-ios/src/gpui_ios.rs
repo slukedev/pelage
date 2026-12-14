@@ -12,6 +12,7 @@ mod display_link;
 mod events;
 mod hooks;
 mod keyboard;
+mod lifecycle;
 mod pasteboard;
 mod platform;
 mod text_input;
@@ -19,6 +20,7 @@ mod view;
 mod window;
 
 pub use hooks::{NativeWindow, Subscription, Trait};
+pub use lifecycle::{lifecycle_phase, observe_lifecycle};
 pub use platform::IosPlatform;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
