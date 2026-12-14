@@ -27,7 +27,7 @@ use gpui::{
     size,
 };
 use objc2::rc::{Allocated, Retained, Weak as ObjcWeak};
-use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
+use objc2::runtime::{AnyObject, Bool, NSObjectProtocol, ProtocolObject};
 use objc2::{ClassType, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{MainThreadMarker, NSArray, NSIndexPath, NSObject, NSString};
@@ -42,20 +42,23 @@ use objc2_ui_kit::{
     UICollectionLayoutListHeaderMode, UICollectionReusableView, UICollectionView,
     UICollectionViewCell, UICollectionViewCompositionalLayout, UICollectionViewDelegate,
     UICollectionViewDiffableDataSource, UICollectionViewLayoutAttributes, UICollectionViewListCell,
-    UIColor, UIContentSizeCategoryIsAccessibilityCategory, UIGestureRecognizer,
-    UIGestureRecognizerDelegate, UIImage, UIListContentConfiguration, UIResponder, UIScrollView,
-    UIScrollViewDelegate, UITapGestureRecognizer, UITextField, UITraitCollection,
+    UIColor, UIContentSizeCategoryIsAccessibilityCategory, UIContextualAction,
+    UIContextualActionStyle, UIGestureRecognizer, UIGestureRecognizerDelegate, UIImage,
+    UIListContentConfiguration, UIResponder, UIScrollView, UIScrollViewDelegate,
+    UISwipeActionsConfiguration, UITapGestureRecognizer, UITextField, UITraitCollection,
     UITraitEnvironment, UIUserInterfaceLayoutDirection, UIView,
 };
 
-use crate::controls::form::{Disclosure, FormRow, FormSection, NativeForm, RowHandler, RowKind};
+use crate::controls::form::{
+    Disclosure, FormRow, FormSection, NativeForm, RowHandler, RowKind, SwipeAction, Swipes,
+};
 use crate::controls::{native_popup, native_secure_field, native_switch, native_text_field};
 use crate::core::element::ComposedElement;
 use crate::core::theme::SystemColor;
 use crate::core::value::{element_key, hash_of};
 use crate::platform::ios::form_layout::{self, Margins, Placement};
 use crate::platform::ios::host::{Layer, NativeHost, defer};
-use crate::platform::ios::system::color::from_uicolor;
+use crate::platform::ios::system::color::{from_uicolor, to_uicolor};
 use crate::platform::ios::system::tokens::ui_system_color;
 use crate::platform::ios::uikit::{fitting_size_keyed, gpui_view, guard};
 
@@ -101,6 +104,7 @@ struct Row {
     /// An expander's state, which its outline disclosure shows.
     expanded: Option<bool>,
     activate: Option<Activate>,
+    swipe: Swipes,
 }
 
 /// How a row's control is laid into its cell this frame.
@@ -294,6 +298,7 @@ fn flatten(
         enabled,
         destructive,
         kind,
+        swipe,
     } = row;
     // Diffable data sources raise on a repeated identifier: a repeat gets a suffix.
     let mut key = id.to_string();
@@ -434,6 +439,7 @@ fn flatten(
             disclosure,
             expanded: outline,
             activate: activate.filter(|_| enabled),
+            swipe: if enabled { swipe } else { Swipes::default() },
         },
     ));
     for row in disclosed {
@@ -997,6 +1003,94 @@ define_class!(
     }
 );
 
+type SwipeProvider = RcBlock<dyn Fn(NonNull<NSIndexPath>) -> *mut UISwipeActionsConfiguration>;
+
+/// The swipe actions of the row at an index path, read when the person starts the swipe.
+fn swipe_provider(slot: &Rc<OnceCell<ObjcWeak<List>>>, leading: bool) -> SwipeProvider {
+    let slot = slot.clone();
+    RcBlock::new(
+        move |path: NonNull<NSIndexPath>| -> *mut UISwipeActionsConfiguration {
+            guard(|| {
+                let Some(list) = slot.get().and_then(ObjcWeak::load) else {
+                    return std::ptr::null_mut();
+                };
+                // SAFETY: UIKit passes a live index path for the call.
+                let path = unsafe { path.as_ref() };
+                let actions = list
+                    .row_at(path, |row| {
+                        if leading {
+                            row.swipe.leading.clone()
+                        } else {
+                            row.swipe.trailing.clone()
+                        }
+                    })
+                    .unwrap_or_default();
+                let cx = list.ivars().model.borrow().cx.clone();
+                let Some(cx) = cx.filter(|_| !actions.is_empty()) else {
+                    return std::ptr::null_mut();
+                };
+                let mtm = MainThreadMarker::from(&*list);
+                let actions: Vec<Retained<UIContextualAction>> = actions
+                    .into_iter()
+                    .map(|action| contextual_action(mtm, &cx, action))
+                    .collect();
+                let refs: Vec<&UIContextualAction> =
+                    actions.iter().map(|action| &**action).collect();
+                let configuration = UISwipeActionsConfiguration::configurationWithActions(
+                    &NSArray::from_slice(&refs),
+                    mtm,
+                );
+                // Destructive work is never a full swipe away.
+                configuration.setPerformsFirstActionWithFullSwipe(false);
+                Retained::autorelease_return(configuration)
+            })
+        },
+    )
+}
+
+fn contextual_action(
+    mtm: MainThreadMarker,
+    cx: &AsyncWindowContext,
+    action: SwipeAction,
+) -> Retained<UIContextualAction> {
+    let style = if action.destructive {
+        UIContextualActionStyle::Destructive
+    } else {
+        UIContextualActionStyle::Normal
+    };
+    let handler = {
+        let (cx, on_swipe) = (cx.clone(), action.on_swipe.clone());
+        RcBlock::new(
+            move |_: NonNull<UIContextualAction>,
+                  _: NonNull<UIView>,
+                  done: NonNull<block2::DynBlock<dyn Fn(Bool)>>| {
+                guard(|| {
+                    // SAFETY: UIKit's completion block, live for the call.
+                    unsafe { done.as_ref() }.call((Bool::YES,));
+                    let on_swipe = on_swipe.clone();
+                    defer(&cx, move |window, cx| on_swipe(window, cx));
+                })
+            },
+        )
+    };
+    // SAFETY: the block is valid for the call, and UIKit copies it into the action.
+    let made = unsafe {
+        UIContextualAction::contextualActionWithStyle_title_handler(
+            style,
+            Some(&NSString::from_str(&action.title)),
+            RcBlock::as_ptr(&handler),
+            mtm,
+        )
+    };
+    if let Some(symbol) = &action.symbol {
+        made.setImage(UIImage::systemImageNamed(&NSString::from_str(symbol)).as_deref());
+    }
+    if let Some(tint) = action.tint {
+        made.setBackgroundColor(Some(&to_uicolor(tint)));
+    }
+    made
+}
+
 const ROW: &str = "row";
 const CARD_MARGIN: f64 = 20.;
 /// Marks a control container laid straight into a cell's content view.
@@ -1037,6 +1131,13 @@ impl List {
         configuration.setFooterMode(UICollectionLayoutListFooterMode::Supplementary);
         // The page color is a background view, so a list with GPUI-drawn rows can hide it.
         configuration.setBackgroundColor(Some(&UIColor::clearColor()));
+        let slot: Rc<OnceCell<ObjcWeak<List>>> = Rc::new(OnceCell::new());
+        let (leading, trailing) = (swipe_provider(&slot, true), swipe_provider(&slot, false));
+        // SAFETY: the blocks are valid for the calls, and UIKit copies them.
+        unsafe {
+            configuration.setLeadingSwipeActionsConfigurationProvider(RcBlock::as_ptr(&leading));
+            configuration.setTrailingSwipeActionsConfigurationProvider(RcBlock::as_ptr(&trailing));
+        }
         let layout =
             UICollectionViewCompositionalLayout::layoutWithListConfiguration(&configuration);
         let this = Self::alloc(mtm).set_ivars(ListIvars {
@@ -1050,6 +1151,7 @@ impl List {
         let this: Retained<Self> = unsafe {
             msg_send![super(this), initWithFrame: CGRect::ZERO, collectionViewLayout: &*layout]
         };
+        let _ = slot.set(ObjcWeak::from_retained(&this));
         // SAFETY: registering UIKit's own list cell class, and its subclass for rows, under
         // fixed identifiers.
         unsafe {

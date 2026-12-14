@@ -732,6 +732,7 @@ fn card(row: FormRow, ink: &Rc<Ink>, window: &mut Window, cx: &mut App) -> AnyEl
         enabled,
         destructive,
         kind,
+        swipe: _,
     } = row;
     if let RowKind::Expander {
         rows,
@@ -1059,6 +1060,7 @@ fn item(row: FormRow, ink: &Rc<Ink>, window: &mut Window, cx: &mut App) -> AnyEl
         enabled,
         destructive,
         kind,
+        swipe: _,
     } = row;
     let parts = parts(kind, enabled);
     let color = match (enabled, destructive) {

@@ -495,6 +495,7 @@ fn draw_row(
         enabled,
         destructive,
         kind,
+        swipe: _,
     } = row;
     let title_color = if destructive { p.destructive } else { p.fg };
     let icon = icon.map(|name| {

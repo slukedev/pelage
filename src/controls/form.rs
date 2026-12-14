@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use std::sync::Arc;
 
-use gpui::{AnyElement, App, ElementId, Entity, IntoElement, SharedString, Window};
+use gpui::{AnyElement, App, ElementId, Entity, Hsla, IntoElement, SharedString, Window};
 
 use crate::core::element::composed_element;
 
@@ -107,6 +107,7 @@ pub fn form_row(id: impl Into<ElementId>, title: impl Into<SharedString>) -> For
             control: None,
             on_activate: None,
         },
+        swipe: Swipes::default(),
     }
 }
 
@@ -132,6 +133,58 @@ pub struct FormRow {
     pub(crate) enabled: bool,
     pub(crate) destructive: bool,
     pub(crate) kind: RowKind,
+    pub(crate) swipe: Swipes,
+}
+
+/// A button revealed by swiping a row: `UIContextualAction` on iOS.
+#[derive(Clone)]
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub struct SwipeAction {
+    pub(crate) title: SharedString,
+    pub(crate) symbol: Option<SharedString>,
+    pub(crate) destructive: bool,
+    pub(crate) tint: Option<Hsla>,
+    pub(crate) on_swipe: Rc<dyn Fn(&mut Window, &mut App)>,
+}
+
+/// A swipe action titled with a verb: Complete, Delete, More.
+pub fn swipe_action(
+    title: impl Into<SharedString>,
+    on_swipe: impl Fn(&mut Window, &mut App) + 'static,
+) -> SwipeAction {
+    SwipeAction {
+        title: title.into(),
+        symbol: None,
+        destructive: false,
+        tint: None,
+        on_swipe: Rc::new(on_swipe),
+    }
+}
+
+impl SwipeAction {
+    /// Shown instead of the title, which VoiceOver still reads.
+    pub fn symbol(mut self, symbol: impl Into<SharedString>) -> Self {
+        self.symbol = Some(symbol.into());
+        self
+    }
+
+    /// Red, for an action that removes the row.
+    pub fn destructive(mut self) -> Self {
+        self.destructive = true;
+        self
+    }
+
+    /// The button's fill: green for Complete, as Mail and Reminders use. Grey otherwise.
+    pub fn tint(mut self, tint: impl Into<Hsla>) -> Self {
+        self.tint = Some(tint.into());
+        self
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Swipes {
+    pub(crate) leading: Vec<SwipeAction>,
+    pub(crate) trailing: Vec<SwipeAction>,
 }
 
 pub(crate) enum RowKind {
@@ -178,6 +231,20 @@ impl FormRow {
 
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// iOS only: an action revealed by swiping the row from its leading edge, such as Complete.
+    /// A full swipe never runs one; the person taps it.
+    pub fn leading_swipe(mut self, action: SwipeAction) -> Self {
+        self.swipe.leading.push(action);
+        self
+    }
+
+    /// iOS only: an action revealed by swiping the row from its trailing edge, outermost first,
+    /// such as Delete then More.
+    pub fn trailing_swipe(mut self, action: SwipeAction) -> Self {
+        self.swipe.trailing.push(action);
         self
     }
 
