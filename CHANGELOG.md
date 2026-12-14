@@ -13,6 +13,7 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 - CI: clippy on macOS, the packaging crate's tests on macOS and Windows, a macOS gallery smoke with light and dark screenshots, actionlint and zizmor for the workflows, and a check that every git dependency is pinned to a commit.
 - A release workflow: a version tag runs CI, builds `pelage-app` for Linux, macOS and Windows, and drafts a GitHub release with SHA-256 sums and build provenance.
 - Dependabot for GitHub Actions, Cargo and Gradle, weekly and grouped.
+- Android: `NativeNavigation` as Material 3 Expressive's navigation bar and navigation rail, each `native_page` bar as top app bar actions, a floating action button or FAB menu, a floating toolbar (`NativePage::toolbar`) and a search bar with its search view (`NativePage::search`, `page_search`), with predictive back on pushed pages. `present_sheet` is a modal bottom sheet. The `sections` example shows them.
 
 ### Changed
 

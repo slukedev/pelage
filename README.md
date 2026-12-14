@@ -160,6 +160,8 @@ Run the examples with `cargo run --release --example reading_list` or `--example
 - **Accessibility:** every control reports its platform role; `accessible_label` names icon-only controls and controls outside a form row.
 - **Window and chrome:** platform title bars and toolbars; Mica and dark captions on Windows; a header bar on GNOME.
 - **Sidebar:** a source list with groups, icons, row menus, expand and collapse, drag and drop, and minimal updates when the model changes. On iPhone it is a list that pushes each page, as Settings does, with a search field in its navigation bar.
+- **Tabs and pages:** `NativeNavigation` gives a window tabs, each with its own stack of pages drawn by `native_pages`, and `native_page` gives each page its bar. On Android a navigation bar on phones and a navigation rail from 600 dp, each page's top app bar actions, floating action button or FAB menu, floating toolbar and search view, with predictive back on pushed pages. Elsewhere the tabs are the sidebar.
+- **Sheets:** `present_sheet` presents a GPUI view as a sheet and resolves when it closes: Material 3's modal bottom sheet on Android, with predictive back.
 - **Menus:** the menu bar on macOS, hardware keyboard commands on iOS, a title-area menu bar on Windows, a primary menu on Linux, and context menus everywhere, all from one menu model.
 - **Theme and motion:** live light and dark, accent, high contrast and reduced motion from the OS, and dynamic colour from the wallpaper on Android; springs and curves with macOS, Fluent, Adwaita and Material 3 Expressive presets, timed by the display's refresh rate.
 - **Haptics:** `haptic` plays iPhone's and Android's feedback; a no-op elsewhere.

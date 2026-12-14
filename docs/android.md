@@ -214,6 +214,9 @@ uploads the captures and logs as `android-smoke`.
 | `haptic` | `View.performHapticFeedback`, played only when touch feedback is on; selection and light ticks use the segment ticks on API 34 and later |
 | `Theme`, `tokens` | See Theme and motion |
 | `dialogs::open_url` | See Manifest and security |
+| `NativeNavigation`, `native_pages` | A `ShortNavigationBar` under 600 dp, a `WideNavigationRail` from 600 dp, expanded from 1200 dp; each tab keeps its own stack of pages. See Tabs and pages |
+| `native_page` | The page's bar: its title in the `LargeFlexibleTopAppBar` with a back arrow on a pushed page, trailing items as actions, the primary item as a FAB or FAB menu, and Android's own `toolbar` (a `HorizontalFloatingToolbar`) and `search` (`SearchBar` and its search view) |
+| `present_sheet`, `dismiss_sheet` | Material 3's modal bottom sheet drawn in the window over a scrim; see Sheets |
 | `NativeSidebar` | Material list and detail: push navigation with predictive back under 600 dp, the list beside the page from 600 dp; see Sidebar |
 | `native_context_menu` | A Material `DropdownMenu` at the touch point on long press |
 | `install_menus` and the menu API | Hardware keyboard shortcuts, listed by Meta+/ |
@@ -237,6 +240,10 @@ APIs, most of them experimental there; the library opts in file by file, so app 
 - `Slider` and `VerticalSlider`;
 - `SegmentedListItem` with `ListItemDefaults.segmentedShapes` for forms;
 - `LargeFlexibleTopAppBar`;
+- `ShortNavigationBar`, and `WideNavigationRail` with `WideNavigationRailItem`;
+- `FloatingActionButtonMenu` with `ToggleFloatingActionButton`, and `HorizontalFloatingToolbar`
+  with its vibrant floating action button;
+- `SearchBar`, `ExpandedFullScreenSearchBar` and `ExpandedDockedSearchBar` on `TextFieldState`;
 - `SplitButtonLayout` with `SplitButtonDefaults`' leading and trailing buttons.
 
 Built from stable parts, because Android has no such widget: the stepper (a connected pair of
@@ -303,6 +310,44 @@ with the back arrow on a phone. It starts expanded, collapses to the small bar a
 GPUI scrolling moves, and takes the scrolled colour once content passes under it. Pages start
 their content below it (`SidebarMetrics::top`) and must not repeat the title as a heading.
 A row's `on_menu` opens a Material menu on long press.
+
+### Tabs and pages
+
+`NativeNavigation` is the same API as on iOS: `set_tabs`, the selected tab, a stack of page
+keys per tab, and `native_pages` drawing the selected tab's top page. Under 600 dp the tabs are
+a `ShortNavigationBar` along the bottom; from 600 dp a `WideNavigationRail` at the start,
+collapsed until 1200 dp and expanded from there, its menu button toggling it. A badge is drawn
+as given. Kotlin draws the bar or rail over GPUI's surface and reports the room it takes, so
+`SidebarMetrics` keeps content clear of it.
+
+Each page's `native_page` bar becomes Material chrome. The title names the page in the
+`LargeFlexibleTopAppBar` (the tab's title when the page has none). Trailing buttons are icon
+buttons with their label as a tooltip: two fit on a phone and four from 600 dp, the rest and
+every trailing menu's rows going under More options. The primary item is the floating action
+button at the bottom end, in the rail's header beside a rail; a primary menu opens as the FAB
+menu, which Back closes. The button hides while GPUI's scrolling moves down and returns on the
+way up. `toolbar` items make a `HorizontalFloatingToolbar` at the bottom center, holding the
+primary action as its vibrant floating action button. `search` puts a search icon in the top
+app bar that expands into the full screen search view on a phone and a search bar docked beside
+the title from 600 dp, with recent searches while the query is empty and grouped results after.
+Leading items, large titles, the search tab, the accessory and minimizing are iOS only.
+
+On a pushed page the top app bar shows the back arrow. The arrow and the system Back gesture
+both pop it and call `on_stack`; the gesture is a `PredictiveBackHandler`, so the pop waits for
+the gesture to commit and a cancelled swipe leaves the page.
+
+### Sheets
+
+`present_sheet` draws Material 3's modal bottom sheet over the window's page: at most 640 dp
+wide, 28 dp top corners, `surfaceContainerLow`, a drag handle, over a 32% scrim. It opens at
+its first detent (`Medium` is half the window, `Large` the window less 72 dp, `Height` the
+content's height) with the motion scheme's spatial spring and closes with a faster one; under
+Reduce Motion it crossfades in 150 ms. A drag down on the handle past half its height or a
+fling, a tap on the scrim, Back and `dismiss_sheet` close it; the predictive back gesture lowers
+it with the swipe and a cancelled swipe brings it back. `dismissible(false)` keeps it open until
+`dismiss_sheet`. Sheets presented while one shows wait their turn, and the task resolves once
+the sheet is gone. The page's hosted controls stop at the sheet's top edge, and the bar, rail
+and page chrome ignore taps while it covers them.
 
 ### Menus and keyboard shortcuts
 
@@ -376,6 +421,12 @@ background threads; the permission prompt, the share sheet and the screen flag o
 
 Every platform's behaviour is in [system.md](system.md).
 
+### The examples
+
+`examples/sections.rs` shows the tabs, a page with actions, search and a FAB menu, a page with a
+floating toolbar that pushes another, and a sheet holding a form:
+`scripts/android/run.sh sections`.
+
 ### The gallery
 
 `examples/gallery.rs` runs on Android unchanged: `scripts/android/run.sh gallery`.
@@ -393,6 +444,10 @@ listed under What is native.
 - GPUI's pixels and the controls reach the screen through two buffer queues. A frame's control
   batch is applied once the render thread has drawn that frame, so a moved control lands up to
   one refresh after the content around it, never before it.
+- A sheet rests at its first detent only; it is not dragged between detents.
+- Pushing and popping pages has no transition of its own, and the predictive back gesture on a
+  pushed page shows no preview before it commits; the sheet's does.
+- Form rows have no swipe actions on Android yet.
 - Content GPUI draws inside a form row, rather than a hosted control, does not show there.
 - Material's date and time pickers have no seconds.
 - Fixed hues (`SystemColor::SystemBlue` and the rest) are not yet harmonized toward the dynamic
