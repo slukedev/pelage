@@ -274,6 +274,11 @@ name = "reading_list"
 path = "examples/reading_list.rs"
 test = true
 
+# Every platform: tabs with their own pages, bar buttons, swipe actions and a sheet.
+[[example]]
+name = "tabs"
+path = "examples/tabs.rs"
+
 # The app template in templates/app, built here so it keeps compiling.
 [[example]]
 name = "app_template"
