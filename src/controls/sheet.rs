@@ -29,8 +29,9 @@ pub struct Sheet {
 /// A sheet at the large detent, dismissible by a swipe down or Escape.
 ///
 /// On Android it is Material 3's modal bottom sheet drawn in the window, at most 640 dp wide with
-/// 28 dp top corners over a 32% scrim, opening at the first detent. A drag down on its handle, a
-/// tap on the scrim and Back, with its predictive preview, dismiss it.
+/// 28 dp top corners over a 32% scrim, opening at the first detent. Its handle drags it between
+/// detents, and a drag down past the lowest, a tap on the scrim and Back, with its predictive
+/// preview, dismiss it.
 pub fn sheet() -> Sheet {
     Sheet {
         detents: vec![Detent::Large],
@@ -41,8 +42,7 @@ pub fn sheet() -> Sheet {
 }
 
 impl Sheet {
-    /// The heights it rests at, smallest first; it opens at the first. iOS and Android only;
-    /// Android rests at the first alone.
+    /// iOS and Android only: the heights it rests at, smallest first; it opens at the first.
     pub fn detents(mut self, detents: impl IntoIterator<Item = Detent>) -> Self {
         let detents: Vec<Detent> = detents.into_iter().collect();
         if !detents.is_empty() {
@@ -52,7 +52,7 @@ impl Sheet {
     }
 
     /// The grabber at the top edge. iOS shows it by default when there is more than one detent
-    /// to drag between; Android shows Material's drag handle, its only drag, unless turned off.
+    /// to drag between; Android shows Material's drag handle, which drags it, unless turned off.
     pub fn grabber(mut self, grabber: bool) -> Self {
         self.grabber = Some(grabber);
         self

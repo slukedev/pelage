@@ -1,5 +1,6 @@
 //! Pure Material decisions the Android realizer makes, compiled everywhere so their tests run on
-//! any host: where an alert's buttons go, what a form row is, and how long a snackbar stays.
+//! any host: where an alert's buttons go, what a form row is, how long a snackbar stays, and
+//! where a released sheet settles.
 
 use crate::core::alert::{AlertKeys, AlertRole};
 
@@ -45,6 +46,58 @@ pub(crate) enum RowStyle {
     SecureEntry = 4,
     Expander = 5,
     Button = 6,
+}
+
+/// Where a released sheet goes, as a fraction of its tallest detent: `stops` are its detents
+/// the same way, smallest first, and 0 is gone. A fling moves one stop in its direction (down
+/// from the lowest dismisses); a slow release settles on the nearest stop, or dismisses below
+/// half the lowest. A sheet that is not `dismissible` never goes below its lowest stop.
+pub(crate) fn sheet_release(
+    at: f32,
+    velocity: f32,
+    fling: f32,
+    stops: &[f32],
+    dismissible: bool,
+) -> f32 {
+    let Some(&lowest) = stops.first() else {
+        return 0.;
+    };
+    let floor = |to: f32| if dismissible { to } else { to.max(lowest) };
+    if velocity > fling {
+        return floor(
+            stops
+                .iter()
+                .rev()
+                .copied()
+                .find(|s| *s < at - 0.01)
+                .unwrap_or(0.),
+        );
+    }
+    if velocity < -fling {
+        return stops
+            .iter()
+            .copied()
+            .find(|s| *s > at + 0.01)
+            .unwrap_or(stops[stops.len() - 1]);
+    }
+    if at < lowest / 2. {
+        return floor(0.);
+    }
+    stops
+        .iter()
+        .copied()
+        .min_by(|a, b| (a - at).abs().total_cmp(&(b - at).abs()))
+        .unwrap_or(lowest)
+}
+
+/// A tap on the drag handle: the next taller stop, or back to the lowest from the top.
+pub(crate) fn sheet_tap(at: f32, stops: &[f32]) -> f32 {
+    stops
+        .iter()
+        .copied()
+        .find(|s| *s > at + 0.01)
+        .or_else(|| stops.first().copied())
+        .unwrap_or(at)
 }
 
 /// Four fields per swipe action, leading ones first: side, title, Material symbol, tone.
@@ -122,5 +175,32 @@ mod tests {
         assert_eq!(fields[..4], ["leading", "Complete", "check", ""]);
         assert_eq!(fields[4..8], ["trailing", "Delete", "", "destructive"]);
         assert_eq!(fields[8..], ["trailing", "More", "", ""]);
+    }
+
+    #[test]
+    fn a_released_sheet_settles_on_the_nearest_detent() {
+        let stops = [0.5, 1.];
+        assert_eq!(sheet_release(0.8, 0., 1000., &stops, true), 1.);
+        assert_eq!(sheet_release(0.6, 0., 1000., &stops, true), 0.5);
+        assert_eq!(sheet_release(0.2, 0., 1000., &stops, true), 0.);
+        assert_eq!(sheet_release(0.2, 0., 1000., &stops, false), 0.5);
+    }
+
+    #[test]
+    fn a_fling_moves_one_detent_and_down_from_the_lowest_dismisses() {
+        let stops = [0.5, 1.];
+        assert_eq!(sheet_release(0.95, 2000., 1000., &stops, true), 0.5);
+        assert_eq!(sheet_release(0.5, 2000., 1000., &stops, true), 0.);
+        assert_eq!(sheet_release(0.5, 2000., 1000., &stops, false), 0.5);
+        assert_eq!(sheet_release(0.55, -2000., 1000., &stops, true), 1.);
+        assert_eq!(sheet_release(1., -2000., 1000., &stops, true), 1.);
+    }
+
+    #[test]
+    fn a_tap_on_the_handle_steps_up_then_wraps() {
+        let stops = [0.5, 1.];
+        assert_eq!(sheet_tap(0.5, &stops), 1.);
+        assert_eq!(sheet_tap(1., &stops), 0.5);
+        assert_eq!(sheet_tap(1., &[1.]), 1.);
     }
 }

@@ -23,6 +23,7 @@ use crate::core::theme::Theme;
 use crate::core::value::hash_of;
 use crate::platform::android::batch::{Kind, Prop};
 use crate::platform::android::host::{EventPayload, NativeEvent, NativeHost, occluding};
+use crate::platform::android::rules::{sheet_release, sheet_tap};
 use crate::platform::android::system::tokens::{MaterialRole, material};
 
 /// Material's sheet: at most 640 dp wide, 28 dp top corners, a 48 dp drag handle row, and at
@@ -34,6 +35,8 @@ const TOP_GAP: f32 = 72.;
 
 /// A release faster than this, in dp per second downward, dismisses whatever the distance.
 const FLING: f32 = 1_000.;
+/// Less movement than this, in dp, is a tap on the handle rather than a drag.
+const TAP_SLOP: f32 = 4.;
 /// How far the back gesture's preview lowers the sheet at full progress, in dp.
 const BACK_SHIFT: f32 = 48.;
 
@@ -107,6 +110,8 @@ struct WindowSheet {
     waiting: VecDeque<Pending>,
     /// The sheet's bounds as last laid out; empty until it has been once.
     panel: Bounds<Pixels>,
+    /// The detents as fractions of the tallest, smallest first, as last laid out.
+    stops: Vec<f32>,
     wired: bool,
 }
 
@@ -117,6 +122,7 @@ impl WindowSheet {
         }
         if let Some(next) = self.waiting.pop_front() {
             self.panel = Bounds::default();
+            self.stops.clear();
             self.shown = Some(Shown {
                 sheet: next.sheet,
                 view: next.view,
@@ -152,7 +158,11 @@ impl WindowSheet {
         let Some(shown) = self.shown.as_mut().filter(|shown| !shown.closing()) else {
             return;
         };
-        let from = shown.position(window) - shown.back * BACK_SHIFT / height;
+        let mut from = shown.position(window) - shown.back * BACK_SHIFT / height;
+        if reduced {
+            // Fade out from the first detent rather than sliding down to it.
+            from = from.min(self.stops.first().copied().unwrap_or(1.));
+        }
         shown.drag = None;
         shown.move_to(0., from.max(0.), reduced);
     }
@@ -279,16 +289,18 @@ impl ComposedElement for SheetLayer {
         state.borrow_mut().settle(window);
         let reduced = reduced(cx);
         let laid_out;
-        let (view, position, back, height, detent, grabber) = {
+        let (view, position, back, height, detents, grabber) = {
             let mut sheet = state.borrow_mut();
             laid_out = sheet.panel != Bounds::default();
             let height = sheet.height();
+            // The first frame lays the sheet out unseen; it rises to its first detent once its
+            // height is known.
+            let first = sheet.stops.first().copied().unwrap_or(1.);
             let Some(shown) = sheet.shown.as_mut() else {
                 return div().into_any_element();
             };
-            // The first frame lays the sheet out unseen; it rises once its height is known.
             if laid_out && shown.motion.is_none() && shown.to == 0. && shown.drag.is_none() {
-                shown.move_to(1., 0., reduced);
+                shown.move_to(first, 0., reduced);
             }
             if !laid_out {
                 window.request_animation_frame();
@@ -298,12 +310,7 @@ impl ComposedElement for SheetLayer {
                 shown.position(window),
                 shown.back,
                 height,
-                shown
-                    .sheet
-                    .detents
-                    .first()
-                    .copied()
-                    .unwrap_or(Detent::Large),
+                shown.sheet.detents.clone(),
                 shown.sheet.grabber.unwrap_or(true),
             )
         };
@@ -314,16 +321,29 @@ impl ComposedElement for SheetLayer {
         let left = (viewport.width - width) / 2.;
         let inset = viewport.height - visible.bottom();
         let max_height = viewport.height - visible.top() - px(TOP_GAP);
-        let rest = match detent {
-            Detent::Medium => viewport.height * 0.5,
-            Detent::Large => max_height,
-            Detent::Height(content) => {
-                content + inset + if grabber { px(HANDLE_ROW) } else { px(0.) }
-            }
-        }
-        .min(max_height);
+        let heights: Vec<Pixels> = detents
+            .iter()
+            .map(|detent| {
+                match detent {
+                    Detent::Medium => viewport.height * 0.5,
+                    Detent::Large => max_height,
+                    Detent::Height(content) => {
+                        *content + inset + if grabber { px(HANDLE_ROW) } else { px(0.) }
+                    }
+                }
+                .min(max_height)
+            })
+            .collect();
+        // The sheet is as tall as its tallest detent; a lower one shows only its top.
+        let rest = heights.iter().copied().fold(px(1.), Pixels::max);
+        state.borrow_mut().stops = heights.iter().map(|h| *h / rest).collect();
+        let first = heights.first().map_or(1., |h| *h / rest).max(0.01);
+        // Reduce Motion fades the sheet in and out at its first detent; drags still move it.
         let (offset, opacity) = if reduced {
-            (0., position)
+            (
+                (1. - position.max(first)) * height,
+                (position / first).min(1.),
+            )
         } else {
             ((1. - position) * height + back * BACK_SHIFT, 1.)
         };
@@ -366,8 +386,8 @@ impl ComposedElement for SheetLayer {
 
 crate::core::element::composed_element!(SheetLayer);
 
-/// The drag handle's row: dragging it moves the sheet, and a release far or fast enough down
-/// dismisses it.
+/// The drag handle's row: dragging it moves the sheet between its detents, and a release far or
+/// fast enough down dismisses it. A tap steps to the next detent, as Material's handle does.
 fn handle(state: Rc<RefCell<WindowSheet>>) -> impl IntoElement {
     div()
         .flex_none()
@@ -400,10 +420,9 @@ fn drag_events(state: &Rc<RefCell<WindowSheet>>, bounds: Bounds<Pixels>, window:
             return;
         }
         let mut sheet = down.borrow_mut();
-        let dragging = sheet
-            .shown
-            .as_ref()
-            .is_some_and(|shown| shown.sheet.dismissible && !shown.closing());
+        let dragging = sheet.shown.as_ref().is_some_and(|shown| {
+            !shown.closing() && (shown.sheet.dismissible || shown.sheet.detents.len() > 1)
+        });
         if !dragging {
             return;
         }
@@ -428,6 +447,7 @@ fn drag_events(state: &Rc<RefCell<WindowSheet>>, bounds: Bounds<Pixels>, window:
         }
         let mut sheet = moved.borrow_mut();
         let height = sheet.height();
+        let lowest = sheet.stops.first().copied().unwrap_or(1.);
         let Some(shown) = &mut sheet.shown else {
             return;
         };
@@ -441,7 +461,8 @@ fn drag_events(state: &Rc<RefCell<WindowSheet>>, bounds: Bounds<Pixels>, window:
             drag.velocity = (y - drag.last.0) / elapsed;
         }
         drag.last = (y, now);
-        shown.to = (drag.origin.1 - (y - drag.origin.0) / height).clamp(0., 1.);
+        let floor = if shown.sheet.dismissible { 0. } else { lowest };
+        shown.to = (drag.origin.1 - (y - drag.origin.0) / height).clamp(floor, 1.);
         window.refresh();
     });
     let up = state.clone();
@@ -450,6 +471,7 @@ fn drag_events(state: &Rc<RefCell<WindowSheet>>, bounds: Bounds<Pixels>, window:
             return;
         }
         let mut sheet = up.borrow_mut();
+        let stops = sheet.stops.clone();
         let Some(shown) = &mut sheet.shown else {
             return;
         };
@@ -457,8 +479,13 @@ fn drag_events(state: &Rc<RefCell<WindowSheet>>, bounds: Bounds<Pixels>, window:
             return;
         };
         let at = shown.to;
-        let dismisses = drag.velocity > FLING || (at < 0.5 && drag.velocity >= -FLING);
-        shown.move_to(if dismisses { 0. } else { 1. }, at, reduced(cx));
+        let tapped = (drag.last.0 - drag.origin.0).abs() < TAP_SLOP;
+        let to = if tapped {
+            sheet_tap(at, &stops)
+        } else {
+            sheet_release(at, drag.velocity, FLING, &stops, shown.sheet.dismissible)
+        };
+        shown.move_to(to, at, reduced(cx));
         window.refresh();
     });
 }
@@ -477,7 +504,9 @@ pub(crate) fn sync(window: &mut Window, cx: &mut App) {
     }
     let panel = sheet.panel;
     let shown = sheet.shown.as_ref().filter(|_| panel != Bounds::default());
-    let fraction = shown.map_or(0., |shown| shown.position(window).clamp(0., 1.));
+    // The scrim is full once the sheet reaches its first detent.
+    let first = sheet.stops.first().copied().unwrap_or(1.).max(0.01);
+    let fraction = shown.map_or(0., |shown| (shown.position(window) / first).clamp(0., 1.));
     let dismissible = shown.is_some_and(|shown| shown.sheet.dismissible);
     host.props(node, |props| {
         props
