@@ -47,6 +47,9 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 started=$SECONDS
 state=""
+# A shot can take many seconds on a busy runner: content that arrives at the deadline still gets
+# the one more shot that can show it holding still.
+confirm=1
 while :; do
   xcrun simctl io "$udid" screenshot --type=bmp "$work/now.bmp" >/dev/null 2>&1
   if [[ -f $work/last.bmp ]]; then
@@ -54,9 +57,15 @@ while :; do
   else
     state=$(python3 -I "$here/screen.py" "$work/now.bmp")
   fi
+  printf 'smoke: %s at %s seconds\n' "$state" "$(( SECONDS - started ))"
   [[ $state == "content settled" ]] && break
   kill -0 "$pid" 2>/dev/null || break
-  (( SECONDS - started < seconds )) || break
+  if (( SECONDS - started >= seconds )); then
+    if [[ $state != content* ]] || (( ! confirm )); then
+      break
+    fi
+    confirm=0
+  fi
   mv "$work/now.bmp" "$work/last.bmp"
   sleep 1
 done
