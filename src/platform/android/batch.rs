@@ -363,7 +363,8 @@ wire_enum! {
         OpenSerial = 90,
         /// Where a menu opens, x (start) and y (end) in dp from the node's origin.
         Anchor = 91,
-        /// Top app bar actions, four fields each: id, title, symbol, enabled (`1` or `0`).
+        /// Top app bar actions, five fields each: id, title, symbol, enabled and overflow (`1` or
+        /// `0`).
         Actions = 92,
         /// Floating toolbar actions, as [`Prop::Actions`].
         Toolbar = 93,
@@ -377,6 +378,9 @@ wire_enum! {
         Cutout = 97,
         /// A sheet's top edge in dp.
         CutoutTop = 98,
+        /// A form row's swipe actions, four fields each: side (`leading` or `trailing`), title,
+        /// symbol, and tone (`destructive`, an ARGB colour in decimal, or empty).
+        Swipes = 99,
     }
 }
 
@@ -397,7 +401,7 @@ impl Prop {
             AccessibilityLabel | Title | Symbol | TrailingSymbol | Text | Placeholder
             | Subtitle | Description | ActionTitle => PropType::Str,
             Items | Symbols | Commands | Titles | ButtonRoles | Actions | Toolbar | Results
-            | Suggestions => PropType::StrList,
+            | Suggestions | Swipes => PropType::StrList,
             Color | Tint => PropType::Argb,
             Menu => PropType::Menu,
             Range | Anchor | Cutout => PropType::F64Range,

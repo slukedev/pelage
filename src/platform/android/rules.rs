@@ -47,6 +47,38 @@ pub(crate) enum RowStyle {
     Button = 6,
 }
 
+/// Four fields per swipe action, leading ones first: side, title, Material symbol, tone.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn swipe_fields(swipe: &crate::controls::form::Swipes) -> Vec<String> {
+    swipe
+        .leading
+        .iter()
+        .map(|action| ("leading", action))
+        .chain(swipe.trailing.iter().map(|action| ("trailing", action)))
+        .flat_map(|(side, action)| {
+            let tone = if action.destructive {
+                "destructive".to_owned()
+            } else {
+                action
+                    .tint
+                    .map(|tint| super::batch::argb(tint).to_string())
+                    .unwrap_or_default()
+            };
+            [
+                side.to_owned(),
+                action.title.to_string(),
+                action
+                    .symbol
+                    .as_deref()
+                    .map(super::controls::symbols::material_name)
+                    .unwrap_or_default()
+                    .to_owned(),
+                tone,
+            ]
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,5 +106,21 @@ mod tests {
         assert_eq!(alert_cancel_display(&roles, &order), Some(0));
         assert_eq!(order[0], 2);
         assert_eq!(alert_cancel_display(&[Default], &[0]), None);
+    }
+
+    #[test]
+    fn swipe_actions_write_leading_first_with_their_tone() {
+        let swipe = crate::controls::form::Swipes {
+            leading: vec![crate::controls::swipe_action("Complete", |_, _| {}).symbol("checkmark")],
+            trailing: vec![
+                crate::controls::swipe_action("Delete", |_, _| {}).destructive(),
+                crate::controls::swipe_action("More", |_, _| {}),
+            ],
+        };
+        let fields = swipe_fields(&swipe);
+        assert_eq!(fields.len(), 12);
+        assert_eq!(fields[..4], ["leading", "Complete", "check", ""]);
+        assert_eq!(fields[4..8], ["trailing", "Delete", "", "destructive"]);
+        assert_eq!(fields[8..], ["trailing", "More", "", ""]);
     }
 }

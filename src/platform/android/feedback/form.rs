@@ -25,10 +25,12 @@ use crate::core::value::{Layer, NativeHandler, NativeValue, ValueKind};
 use crate::platform::android::batch::{Kind, Prop};
 use crate::platform::android::host::{NativeHost, NodeRef};
 use crate::platform::android::root::has_top_bar;
-use crate::platform::android::rules::RowStyle;
+use crate::platform::android::rules::{RowStyle, swipe_fields};
 
 /// The channel an expander row reports its toggles on; values come on channel 0.
 const EXPAND: u64 = 3;
+/// The channel a row's swipe actions report on: the action's index, leading ones first.
+const SWIPE: u64 = 4;
 
 impl ComposedElement for NativeForm {
     fn render(&mut self, _: &mut Window, _: &mut App) -> AnyElement {
@@ -233,7 +235,7 @@ fn paint_row(
         enabled,
         destructive,
         kind,
-        swipe: _,
+        swipe,
     } = row;
     let style = match &kind {
         RowKind::Plain { .. } => RowStyle::Plain,
@@ -253,11 +255,33 @@ fn paint_row(
             .opt(Prop::Symbol, icon.as_deref(), |p, prop, v| p.str(prop, v))
             .bool(Prop::Enabled, enabled)
             .bool(Prop::Destructive, destructive)
-            .i32(Prop::RowStyle, style as i32);
+            .i32(Prop::RowStyle, style as i32)
+            .strs(Prop::Swipes, &swipe_fields(&swipe));
     });
     let on = |channel: u64, kind: ValueKind, handler: NativeHandler| {
         host.on_change_channel(key, key ^ channel, kind, Some(handler));
     };
+    if !swipe.leading.is_empty() || !swipe.trailing.is_empty() {
+        let actions: Vec<_> = swipe
+            .leading
+            .iter()
+            .chain(&swipe.trailing)
+            .cloned()
+            .collect();
+        on(
+            SWIPE,
+            ValueKind::Int,
+            Rc::new(move |value, window, cx| {
+                let index = match value {
+                    NativeValue::Int(index) => usize::try_from(index).ok(),
+                    _ => None,
+                };
+                if let Some(action) = index.and_then(|index| actions.get(index)) {
+                    (action.on_swipe)(window, cx);
+                }
+            }),
+        );
+    }
     match kind {
         RowKind::Plain {
             control,
