@@ -371,7 +371,7 @@ pub struct NativeSheet {
     _actions: Retained<SurfaceActions>,
 }
 
-pub fn present_sheet(
+pub fn present_appkit_sheet(
     window: &mut Window,
     cx: &mut App,
     build: impl FnOnce(MainThreadMarker, &SurfaceActions) -> Retained<NSWindow>,
