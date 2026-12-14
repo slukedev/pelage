@@ -9,7 +9,7 @@ use objc2::runtime::{NSObjectProtocol, Sel};
 use objc2::{ClassType, MainThreadOnly, define_class, msg_send};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{MainThreadMarker, NSObject};
-use objc2_ui_kit::{UIEvent, UIResponder, UIView, UIViewAutoresizing};
+use objc2_ui_kit::{UIEvent, UIResponder, UIView, UIViewAutoresizing, UIViewController};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 /// Runs app code that UIKit calls, aborting on a panic: unwinding through UIKit is undefined, and
@@ -70,6 +70,21 @@ pub fn gpui_view(window: &Window) -> Retained<UIView> {
     // SAFETY: the handle carries the live GPUIView of this window, retained here for the caller.
     unsafe { Retained::retain(uikit.ui_view.as_ptr().cast::<UIView>()) }
         .expect("gpui's UIKit handle always carries the view it renders into")
+}
+
+/// The view controller over [`gpui_view`], which presents and parents UIKit's controllers.
+pub(crate) fn gpui_controller(window: &Window) -> Retained<UIViewController> {
+    let handle = HasWindowHandle::window_handle(window)
+        .expect("gpui's iOS window always exposes a UIKit window handle");
+    let RawWindowHandle::UiKit(uikit) = handle.as_raw() else {
+        unreachable!("the iOS realizer saw a non-UIKit window handle");
+    };
+    let controller = uikit
+        .ui_view_controller
+        .expect("gpui's UIKit handle always carries its view controller");
+    // SAFETY: the handle carries the live root view controller of this window.
+    unsafe { Retained::retain(controller.as_ptr().cast::<UIViewController>()) }
+        .expect("the view controller pointer is not null")
 }
 
 pub fn to_rect(bounds: Bounds<Pixels>) -> CGRect {

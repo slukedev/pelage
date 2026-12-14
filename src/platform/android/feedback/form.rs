@@ -233,6 +233,7 @@ fn paint_row(
         enabled,
         destructive,
         kind,
+        swipe: _,
     } = row;
     let style = match &kind {
         RowKind::Plain { .. } => RowStyle::Plain,

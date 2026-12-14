@@ -122,12 +122,17 @@ not cover the bundle ID. Nothing in the repository names a team.
 | `present_alert` | `UIAlertController`: an alert, or an action sheet when the only choices are a loss or Cancel. One at a time; Return and Escape answer as on the other platforms |
 | `show_toast` | A `UIGlassEffect` capsule at the top center, under the Dynamic Island; a swipe up dismisses it |
 | `native_form` | A `UICollectionView` list in the inset-grouped style, with `UIListContentConfiguration` cells, hosted controls as accessories, and real section headers and footers. At accessibility text sizes a row's title stacks over its control |
+| `NativeNavigation`, `native_pages` | A `UITabBarController` of `UITab`s (a `UISearchTab` for `tab(..).search()`), each a `UINavigationController` of clear pages that GPUI draws under. The tab bar minimizes on scroll; `set_accessory` is its bottom accessory. Pushes, pops, the back button, its menu of earlier pages and the edge swipe are UIKit's |
+| `native_page` | The page's `UINavigationItem`: title, large title, `UIBarButtonItem`s (an SF Symbol, or a `UIMenu` for `bar_menu`), a `bar_group` sharing one glass capsule, and the primary action in the prominent style |
+| `present_sheet` | The GPUI window's view controller as a page sheet: `UISheetPresentationController` detents (medium, large, a fixed height) and the grabber; a swipe down closes it unless it is not `dismissible` |
+| `FormRow::leading_swipe`, `trailing_swipe` | `UIContextualAction`s from the list's swipe action providers; a full swipe never runs one |
 | `Theme` | Trait changes (appearance, contrast, Dynamic Type) and the Reduce Motion and Reduce Transparency notifications, fed in only when a value changes |
 
 ## Platform notes
 
 - **iPhone only.** `UIDeviceFamily` is `[1]`. One scene, one visible window: the newest GPUI
-  window is the scene's root. There is no sidebar column at any width.
+  window is the scene's root, and a sheet's window is presented over it. There is no sidebar
+  column at any width.
 - **iOS 26 minimum.** A newer API is used only where the running system answers to it.
 - **Platform-only props compile and do what fits.** `bezel_style` picks a button style as in the
   table. `control_size` on a switch, `vertical` on a slider and `font_size` on a pop-up are
@@ -151,6 +156,33 @@ not cover the bundle ID. Nothing in the repository names a team.
   row's `UIMenu` on a long press, with the system lifting the row; group headers have none.
   `on_search` is ignored elsewhere; on macOS a toolbar search field (`ToolbarItem::search`) is
   where Mail and Notes keep theirs.
+- **Tabs and pages.** `NativeNavigation::install` puts a `UITabBarController` over GPUI's view,
+  as a child of its view controller. The app owns the state: `set_tabs`, `set_selected_tab` and
+  `set_stack` (a tab's pages over its root, by key). A change to the top page pushes or pops; a
+  change only under it is made without a transition. Every transition is an interactive one
+  scrubbed from GPUI's frame by the same spring as the sidebar's, so the bar's title and buttons,
+  the page sliding in and the one under it (moved back a third, dimmed) land in one commit, and
+  Reduce Motion cross-fades. `native_pages` asks the app for the pages to draw: the top one, and
+  the one under it while they move. A page's touches fall through to GPUI; the bars, the tab bar
+  and the accessory keep theirs, and none land mid-transition. A person's pop (the back button,
+  its long-press menu, the edge swipe, Command-[ or Escape) reaches `on_stack` a turn later.
+  `on_select_tab` hears the person pick a tab. Content starts below the page's bar (the expanded
+  large title) and ends above the tab bar, published as `SidebarMetrics`. The outermost
+  `native_scroll` or `native_form` on a page is the page's content scroll view, which collapses
+  the large title and minimizes the tab bar as it scrolls. The search tab's root page carries a
+  `UISearchController`, its text sent to `on_search`. Elsewhere the tabs are the window's
+  `NativeSidebar` and only the top page is drawn; bar items, the accessory and minimizing are
+  ignored there, so put those actions in the platform's toolbar.
+- **Sheets.** `present_sheet` opens a GPUI window of kind `Dialog`. `gpui_ios` never makes such a
+  window the scene's root: it draws while its view is on screen, and dropping it dismisses its
+  controller. The sheet is presented from the frontmost controller over the asking window, so a
+  sheet can open over a sheet only when the app asks for it. The task resolves once the window is
+  gone, whether by `dismiss_sheet`, a swipe down or Escape. macOS attaches the window as a sheet
+  to the main window; Windows, Linux and Android answer `SheetError::Unsupported`.
+- **Swipe actions.** `FormRow::leading_swipe` and `trailing_swipe` take `swipe_action`s: a title,
+  an optional SF Symbol and tint, and `destructive` for red. Handlers run a turn after the tap.
+  Play `Haptic::Success` from a Complete action's handler, as Reminders does. Other platforms
+  ignore them; give the same actions a context menu there.
 - **Haptics.** `haptic(Haptic::..)` plays through a `UIFeedbackGenerator` attached to the view;
   `prepare_haptic` wakes the engine when a touch begins, so the haptic plays without delay. Both
   are no-ops on other platforms.
@@ -199,6 +231,9 @@ and `request_attention` does nothing. See [system.md](system.md).
 ## Known limits
 
 - No iPad. No multiple windows or scenes, no sidebar column, no Stage Manager sizes.
+- Tabs never become a sidebar (`UITabBarController.Mode.tabSidebar` is iPad's).
+- A sheet's content is one GPUI window; a page pushed inside a sheet is the app's own drawing,
+  not a navigation controller of its own.
 - The Intel simulator (`x86_64-apple-ios`) is not built or tested.
 - Device builds compile in CI but run only when someone signs one; CI smokes the simulator.
 - A memory warning in the background releases drawables and path textures, not the sprite

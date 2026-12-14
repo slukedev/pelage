@@ -96,6 +96,7 @@ define_class!(
                 if let Some(window) = self.state() {
                     window.update_geometry();
                     window.update_safe_area();
+                    window.presented_moved(self.window().is_some());
                 }
             });
         }
