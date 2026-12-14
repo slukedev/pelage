@@ -583,6 +583,7 @@ impl Shared {
                 NSDirectionalRectEdge::Top | NSDirectionalRectEdge::Bottom,
             );
         }
+        diag_dump(&page, scroll);
     }
 
     pub(crate) fn set_accessory(&self, accessory: Option<&TabAccessory>) {
@@ -1251,5 +1252,45 @@ impl TapTarget {
         let this = Self::alloc(mtm).set_ivars(TapIvars { cx, tap });
         // SAFETY: NSObject's `init`.
         unsafe { msg_send![super(this), init] }
+    }
+}
+
+// DIAG: temporary, removed before merge.
+fn diag_dump(page: &UIViewController, scroll: &UIScrollView) {
+    thread_local! {
+        static START: Cell<Option<Instant>> = const { Cell::new(None) };
+        static DONE: Cell<bool> = const { Cell::new(false) };
+    }
+    if std::env::var_os("PELAGE_IOS_DIAG").is_none() || DONE.get() {
+        return;
+    }
+    let start = START.get().unwrap_or_else(Instant::now);
+    START.set(Some(start));
+    if start.elapsed().as_secs() < 3 {
+        return;
+    }
+    DONE.set(true);
+    let top = page.contentScrollViewForEdge(NSDirectionalRectEdge::Top);
+    let bottom = page.contentScrollViewForEdge(NSDirectionalRectEdge::Bottom);
+    eprintln!(
+        "DIAG scroll={:p} top={:?} bottom={:?} frame={:?} inset={:?} adjusted={:?} offset={:?} topfx hidden={} style={:?} bottomfx hidden={} style={:?}",
+        scroll,
+        top.as_ref().map(|v| &**v as *const UIScrollView),
+        bottom.as_ref().map(|v| &**v as *const UIScrollView),
+        scroll.frame(),
+        scroll.contentInset(),
+        scroll.adjustedContentInset(),
+        scroll.contentOffset(),
+        scroll.topEdgeEffect().isHidden(),
+        scroll.topEdgeEffect().style(),
+        scroll.bottomEdgeEffect().isHidden(),
+        scroll.bottomEdgeEffect().style(),
+    );
+    if let Some(window) = scroll.window() {
+        // SAFETY: a debugging method every UIView answers with an NSString.
+        let text: Retained<NSString> = unsafe { msg_send![&*window, recursiveDescription] };
+        for line in text.to_string().lines() {
+            eprintln!("DIAG {line}");
+        }
     }
 }

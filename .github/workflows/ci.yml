@@ -147,6 +147,7 @@ jobs:
           SMOKE_BINARY: target/aarch64-apple-ios-sim/release/examples/tabs
           SMOKE_NAME: tabs-scrolled
           SIMCTL_CHILD_NG_TABS_SCROLL: "1"
+          SIMCTL_CHILD_PELAGE_IOS_DIAG: "1"
       - name: Smoke the tabs with the sheet on the simulator
         run: scripts/ios/smoke.sh tabs "$UDID" shots "$SMOKE_SECONDS"
         env:
