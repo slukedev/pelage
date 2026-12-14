@@ -1258,18 +1258,33 @@ impl TapTarget {
 // DIAG: temporary, removed before merge.
 fn diag_dump(page: &UIViewController, scroll: &UIScrollView) {
     thread_local! {
-        static START: Cell<Option<Instant>> = const { Cell::new(None) };
-        static DONE: Cell<bool> = const { Cell::new(false) };
+        static ARMED: Cell<bool> = const { Cell::new(false) };
     }
-    if std::env::var_os("PELAGE_IOS_DIAG").is_none() || DONE.get() {
+    if std::env::var_os("PELAGE_IOS_DIAG").is_none() || ARMED.replace(true) {
         return;
     }
-    let start = START.get().unwrap_or_else(Instant::now);
-    START.set(Some(start));
-    if start.elapsed().as_secs() < 3 {
-        return;
+    if std::env::var_os("PELAGE_IOS_EDGE").is_some() {
+        if let Some(nav) = page.navigationController() {
+            let bar = nav.navigationBar();
+            let interaction =
+                objc2_ui_kit::UIScrollEdgeElementContainerInteraction::new(page.mtm());
+            interaction.setScrollView(Some(scroll));
+            interaction.setEdge(UIRectEdge::Top);
+            bar.addInteraction(ProtocolObject::from_ref(&*interaction));
+            eprintln!("DIAG added edge interaction to {:p}", &*bar);
+        }
     }
-    DONE.set(true);
+    let page = page.retain();
+    let scroll = scroll.retain();
+    let block =
+        RcBlock::new(move |_: NonNull<objc2_foundation::NSTimer>| diag_print(&page, &scroll));
+    // SAFETY: a main-thread timer whose block runs on the main thread.
+    let _ = unsafe {
+        objc2_foundation::NSTimer::scheduledTimerWithTimeInterval_repeats_block(4., false, &block)
+    };
+}
+
+fn diag_print(page: &UIViewController, scroll: &UIScrollView) {
     let top = page.contentScrollViewForEdge(NSDirectionalRectEdge::Top);
     let bottom = page.contentScrollViewForEdge(NSDirectionalRectEdge::Bottom);
     eprintln!(
