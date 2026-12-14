@@ -1,11 +1,12 @@
-//! App services: notifications and their buttons, the app badge, sharing, the file manager,
-//! opening at login, keeping the display awake, asking for attention, secure storage, the
-//! clipboard, dropped files, a tray item, taskbar progress and the system state, in one settings
-//! window built from native controls. Clicks on its notifications, links and files the system
-//! hands it, and a second launch show up as a toast; a second launch on Windows or Linux hands
-//! its command line to the first and exits. A row the platform cannot offer is not shown; the
-//! last line names
-//! what is missing here.
+//! App services: notifications and their buttons, the app badge, sharing, opening a link, the
+//! file manager, opening at login, keeping the display awake, asking for attention, secure
+//! storage, the clipboard, dropped files, a tray item, taskbar progress, the system state and the
+//! app's phase, in one settings window built from native controls. Clicks on its notifications,
+//! links and files the system hands it, and a second launch show up as a toast; a second launch
+//! on Windows or Linux hands its command line to the first and exits. It registers the
+//! `pelage-services` scheme where an install does not, so `pelage-services://hello` opens it,
+//! and, where the system offers one, a background refresh about every 15 minutes. A row the
+//! platform cannot offer is not shown; the last line names what is missing here.
 //!
 //! Run it with `cargo run --example app_services`; on iOS `scripts/ios/run.sh app_services`, on
 //! Android `scripts/android/run.sh app_services`. On macOS notifications, the badge and opening
@@ -21,11 +22,11 @@ use gpui::{
 };
 use pelage::core::sidebar::SidebarMetrics;
 use pelage::system::{
-    self, Activation, AppDirs, AppInfo, Attention, AwakeGuard, Capability, ClipboardContent,
-    ClipboardOptions, DeviceKind, Instance, LoginItemStatus, Notification, NotificationAction,
-    NotificationId, NotificationPermission, Os, Reachability, Secret, SecureStore, ShareItem,
-    ShareOutcome, SystemError, SystemInfo, SystemState, TaskbarProgress, ThermalState, Tray,
-    TrayEvent, TrayIcon, TrayItem, TrayMenuItem,
+    self, Activation, AppDirs, AppInfo, AppPhase, Attention, AwakeGuard, Capability,
+    ClipboardContent, ClipboardOptions, DeviceKind, Instance, LoginItemStatus, Notification,
+    NotificationAction, NotificationId, NotificationPermission, Os, Reachability, Secret,
+    SecureStore, ShareItem, ShareOutcome, SystemError, SystemInfo, SystemState, TaskbarProgress,
+    ThermalState, Tray, TrayEvent, TrayIcon, TrayItem, TrayMenuItem,
 };
 use pelage::{
     Alert, AlertRole, FormRow, FormSection, Haptic, LabelAlign, Toast, form_button_row, form_row,
@@ -35,6 +36,8 @@ use pelage::{
 use zeroize::Zeroizing;
 
 const LINK: &str = "https://github.com/slukedev/pelage";
+/// The scheme this example opens for, `pelage-services://...`.
+const SCHEME: &str = "pelage-services";
 const ACCOUNT: &str = "app-services-example";
 const BADGE_MAX: u32 = 99;
 const ATTENTION_DELAY: Duration = Duration::from_secs(5);
@@ -54,6 +57,7 @@ enum Op {
     Badge,
     ShareLink,
     ShareFile,
+    OpenLink,
     Reveal,
     Login,
     Attention,
@@ -79,6 +83,7 @@ impl Op {
             Op::Badge => "set the badge",
             Op::ShareLink => "share the link",
             Op::ShareFile => "share the file",
+            Op::OpenLink => "open the link",
             Op::Reveal => "show the folder",
             Op::Login => "change Open at Login",
             Op::Attention => "request attention",
@@ -118,6 +123,9 @@ struct Services {
     progress_shown: u32,
     state: SystemState,
     _state: Option<Subscription>,
+    phase: AppPhase,
+    _phase: Option<Subscription>,
+    _network: Option<Subscription>,
 }
 
 impl Services {
@@ -166,6 +174,9 @@ impl Services {
             progress_shown: 0,
             state: SystemState::default(),
             _state: None,
+            phase: AppPhase::Active,
+            _phase: None,
+            _network: None,
         };
         if [Capability::Power, Capability::Network, Capability::Thermal]
             .iter()
@@ -180,6 +191,23 @@ impl Services {
                 .ok();
             }));
             services.state = system::system_state(cx);
+        }
+        if system::supports(Capability::Network) {
+            services._network = Some(system::observe_network(cx, |network, _| {
+                log::info!("app_services: network: {:?}", network.reachability);
+            }));
+        }
+        if system::supports(Capability::Lifecycle) {
+            let this = cx.entity().downgrade();
+            services._phase = Some(system::observe_app_phase(cx, move |phase, cx| {
+                log::info!("app_services: phase: {phase:?}");
+                this.update(cx, |this, cx| {
+                    this.phase = phase;
+                    cx.notify();
+                })
+                .ok();
+            }));
+            services.phase = system::app_phase(cx);
         }
         services.refresh(cx);
         services
@@ -422,6 +450,14 @@ impl Services {
         }
         let shared = system::share(vec![ShareItem::Url(LINK.into())], window, cx);
         self.finish(Op::ShareLink, shared, window, cx, shared_toast);
+    }
+
+    fn open_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.begin(Op::OpenLink, cx) {
+            return;
+        }
+        let opened = system::open_url(LINK, cx);
+        self.finish(Op::OpenLink, opened, window, cx, |_, (), _, _| {});
     }
 
     fn share_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -975,6 +1011,14 @@ impl Services {
                 .enabled(!self.busy(Op::Attention)),
             );
         }
+        rows.push(
+            form_button_row(
+                "open-link",
+                "Open the Pelage Repository",
+                cx.listener(|this, _: &(), window, cx| this.open_link(window, cx)),
+            )
+            .enabled(!self.busy(Op::OpenLink)),
+        );
         (!rows.is_empty()).then(|| form_section().title("General").rows(rows))
     }
 
@@ -1155,6 +1199,15 @@ impl Services {
                 yes_no(network.expensive),
                 os,
             ));
+        }
+        if system::supports(Capability::Lifecycle) {
+            let phase = match self.phase {
+                AppPhase::Active => "Active",
+                AppPhase::Inactive => "Inactive",
+                AppPhase::Background => "In the Background",
+                _ => "Unknown",
+            };
+            rows.push(info_row("phase", "App", phase, os));
         }
         if system::supports(Capability::Thermal) {
             let thermal = match self.state.thermal {
@@ -1357,6 +1410,7 @@ fn capability_name(capability: Capability) -> Option<&'static str> {
         Capability::SecureStorage => "secure storage",
         Capability::Tray => "a tray item",
         Capability::TaskbarProgress => "taskbar progress",
+        Capability::BackgroundRefresh => "background refresh",
         _ => return None,
     })
 }
@@ -1481,6 +1535,7 @@ fn saved_length(secret: &Secret) -> String {
 // Launch.
 
 fn main() {
+    init_log();
     configure();
     // A second launch hands its links and files to the first and exits before opening a window.
     match system::single_instance() {
@@ -1488,12 +1543,43 @@ fn main() {
         Ok(_) => {}
         Err(error) => log::info!("app_services: single instance: {error}"),
     }
+    // Before GPUI runs: iOS takes the handler only while the app launches.
+    register_refresh();
     let app = gpui_platform::application();
     app.on_open_urls(system::open_urls);
     app.run(launch);
 }
 
 pelage::android_main!(launch);
+
+/// The example's own lines at info, everything else at `RUST_LOG`'s level (warn by default),
+/// to stderr.
+struct Stderr(log::LevelFilter);
+
+impl log::Log for Stderr {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.level() <= self.0
+            || (metadata.target() == "app_services" && metadata.level() <= log::Level::Info)
+    }
+
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            eprintln!("{} {}: {}", record.level(), record.target(), record.args());
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+fn init_log() {
+    let level = std::env::var("RUST_LOG")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(log::LevelFilter::Warn);
+    if log::set_boxed_logger(Box::new(Stderr(level))).is_ok() {
+        log::set_max_level(level.max(log::LevelFilter::Info));
+    }
+}
 
 /// A real app's NativeApp.toml sets its id and name, and `app_info!()` alone is enough. An
 /// example shares its package's, so it names itself here. Called from `main` and again at launch,
@@ -1507,8 +1593,39 @@ fn configure() {
     }
 }
 
+/// Each run only logs and finishes; a real app would sync here, off the main thread.
+fn register_refresh() {
+    if !system::supports(Capability::BackgroundRefresh) {
+        return;
+    }
+    let registered = system::register_background_refresh(|run| {
+        log::info!("app_services: background refresh");
+        run.finish(true);
+    });
+    if let Err(error) = registered {
+        log::info!("app_services: background refresh: {error}");
+    }
+}
+
 fn launch(cx: &mut App) {
     configure();
+    if cfg!(target_os = "android") {
+        register_refresh();
+    }
+    if system::supports(Capability::BackgroundRefresh) {
+        let schedule = system::RefreshSchedule::every(system::REFRESH_INTERVAL_MIN);
+        if let Err(error) = system::schedule_background_refresh(schedule) {
+            log::info!("app_services: background refresh: {error}");
+        }
+    }
+    let registered = system::register_url_schemes(&[SCHEME], cx);
+    cx.background_executor()
+        .spawn(async move {
+            if let Err(error) = registered.await {
+                log::info!("app_services: {SCHEME} links: {error}");
+            }
+        })
+        .detach();
     system::on_activation(cx, |activation, cx| {
         let Some(window) = cx.active_window().or_else(|| cx.windows().first().copied()) else {
             return;

@@ -6,6 +6,7 @@ mod hooks;
 mod host;
 mod java;
 mod jni_entry;
+mod lifecycle;
 mod platform;
 mod prewarm;
 mod render;
@@ -16,6 +17,7 @@ mod window;
 pub use accessibility::MirrorNode;
 pub use hooks::{ControlLayer, NativeWindow};
 pub use jni_entry::on_load;
+pub use lifecycle::{lifecycle_phase, observe_lifecycle};
 pub use platform::{AndroidPlatform, open_url_allowing};
 pub use theme::{observe_theme, theme_record};
 

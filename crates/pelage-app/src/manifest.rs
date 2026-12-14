@@ -61,12 +61,37 @@ pub struct Manifest {
     pub icon: Icon,
     /// `[urls] schemes`: lowercase, validated, unique, in the order written.
     pub url_schemes: Vec<String>,
+    /// `[urls] links`: https links the app claims, unique, in the order written.
+    pub app_links: Vec<AppLink>,
+    /// `[background]`.
+    pub background: Background,
     /// `[[documents]]`.
     pub documents: Vec<DocumentType>,
     /// `[permissions]`.
     pub permissions: Permissions,
     /// `[platforms.*]`.
     pub platforms: Platforms,
+}
+
+/// An https link prefix the app opens instead of the browser: an Apple universal link and an
+/// Android App Link. The site must vouch for the app (`apple-app-site-association`,
+/// `assetlinks.json`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AppLink {
+    /// Lowercase host name, such as `example.com`.
+    pub host: String,
+    /// Path prefix, starting and ending with `/`; `/` claims the whole host.
+    pub path: String,
+}
+
+/// `[background]`: work the system runs while the app is in the background.
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct Background {
+    /// `refresh`: the app schedules `pelage::system`'s background refresh. iOS lists
+    /// `<id>.refresh` in `BGTaskSchedulerPermittedIdentifiers` and adds the `fetch` mode.
+    pub refresh: bool,
 }
 
 /// `[app]`: identity and metadata.
@@ -302,6 +327,8 @@ struct RawManifest {
     #[serde(default)]
     urls: RawUrls,
     #[serde(default)]
+    background: RawBackground,
+    #[serde(default)]
     documents: Vec<RawDocument>,
     #[serde(default)]
     permissions: Permissions,
@@ -343,7 +370,19 @@ struct RawIcon {
 struct RawUrls {
     #[serde(default)]
     schemes: Vec<String>,
+    #[serde(default)]
+    links: Vec<String>,
 }
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBackground {
+    #[serde(default)]
+    refresh: bool,
+}
+
+/// Most app links one manifest claims.
+pub const MAX_APP_LINKS: usize = 16;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -469,6 +508,26 @@ impl RawManifest {
             url_schemes.push(scheme);
         }
 
+        if self.urls.links.len() > MAX_APP_LINKS {
+            return Err(Error::invalid(
+                "[urls] links",
+                format!("lists more than {MAX_APP_LINKS} links; claim a shorter path prefix"),
+            ));
+        }
+        let mut app_links: Vec<AppLink> = Vec::new();
+        for link in &self.urls.links {
+            let (host, path) = validate::app_link(link)
+                .map_err(|message| Error::invalid("[urls] links", message))?;
+            let link_value = AppLink { host, path };
+            if app_links.contains(&link_value) {
+                return Err(Error::invalid(
+                    "[urls] links",
+                    format!("{link:?} is listed twice"),
+                ));
+            }
+            app_links.push(link_value);
+        }
+
         let mut documents: Vec<DocumentType> = Vec::new();
         for (index, document) in self.documents.into_iter().enumerate() {
             let field = |key: &str| format!("[[documents]] #{} {key}", index + 1);
@@ -538,6 +597,10 @@ impl RawManifest {
             app,
             icon,
             url_schemes,
+            app_links,
+            background: Background {
+                refresh: self.background.refresh,
+            },
             documents,
             permissions: self.permissions,
             platforms,

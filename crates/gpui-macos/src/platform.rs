@@ -149,6 +149,10 @@ unsafe fn build_classes() {
                 sel!(application:openURLs:),
                 open_urls as extern "C" fn(&mut Object, Sel, id, id),
             );
+            decl.add_method(
+                sel!(application:continueUserActivity:restorationHandler:),
+                continue_user_activity as extern "C" fn(&mut Object, Sel, id, id, id) -> BOOL,
+            );
 
             decl.add_method(
                 sel!(onKeyboardLayoutChange:),
@@ -1522,6 +1526,44 @@ extern "C" fn open_urls(this: &mut Object, _: Sel, _: id, urls: id) {
         drop(lock);
         callback(urls);
         platform.0.lock().open_urls.get_or_insert(callback);
+    }
+}
+
+/// A universal link (an https link the app's associated domains claim) arrives as a browsing
+/// activity; its URL goes where `application:openURLs:` sends links.
+extern "C" fn continue_user_activity(
+    this: &mut Object,
+    _: Sel,
+    _: id,
+    activity: id,
+    _: id,
+) -> BOOL {
+    let url = unsafe {
+        if activity.is_null() {
+            return NO;
+        }
+        let kind: id = msg_send![activity, activityType];
+        if crate::window::string_from_ns(kind).as_deref() != Some("NSUserActivityTypeBrowsingWeb") {
+            return NO;
+        }
+        let url: id = msg_send![activity, webpageURL];
+        if url.is_null() {
+            return NO;
+        }
+        match crate::window::string_from_ns(url.absoluteString()) {
+            Some(url) => url,
+            None => return NO,
+        }
+    };
+    let platform = unsafe { get_mac_platform(this) };
+    let mut lock = platform.0.lock();
+    if let Some(mut callback) = lock.open_urls.take() {
+        drop(lock);
+        callback(vec![url]);
+        platform.0.lock().open_urls.get_or_insert(callback);
+        YES
+    } else {
+        NO
     }
 }
 

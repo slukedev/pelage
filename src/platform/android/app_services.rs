@@ -16,32 +16,35 @@
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::SystemTime;
 
 use futures_channel::oneshot;
-use gpui::{App, Task, Window};
+use gpui::{App, AppLifecyclePhase, Task, Window};
 use jni::{
     Env, EnvUnowned, JavaVM, NativeMethod,
     errors::Result as JniResult,
     jni_sig, jni_str,
     objects::{JByteArray, JClass, JClassLoader, JObject, JString, JValue},
     refs::{Global, LoaderContext},
-    sys::{jint, jlong},
+    sys::{jboolean, jint, jlong},
 };
 use zeroize::Zeroizing;
 
 use crate::core::system::{
-    AppDirs, AppInfo, Attention, Capability, LoginItemStatus, NotificationId,
-    NotificationPermission, PreparedNotification, RevealRequest, Secret, ShareOutcome,
-    ShareRequest, SystemError, SystemInfo, android_dirs, deliver_activation,
+    AppDirs, AppInfo, AppPhase, Attention, BackgroundRun, Capability, LoginItemStatus,
+    NotificationId, NotificationPermission, PreparedNotification, RefreshSchedule, RevealRequest,
+    Secret, ShareOutcome, ShareRequest, StateUpdate, SystemError, SystemInfo, android_dirs,
+    deliver_activation, refresh_identifier, start_run,
 };
 use crate::core::system::{ClipboardContent, ClipboardWrite, TaskbarProgress, Tray};
 use crate::platform::android::app_services_plan::{
     self as plan, ContextDirs, code, deleted, done, error, loaded, permission,
 };
-use crate::system::{AwakeToken, Instance, PlatformTray, StateUpdates, StateWatch, TrayEvents};
+use crate::system::{
+    AwakeToken, Instance, PhaseUpdates, PlatformTray, StateUpdates, StateWatch, TrayEvents,
+};
 
 pub(crate) fn supports(capability: Capability) -> bool {
     match capability {
@@ -52,7 +55,10 @@ pub(crate) fn supports(capability: Capability) -> bool {
         | Capability::Clipboard
         | Capability::NotificationActions
         | Capability::NotificationReplies
-        | Capability::NotificationSettings => true,
+        | Capability::NotificationSettings
+        | Capability::Network
+        | Capability::Lifecycle
+        | Capability::BackgroundRefresh => true,
         // Launchers draw badges from the app's notifications; there is no count to set.
         Capability::Badge
         | Capability::RevealInFileManager
@@ -64,7 +70,6 @@ pub(crate) fn supports(capability: Capability) -> bool {
         | Capability::Tray
         | Capability::TaskbarProgress
         | Capability::Power
-        | Capability::Network
         | Capability::Thermal => false,
     }
 }
@@ -514,8 +519,136 @@ pub(crate) fn set_taskbar_progress(
     Task::ready(Err(SystemError::Unsupported))
 }
 
-pub(crate) fn watch_system_state(_: StateUpdates, _: &App) -> Result<StateWatch, SystemError> {
-    Err(SystemError::Unsupported)
+/// The network only: `ConnectivityManager`'s default network callback and Data Saver, which
+/// Kotlin reports through `nativeNetwork` on the UI thread. Android reports no power or thermal
+/// state that `PowerState` or `ThermalState` could hold without polling.
+pub(crate) fn watch_system_state(
+    updates: StateUpdates,
+    _: &App,
+) -> Result<StateWatch, SystemError> {
+    *network_updates() = Some(updates);
+    let status = call_int("watchNetwork", |env, class| {
+        env.call_static_method(class, jni_str!("watchNetwork"), jni_sig!("()I"), &[])
+    })
+    .and_then(done);
+    if let Err(error) = status {
+        network_updates().take();
+        return Err(error);
+    }
+    Ok(Box::new(NetworkWatch))
+}
+
+fn network_updates() -> MutexGuard<'static, Option<StateUpdates>> {
+    static UPDATES: Mutex<Option<StateUpdates>> = Mutex::new(None);
+    UPDATES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+struct NetworkWatch;
+
+impl Drop for NetworkWatch {
+    fn drop(&mut self) {
+        network_updates().take();
+        let _ = call_int("unwatchNetwork", |env, class| {
+            env.call_static_method(class, jni_str!("unwatchNetwork"), jni_sig!("()I"), &[])
+        });
+    }
+}
+
+/// The current activity's `onResume`, `onPause` and `onStop`, through `gpui_android`.
+pub(crate) fn watch_app_phase(
+    updates: PhaseUpdates,
+    _: &mut App,
+) -> Result<StateWatch, SystemError> {
+    let _ = updates.unbounded_send(app_phase(gpui_android::lifecycle_phase()));
+    gpui_android::observe_lifecycle(Some(Box::new(move |reported| {
+        let _ = updates.unbounded_send(app_phase(Some(reported)));
+    })));
+    Ok(Box::new(PhaseWatch))
+}
+
+fn app_phase(phase: Option<AppLifecyclePhase>) -> AppPhase {
+    match phase {
+        Some(AppLifecyclePhase::Active) => AppPhase::Active,
+        // Started is visible, not yet resumed.
+        Some(AppLifecyclePhase::Inactive | AppLifecyclePhase::Foreground) => AppPhase::Inactive,
+        // No activity yet: the process runs for something else, such as background work.
+        Some(AppLifecyclePhase::Background) | None => AppPhase::Background,
+    }
+}
+
+struct PhaseWatch;
+
+impl Drop for PhaseWatch {
+    fn drop(&mut self) {
+        gpui_android::observe_lifecycle(None);
+    }
+}
+
+/// `url` is checked; Kotlin opens web links in a Custom Tab and the rest with `ACTION_VIEW`.
+pub(crate) fn open_url(url: String, _: &App) -> Task<Result<(), SystemError>> {
+    let scheme = url.split(':').next().unwrap_or_default();
+    if gpui_android::open_url_allowing(&url, &[scheme]) {
+        Task::ready(Ok(()))
+    } else {
+        Task::ready(Err(SystemError::Failed("no app opened the link".into())))
+    }
+}
+
+/// The manifest's intent filters, which `pelage-app` writes, claim the schemes at install;
+/// Android has no run-time registration.
+pub(crate) fn register_url_schemes(_: Vec<String>, _: &App) -> Task<Result<(), SystemError>> {
+    Task::ready(Ok(()))
+}
+
+pub(crate) fn register_background_refresh(_: &str) -> Result<(), SystemError> {
+    call_int("refreshReady", |env, class| {
+        env.call_static_method(class, jni_str!("refreshReady"), jni_sig!("()I"), &[])
+    })
+    .and_then(done)
+}
+
+/// WorkManager's unique periodic work, `<app id>.refresh`, replaced in place when the interval
+/// changes. A binder call, but a quick one, so it runs where it is called.
+pub(crate) fn schedule_background_refresh(
+    app_id: &str,
+    schedule: RefreshSchedule,
+) -> Result<(), SystemError> {
+    let name = refresh_identifier(app_id);
+    let minutes = jlong::try_from(schedule.interval().as_secs() / 60).unwrap_or(jlong::MAX);
+    call_int("scheduleRefresh", |env, class| {
+        let name = env.new_string(&name)?;
+        env.call_static_method(
+            class,
+            jni_str!("scheduleRefresh"),
+            jni_sig!("(Ljava/lang/String;JZ)I"),
+            &[
+                JValue::Object(&name),
+                JValue::Long(minutes),
+                JValue::Bool(schedule.network_required()),
+            ],
+        )
+    })
+    .and_then(done)
+}
+
+pub(crate) fn cancel_background_refresh(app_id: &str) -> Result<(), SystemError> {
+    let name = refresh_identifier(app_id);
+    call_int("cancelRefresh", |env, class| {
+        let name = env.new_string(&name)?;
+        env.call_static_method(
+            class,
+            jni_str!("cancelRefresh"),
+            jni_sig!("(Ljava/lang/String;)I"),
+            &[JValue::Object(&name)],
+        )
+    })
+    .and_then(done)
+}
+
+/// The expired flags of the runs WorkManager has going, by Kotlin's run number.
+fn runs() -> MutexGuard<'static, BTreeMap<i64, Arc<AtomicBool>>> {
+    static RUNS: Mutex<BTreeMap<i64, Arc<AtomicBool>>> = Mutex::new(BTreeMap::new());
+    RUNS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 static SERVICES_CLASS: OnceLock<Global<JClass<'static>>> = OnceLock::new();
@@ -560,7 +693,8 @@ fn services_class(env: &mut Env<'_>) -> JniResult<&'static Global<JClass<'static
     // SAFETY: `native_answer` takes exactly the JNI parameters of a static `(JI)V` method:
     // the environment, the class, a long and an int; `native_activation` those of a static
     // `(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V` method: the environment,
-    // the class, an int and three string references.
+    // the class, an int and three string references; `native_network` those of `(IZZ)V`: an
+    // int and two booleans; the two background methods those of `(J)V`: a long.
     let methods = unsafe {
         [
             NativeMethod::from_raw_parts(
@@ -582,6 +716,32 @@ fn services_class(env: &mut Env<'_>) -> JniResult<&'static Global<JClass<'static
                         JString<'static>,
                         JString<'static>,
                     ) as *mut c_void,
+            ),
+            NativeMethod::from_raw_parts(
+                jni_str!("nativeNetwork"),
+                jni_str!("(IZZ)V"),
+                native_network
+                    as extern "system" fn(
+                        EnvUnowned<'static>,
+                        JClass<'static>,
+                        jint,
+                        jboolean,
+                        jboolean,
+                    ) as *mut c_void,
+            ),
+            NativeMethod::from_raw_parts(
+                jni_str!("nativeBackgroundRefresh"),
+                jni_str!("(J)V"),
+                native_background_refresh
+                    as extern "system" fn(EnvUnowned<'static>, JClass<'static>, jlong)
+                    as *mut c_void,
+            ),
+            NativeMethod::from_raw_parts(
+                jni_str!("nativeBackgroundExpired"),
+                jni_str!("(J)V"),
+                native_background_expired
+                    as extern "system" fn(EnvUnowned<'static>, JClass<'static>, jlong)
+                    as *mut c_void,
             ),
         ]
     };
@@ -723,6 +883,61 @@ extern "system" fn native_activation<'local>(
             plan::activation(kind, first.as_deref(), second.as_deref(), third.as_deref())
         {
             deliver_activation(activation, false);
+        }
+    });
+}
+
+/// `AppServices.nativeNetwork(reachability, expensive, constrained)`: the default network
+/// changed. It only sends on a channel, so GPUI hears it in a later turn.
+extern "system" fn native_network<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    reachability: jint,
+    expensive: jboolean,
+    constrained: jboolean,
+) {
+    guard(|| {
+        if let Some(updates) = network_updates().as_ref() {
+            let state = plan::network_state(reachability, expensive, constrained);
+            let _ = updates.unbounded_send(StateUpdate::Network(state));
+        }
+    });
+}
+
+/// `AppServices.nativeBackgroundRefresh(run)`: WorkManager started run `run`. Kotlin calls it on
+/// the UI thread, where the app's handler runs; finishing tells Kotlin from any thread.
+extern "system" fn native_background_refresh<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    run: jlong,
+) {
+    guard(|| {
+        let expired = Arc::new(AtomicBool::new(false));
+        runs().insert(run, expired.clone());
+        let finish = Box::new(move |success: bool| {
+            runs().remove(&run);
+            let _ = call_int("finishRefresh", |env, class| {
+                env.call_static_method(
+                    class,
+                    jni_str!("finishRefresh"),
+                    jni_sig!("(JZ)I"),
+                    &[JValue::Long(run), JValue::Bool(success)],
+                )
+            });
+        });
+        start_run(BackgroundRun::new(expired, finish));
+    });
+}
+
+/// `AppServices.nativeBackgroundExpired(run)`: Android stopped the run before it finished.
+extern "system" fn native_background_expired<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    run: jlong,
+) {
+    guard(|| {
+        if let Some(expired) = runs().get(&run) {
+            expired.store(true, Ordering::Release);
         }
     });
 }

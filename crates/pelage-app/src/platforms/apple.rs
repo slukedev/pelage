@@ -9,6 +9,25 @@ pub(crate) fn short_version(manifest: &Manifest) -> String {
     format!("{a}.{b}.{c}")
 }
 
+/// The entitlements an app link needs, `com.apple.developer.associated-domains` with an
+/// `applinks:` entry per host, or `None` when the manifest claims no links. Sign the bundle
+/// with it; the app's provisioning profile must allow Associated Domains.
+pub(crate) fn entitlements(manifest: &Manifest) -> Option<String> {
+    let mut domains: Vec<String> = Vec::new();
+    for link in &manifest.app_links {
+        let domain = format!("applinks:{}", link.host);
+        if !domains.contains(&domain) {
+            domains.push(domain);
+        }
+    }
+    if domains.is_empty() {
+        return None;
+    }
+    let mut dict = Dict::new();
+    set(&mut dict, "com.apple.developer.associated-domains", domains);
+    Some(crate::plist::to_xml(&dict))
+}
+
 /// Identity, versions, URL types, document types and usage descriptions.
 pub(crate) fn common(manifest: &Manifest, ios: bool) -> Dict {
     let app = &manifest.app;
