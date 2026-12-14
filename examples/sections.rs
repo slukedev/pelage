@@ -2,7 +2,8 @@
 //! (expanded from 1200 dp), each page with its own bar. Today has top app bar actions, search and
 //! a FAB menu that hides while the list scrolls down; Work has a floating toolbar holding its
 //! floating action button and pushes a page that Back (and its predictive gesture) pops; Meals
-//! opens a modal bottom sheet holding a form.
+//! opens a modal bottom sheet holding a form, dragged between half and full height, and lists
+//! the week's meals with swipe actions.
 //!
 //! Build and run on a device or emulator with `scripts/android/run.sh sections`. Elsewhere the
 //! tabs are the sidebar, the bars are not shown and the sheet resolves at once.
@@ -15,7 +16,7 @@ use pelage::sidebar::SidebarMetrics;
 use pelage::{
     Detent, MenuEntry, NativeNavigation, PageRef, bar_button, bar_menu, dismiss_sheet, form_row,
     form_section, native_button, native_form, native_label, native_page, native_pages, native_root,
-    native_scroll, page_search, present_sheet, search_result, sheet, tab,
+    native_scroll, page_search, present_sheet, search_result, sheet, swipe_action, tab,
 };
 
 const TASKS: [(&str, &str); 6] = [
@@ -33,6 +34,7 @@ struct Sections {
     recent: Vec<SharedString>,
     status: SharedString,
     scroll: ScrollHandle,
+    meals: Vec<SharedString>,
 }
 
 struct PlanSheet {
@@ -98,6 +100,7 @@ impl Sections {
             recent: vec!["essay".into(), "invoice".into()],
             status: SharedString::default(),
             scroll: ScrollHandle::new(),
+            meals: vec!["Tacos".into(), "Lentil soup".into(), "Pasta".into()],
         }
     }
 
@@ -245,11 +248,10 @@ impl Sections {
     fn meals(&self, cx: &mut Context<Self>) -> AnyElement {
         let entity = cx.entity();
         let button = native_button("plan", "Plan a meal").on_click(move |_, window, cx| {
-            let closed = present_sheet(sheet().detents([Detent::Medium]), window, cx, |_, _| {
-                PlanSheet {
-                    name: SharedString::default(),
-                    leftovers: false,
-                }
+            let detents = [Detent::Medium, Detent::Large];
+            let closed = present_sheet(sheet().detents(detents), window, cx, |_, _| PlanSheet {
+                name: SharedString::default(),
+                leftovers: false,
             });
             let entity = entity.clone();
             cx.spawn(async move |cx| {
@@ -261,7 +263,41 @@ impl Sections {
             })
             .detach();
         });
-        native_page(button).title("Meals").into_any_element()
+        let rows = self.meals.iter().enumerate().map(|(index, meal)| {
+            let cooked = cx.entity();
+            let removed = cx.entity();
+            let name = meal.clone();
+            form_row(("meal", index), meal.clone())
+                .leading_swipe(
+                    swipe_action("Cooked", move |_, cx| {
+                        let status = format!("Cooked {name}");
+                        cooked.update(cx, |this, cx| this.set_status(&status, cx));
+                    })
+                    .symbol("checkmark"),
+                )
+                .trailing_swipe(
+                    swipe_action("Delete", move |_, cx| {
+                        removed.update(cx, |this, cx| {
+                            this.meals.remove(index);
+                            cx.notify();
+                        });
+                    })
+                    .symbol("trash")
+                    .destructive(),
+                )
+        });
+        let week = native_form("meals-form").section(form_section().title("This Week").rows(rows));
+        native_page(
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(button)
+                .child(div().flex_1().min_h_0().child(week)),
+        )
+        .title("Meals")
+        .into_any_element()
     }
 }
 
