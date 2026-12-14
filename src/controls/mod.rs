@@ -17,6 +17,7 @@ pub(crate) mod label;
 pub(crate) mod link;
 pub(crate) mod menu;
 pub(crate) mod navigation;
+pub(crate) mod page_search;
 pub(crate) mod progress;
 pub(crate) mod rule;
 pub(crate) mod scroll;
@@ -56,6 +57,7 @@ pub use navigation::{
     BarItem, NativePage, NativePages, PageRef, Tab, TabAccessory, bar_button, bar_group, bar_menu,
     native_page, native_pages, tab, tab_accessory,
 };
+pub use page_search::{PageSearch, SearchResult, page_search, search_result};
 pub use progress::{
     LevelStyle, NativeLevel, NativeProgress, NativeSpinner, native_level, native_progress,
     native_spinner,

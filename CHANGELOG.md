@@ -17,6 +17,7 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 - `present_sheet` and `dismiss_sheet`: a GPUI view as a page sheet with detents on iOS and a window sheet on macOS. `gpui_ios` presents `Dialog` windows instead of making them the scene's root.
 - Swipe actions on iOS form rows: `FormRow::leading_swipe`, `trailing_swipe` and `swipe_action`.
 - `NativeForm::scroll_to`: a form that opens partway down (iOS only).
+- Android: `NativeNavigation` as Material 3 Expressive's navigation bar and navigation rail, pages pushed and popped with Material's shared axis motion and a predictive back preview, and each `native_page` bar as top app bar actions, a floating action button or FAB menu, a floating toolbar (`NativePage::toolbar`) and a search bar with its search view (`NativePage::search`, `page_search`). `present_sheet` is a modal bottom sheet dragged between its detents, and form rows take swipe actions. The `sections` example shows them.
 
 ### Changed
 

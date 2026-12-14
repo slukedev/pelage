@@ -20,6 +20,7 @@ pub mod motion;
 // Placement math for a platform scroll view; only iOS hosts one.
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 pub(crate) mod scroll;
+pub mod scroll_hide;
 pub mod sidebar;
 pub(crate) mod system;
 pub mod theme;

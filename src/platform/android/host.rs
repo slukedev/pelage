@@ -1216,6 +1216,18 @@ thread_local! {
     /// Set by [`NativeHost::within`]: the node controls are placed under, and where its top left
     /// is in the window.
     static PARENT: Cell<Option<(NodeRef, Point<Pixels>)>> = const { Cell::new(None) };
+    /// Set by [`occluding`]: where controls placed now may show, the rest of the window being
+    /// covered by something GPUI draws over them.
+    static VISIBLE: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
+}
+
+/// Runs `paint` with every control it places cut to `visible`, as a modal sheet over the page
+/// covers the page's controls below its top edge.
+pub(crate) fn occluding<R>(visible: Option<Bounds<Pixels>>, paint: impl FnOnce() -> R) -> R {
+    let previous = VISIBLE.replace(visible);
+    let result = paint();
+    VISIBLE.set(previous);
+    result
 }
 
 impl NativeHost {
@@ -1235,7 +1247,13 @@ impl NativeHost {
                 let local = Bounds::new(bounds.origin - origin, bounds.size);
                 (Some(parent), local, local)
             }
-            None => (None, bounds, mask),
+            None => (
+                None,
+                bounds,
+                VISIBLE
+                    .get()
+                    .map_or(mask, |visible| mask.intersect(&visible)),
+            ),
         };
         self.place_in::<M>(key, kind, layer, parent, bounds, mask)
     }

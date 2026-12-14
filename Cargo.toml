@@ -228,6 +228,10 @@ name = "android_smoke"
 path = "examples/android_smoke.rs"
 
 [[example]]
+name = "sections"
+path = "examples/sections.rs"
+
+[[example]]
 name = "ios_smoke"
 path = "examples/ios_smoke.rs"
 required-features = ["gpui_ios/font-kit"]

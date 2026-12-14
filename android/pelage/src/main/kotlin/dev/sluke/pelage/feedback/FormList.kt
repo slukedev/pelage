@@ -191,6 +191,12 @@ private fun visibleRows(section: ControlNode): List<ControlNode> {
 
 @Composable
 private fun FormRow(row: ControlNode, index: Int, count: Int, host: ControlHost) {
+    val shape = ListItemDefaults.segmentedShapes(index, count).shape
+    SwipeRow(row, host, shape, row.bool(Prop.ENABLED, true)) { FormRowItem(row, index, count, host) }
+}
+
+@Composable
+private fun FormRowItem(row: ControlNode, index: Int, count: Int, host: ControlHost) {
     val style = row.int(Prop.ROW_STYLE, RowStyle.PLAIN)
     val title = row.string(Prop.TITLE).orEmpty()
     val subtitle = row.string(Prop.SUBTITLE)

@@ -1,12 +1,13 @@
 //! A sheet: a GPUI view presented over the window that asks for it, as iOS's page sheet with
-//! detents and macOS's window sheet. The task resolves when the sheet is gone, however it went.
+//! detents, macOS's window sheet and Android's modal bottom sheet. The task resolves when the
+//! sheet is gone, however it went.
 
-// Bars, the accessory and detents are read only by the iOS realizer.
-#![cfg_attr(not(target_os = "ios"), allow(dead_code))]
+// Detents and the grabber are read only by the iOS and Android realizers.
+#![cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
 
 use gpui::{App, Context, Pixels, Render, Size, Task, Window, px, size};
 
-/// A height an iOS sheet rests at; the person drags between them.
+/// A height a sheet rests at; on iOS the person drags between them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Detent {
     /// About half the screen.
@@ -26,6 +27,11 @@ pub struct Sheet {
 }
 
 /// A sheet at the large detent, dismissible by a swipe down or Escape.
+///
+/// On Android it is Material 3's modal bottom sheet drawn in the window, at most 640 dp wide with
+/// 28 dp top corners over a 32% scrim, opening at the first detent. Its handle drags it between
+/// detents, and a drag down past the lowest, a tap on the scrim and Back, with its predictive
+/// preview, dismiss it.
 pub fn sheet() -> Sheet {
     Sheet {
         detents: vec![Detent::Large],
@@ -36,7 +42,7 @@ pub fn sheet() -> Sheet {
 }
 
 impl Sheet {
-    /// iOS only: the heights it rests at, smallest first; it opens at the first.
+    /// iOS and Android only: the heights it rests at, smallest first; it opens at the first.
     pub fn detents(mut self, detents: impl IntoIterator<Item = Detent>) -> Self {
         let detents: Vec<Detent> = detents.into_iter().collect();
         if !detents.is_empty() {
@@ -45,8 +51,8 @@ impl Sheet {
         self
     }
 
-    /// iOS only: the grabber at the top edge. Shown by default when there is more than one
-    /// detent to drag between.
+    /// The grabber at the top edge. iOS shows it by default when there is more than one detent
+    /// to drag between; Android shows Material's drag handle, which drags it, unless turned off.
     pub fn grabber(mut self, grabber: bool) -> Self {
         self.grabber = Some(grabber);
         self
@@ -71,7 +77,7 @@ impl Sheet {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SheetError {
-    /// Windows, Linux and Android have no sheets: show the content in the window instead.
+    /// Windows and Linux have no sheets: show the content in the window instead.
     Unsupported,
     /// The sheet's window could not be opened.
     Failed,
@@ -79,7 +85,8 @@ pub enum SheetError {
 
 /// Presents `build`'s view as a sheet over `window`. The task resolves once the sheet is gone:
 /// closed by [`dismiss_sheet`], a swipe down or Escape. On iOS the sheet is the presented page
-/// sheet; on macOS it is a window sheet on the main window.
+/// sheet; on macOS it is a window sheet on the main window; on Android it is drawn over the
+/// window's page, which Back, the scrim and the handle also close.
 pub fn present_sheet<V: Render + 'static>(
     sheet: Sheet,
     window: &mut Window,
@@ -90,16 +97,28 @@ pub fn present_sheet<V: Render + 'static>(
     {
         present(sheet, window, cx, build)
     }
-    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    #[cfg(target_os = "android")]
+    {
+        crate::platform::android::sheet::present(sheet, window, cx, build)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
     {
         let _ = (sheet, window, cx, build);
         Task::ready(Err(SheetError::Unsupported))
     }
 }
 
-/// Closes the sheet `window` is: its task resolves and, on iOS, the page sheet slides away.
-pub fn dismiss_sheet(window: &mut Window, _cx: &mut App) {
-    window.remove_window();
+/// Closes the sheet `window` is: its task resolves and, on iOS, the page sheet slides away. On
+/// Android the sheet shares its page's window, so this closes the sheet over `window` with its
+/// exit motion.
+pub fn dismiss_sheet(window: &mut Window, cx: &mut App) {
+    #[cfg(target_os = "android")]
+    crate::platform::android::sheet::dismiss(window, cx);
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = cx;
+        window.remove_window();
+    }
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]

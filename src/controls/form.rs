@@ -146,9 +146,10 @@ pub struct FormRow {
     pub(crate) swipe: Swipes,
 }
 
-/// A button revealed by swiping a row: `UIContextualAction` on iOS.
+/// A button revealed by swiping a row: `UIContextualAction` on iOS; on Android a
+/// `SwipeToDismissBox` that springs back and offers the side's actions to tap.
 #[derive(Clone)]
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
 pub struct SwipeAction {
     pub(crate) title: SharedString,
     pub(crate) symbol: Option<SharedString>,
@@ -244,15 +245,15 @@ impl FormRow {
         self
     }
 
-    /// iOS only: an action revealed by swiping the row from its leading edge, such as Complete.
-    /// A full swipe never runs one; the person taps it.
+    /// iOS and Android: an action revealed by swiping the row from its leading edge, such as
+    /// Complete. A full swipe never runs one; the person taps it.
     pub fn leading_swipe(mut self, action: SwipeAction) -> Self {
         self.swipe.leading.push(action);
         self
     }
 
-    /// iOS only: an action revealed by swiping the row from its trailing edge, outermost first,
-    /// such as Delete then More.
+    /// iOS and Android: an action revealed by swiping the row from its trailing edge, outermost
+    /// first, such as Delete then More.
     pub fn trailing_swipe(mut self, action: SwipeAction) -> Self {
         self.swipe.trailing.push(action);
         self

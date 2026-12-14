@@ -11,6 +11,9 @@ pub(crate) mod app_services;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod app_services_plan;
 pub(crate) mod batch;
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) mod chrome;
 #[cfg(target_os = "android")]
 mod context_menu;
 #[cfg(any(target_os = "android", test))]
@@ -33,12 +36,17 @@ pub(crate) mod rules;
 pub(crate) mod host;
 #[cfg_attr(not(target_os = "android"), allow(dead_code, unused_imports))]
 pub(crate) mod menus;
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) mod navigation;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod picks;
 #[cfg(target_os = "android")]
 pub(crate) mod root;
 #[cfg(target_os = "android")]
 mod scroll;
+#[cfg(target_os = "android")]
+pub(crate) mod sheet;
 #[cfg_attr(not(target_os = "android"), allow(dead_code, unused_imports))]
 pub mod sidebar;
 pub(crate) mod system;
