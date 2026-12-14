@@ -1,4 +1,5 @@
-//! iOS: an asset catalog for Xcode, PNGs for bundling without `actool`, and `Info.plist`.
+//! iOS: an asset catalog for Xcode, PNGs for bundling without `actool`, `Info.plist`, and
+//! `App.entitlements` when the app claims links.
 
 use crate::error::Result;
 use crate::escape;
@@ -59,6 +60,9 @@ pub(crate) fn generate(manifest: &Manifest, icons: &mut Icons, out: &mut Output)
         "ios/AppIcon-1024.png",
         &icons.source.square(1024).flatten(background).to_png(),
     )?;
+    if let Some(entitlements) = apple::entitlements(manifest) {
+        out.write("ios/App.entitlements", entitlements.as_bytes())?;
+    }
     out.write("ios/Info.plist", info_plist(manifest).as_bytes())
 }
 
@@ -138,6 +142,15 @@ pub(crate) fn info_plist(manifest: &Manifest) -> String {
     set(&mut dict, "CFBundleIcons", bundle_icons);
     if manifest.app.accent.is_some() {
         set(&mut dict, "NSAccentColorName", "AccentColor");
+    }
+    if manifest.background.refresh {
+        // pelage::system's refresh registers under this identifier and needs the fetch mode.
+        set(
+            &mut dict,
+            "BGTaskSchedulerPermittedIdentifiers",
+            vec![format!("{}.refresh", manifest.app.id)],
+        );
+        set(&mut dict, "UIBackgroundModes", vec!["fetch"]);
     }
     plist::to_xml(&dict)
 }

@@ -12,11 +12,14 @@ use std::fmt;
 mod actions;
 mod activation;
 mod app;
+mod background;
 mod clipboard;
 mod dirs;
 mod hub;
 mod lifecycle;
+mod links;
 mod notification;
+mod phase;
 mod secure;
 mod share;
 mod state;
@@ -38,6 +41,9 @@ pub(crate) use activation::{
 pub(crate) use app::app_info_from_exe;
 pub use app::{AppInfo, DeviceKind, Os, SystemInfo};
 pub(crate) use app::{AppInfoStore, normalize_os_app_id};
+pub use background::{BackgroundRun, REFRESH_INTERVAL_MAX, REFRESH_INTERVAL_MIN, RefreshSchedule};
+#[allow(unused_imports)]
+pub(crate) use background::{FinishRun, refresh_identifier, set_handler, start_run};
 pub use clipboard::{ClipboardContent, ClipboardOptions};
 pub(crate) use clipboard::{
     ClipboardWrite, check_paths, classify_text, image_as_png, resolve_dropped, resolve_paths,
@@ -61,12 +67,17 @@ pub(crate) use hub::take_all as take_all_activations;
 pub(crate) use hub::{deliver as deliver_activation, subscribe as subscribe_activations};
 pub(crate) use lifecycle::validate_awake_reason;
 pub use lifecycle::{Attention, LoginItemStatus};
+pub use links::OPEN_URL_MAX_BYTES;
+pub(crate) use links::{check_open_url, validate_app_schemes};
 pub use notification::{Notification, NotificationId, NotificationPermission};
 pub(crate) use notification::{PreparedNotification, clamp_badge};
+pub use phase::AppPhase;
+#[allow(unused_imports)]
+pub(crate) use phase::desktop_phase;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "ios", test))]
 pub(crate) use secure::SECRET_MAX_BYTES;
 pub use secure::Secret;
-pub(crate) use secure::{validate_account, validate_secret, validate_service};
+pub(crate) use secure::{validate_account, validate_secret, validate_service, variant_service};
 pub(crate) use share::{RevealRequest, ShareRequest};
 pub use share::{ShareItem, ShareOutcome};
 pub(crate) use state::StateUpdate;
@@ -90,6 +101,11 @@ pub enum SystemError {
     InvalidInput(&'static str),
     /// The OS call failed. The text is safe to show and never holds a secret.
     Failed(String),
+    /// The secure store is locked: the keychain, keyring or credential storage opens only once
+    /// the user unlocks it (after a restart, or a keyring they locked or did not unlock when
+    /// asked). Nothing was read or changed; try again later. Distinct from a missing secret,
+    /// which [`SecureStore::load`](crate::system::SecureStore::load) answers as `None`.
+    Locked,
 }
 
 impl fmt::Display for SystemError {
@@ -100,6 +116,7 @@ impl fmt::Display for SystemError {
             Self::Denied => f.write_str("denied by the user or a policy"),
             Self::InvalidInput(rule) => write!(f, "invalid input: {rule}"),
             Self::Failed(what) => write!(f, "failed: {what}"),
+            Self::Locked => f.write_str("locked until the user unlocks it"),
         }
     }
 }
@@ -144,6 +161,12 @@ pub enum Capability {
     NotificationReplies,
     /// [`open_notification_settings`](crate::system::open_notification_settings).
     NotificationSettings,
+    /// Whether the app is active, inactive or in the background
+    /// ([`observe_app_phase`](crate::system::observe_app_phase)).
+    Lifecycle,
+    /// Work the system runs now and then while the app is in the background or not running
+    /// ([`register_background_refresh`](crate::system::register_background_refresh)).
+    BackgroundRefresh,
 }
 
 impl Capability {
@@ -170,6 +193,8 @@ impl Capability {
             Self::NotificationActions,
             Self::NotificationReplies,
             Self::NotificationSettings,
+            Self::Lifecycle,
+            Self::BackgroundRefresh,
         ]
     }
 }
@@ -289,6 +314,10 @@ mod tests {
             SystemError::Failed("boom".into()).to_string(),
             "failed: boom"
         );
+        assert_eq!(
+            SystemError::Locked.to_string(),
+            "locked until the user unlocks it"
+        );
     }
 
     #[test]
@@ -298,7 +327,7 @@ mod tests {
     }
 
     /// The variant declared last.
-    const LAST: Capability = Capability::NotificationSettings;
+    const LAST: Capability = Capability::BackgroundRefresh;
 
     /// Its place in declaration order. The match has no wildcard, so a new variant stops this
     /// test compiling: give it the next number, make it [`LAST`], and list it in `all()`.
@@ -324,6 +353,8 @@ mod tests {
             Capability::NotificationActions => 17,
             Capability::NotificationReplies => 18,
             Capability::NotificationSettings => 19,
+            Capability::Lifecycle => 20,
+            Capability::BackgroundRefresh => 21,
         }
     }
 

@@ -259,6 +259,7 @@ impl PlatformState {
             }
         }
         Self::with_callback(&self.lifecycle, |callback| callback(phase));
+        super::lifecycle::changed(phase);
     }
 
     pub(crate) fn memory_warning(&self) {

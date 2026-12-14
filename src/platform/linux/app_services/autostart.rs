@@ -77,10 +77,16 @@ impl Folders {
 }
 
 /// `arg` quoted for a desktop entry's `Exec` key, then escaped as a string value: `None` when it
-/// holds a control character, which neither rule can carry safely.
+/// holds a control character, which neither rule can carry safely. A plain path stays unquoted,
+/// since `xdg-open`'s own launcher does not unquote.
 pub(super) fn exec_arg(arg: &str) -> Option<String> {
     if arg.is_empty() || arg.chars().any(char::is_control) {
         return None;
+    }
+    if arg.chars().all(|c| {
+        c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '+' | ',' | '@' | ':')
+    }) {
+        return Some(arg.to_owned());
     }
     let mut quoted = String::with_capacity(arg.len() + 2);
     quoted.push('"');
@@ -234,7 +240,7 @@ pub(super) fn set_file(
 }
 
 /// What to start at login: the AppImage when running from one, else this executable.
-fn executable() -> Result<PathBuf, SystemError> {
+pub(super) fn executable() -> Result<PathBuf, SystemError> {
     let exe = std::env::current_exe()
         .and_then(fs::canonicalize)
         .map_err(|_| SystemError::Unavailable("the path of the running executable".into()))?;
@@ -260,7 +266,7 @@ fn launcher(exe: PathBuf, image: Option<PathBuf>, mount: Option<&Path>) -> PathB
 
 /// Replaces `target` in `dir` with `contents` through a private temporary file and a rename,
 /// so a reader never sees half an entry.
-fn write_atomically(dir: &Path, target: &Path, contents: &str) -> io::Result<()> {
+pub(super) fn write_atomically(dir: &Path, target: &Path, contents: &str) -> io::Result<()> {
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -373,7 +379,7 @@ mod tests {
 
     #[test]
     fn exec_args_are_quoted_then_string_escaped() {
-        assert_eq!(exec_arg("/usr/bin/notes").unwrap(), r#""/usr/bin/notes""#);
+        assert_eq!(exec_arg("/usr/bin/notes").unwrap(), "/usr/bin/notes");
         assert_eq!(
             exec_arg("/opt/My App/notes").unwrap(),
             r#""/opt/My App/notes""#
@@ -401,7 +407,7 @@ mod tests {
         assert!(entry.starts_with("[Desktop Entry]\n"));
         assert!(entry.contains("\nType=Application\n"));
         assert!(entry.contains("\nName=Notes \\\\ Co\n"));
-        assert!(entry.contains("\nExec=\"/opt/notes/bin/notes\"\n"));
+        assert!(entry.contains("\nExec=/opt/notes/bin/notes\n"));
         assert!(entry_enabled(&entry));
     }
 

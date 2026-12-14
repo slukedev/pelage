@@ -310,6 +310,39 @@ pub(crate) fn run_command(exe: &str) -> Result<String, SystemError> {
     Ok(format!("\"{exe}\""))
 }
 
+/// One registry value a URL scheme's registration writes: under
+/// `HKEY_CURRENT_USER\<key>`, the value `name` (`None` for the key's default) holds `data`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RegistryValue {
+    pub(crate) key: String,
+    pub(crate) name: Option<&'static str>,
+    pub(crate) data: String,
+}
+
+/// What registers `scheme` for the executable at `exe` without a package: the class key that
+/// marks it a URL protocol, its icon, and the command that starts the executable with the
+/// link as its one argument, which `single_instance` reads.
+pub(crate) fn protocol_values(
+    scheme: &str,
+    app_name: &str,
+    exe: &str,
+) -> Result<Vec<RegistryValue>, SystemError> {
+    let quoted = run_command(exe)?;
+    let name: String = app_name.chars().filter(|c| !c.is_control()).collect();
+    let key = format!(r"Software\Classes\{scheme}");
+    let value = |key: String, name, data| RegistryValue { key, name, data };
+    Ok(vec![
+        value(key.clone(), None, format!("URL:{name}")),
+        value(key.clone(), Some("URL Protocol"), String::new()),
+        value(format!(r"{key}\DefaultIcon"), None, format!("{quoted},0")),
+        value(
+            format!(r"{key}\shell\open\command"),
+            None,
+            format!("{quoted} \"%1\""),
+        ),
+    ])
+}
+
 /// Whether a `StartupApproved\Run` value lets the entry run: Task Manager and Settings write it
 /// with the low bit of the first byte set when the user turns the entry off. No value means
 /// nobody turned it off.
@@ -1046,5 +1079,30 @@ mod tests {
     #[test]
     fn os_version_is_dotted() {
         assert_eq!(os_version(10, 0, 26100), "10.0.26100");
+    }
+
+    #[test]
+    fn a_scheme_starts_the_quoted_executable_with_the_link() {
+        let values = protocol_values("bureau", "Bureau", r"C:\Apps\Bureau\bureau.exe").unwrap();
+        let find = |key: &str, name: Option<&str>| {
+            values
+                .iter()
+                .find(|value| value.key == key && value.name == name)
+                .map(|value| value.data.as_str())
+        };
+        assert_eq!(find(r"Software\Classes\bureau", None), Some("URL:Bureau"));
+        assert_eq!(
+            find(r"Software\Classes\bureau", Some("URL Protocol")),
+            Some("")
+        );
+        assert_eq!(
+            find(r"Software\Classes\bureau\DefaultIcon", None),
+            Some(r#""C:\Apps\Bureau\bureau.exe",0"#)
+        );
+        assert_eq!(
+            find(r"Software\Classes\bureau\shell\open\command", None),
+            Some(r#""C:\Apps\Bureau\bureau.exe" "%1""#)
+        );
+        assert!(protocol_values("bureau", "Bureau", "C:\\a\"b.exe").is_err());
     }
 }

@@ -243,6 +243,11 @@ pub(crate) fn save_file_with(
 
 /// `url` has passed the scheme allowlist; UIKit must read the same scheme from it.
 pub(crate) fn open_url(_: &Window, cx: &App, url: &str) -> Task<Result<(), DialogError>> {
+    open_link(cx, url)
+}
+
+/// [`open_url`] with no window: `pelage::system::open_url` opens links this way.
+pub(crate) fn open_link(cx: &App, url: &str) -> Task<Result<(), DialogError>> {
     let Some(mtm) = MainThreadMarker::new() else {
         return Task::ready(Err(DialogError::Failed("not on the main thread".into())));
     };
