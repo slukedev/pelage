@@ -210,7 +210,7 @@ uploads the captures and logs as `android-smoke`.
 | `native_banner` | A tonal strip (`surfaceContainerHigh`, the error container for an error) with the severity's icon, up to three lines of text and a text button, tonal when suggested, that moves under the text when both do not fit. Rust grows its frame as it opens with the motion scheme's spring; TalkBack hears it as a polite live region |
 | `native_status_page` | Material's empty state in Compose: the symbol in the on-surface-variant colour, the title as a heading in Headline Small (Title Large when compact), the description in Body Medium and a filled button, centered and scrolling when the view is short |
 | `native_split_button` | Expressive's `SplitButtonLayout`: a leading button for the action and a trailing button, checked while its `DropdownMenu` is open, its chevron turning with the motion scheme. Filled when suggested, tonal otherwise |
-| `native_form` | A hosted `LazyColumn` laid out as Android 16's Settings: a section title in the primary colour over segmented list items, then its footer. A switch row toggles as a whole, a pop-up row shows its value under the title, a text row edits in a dialog, a row that leads somewhere has a chevron, and destructive rows use the error colour |
+| `native_form` | A hosted `LazyColumn` laid out as Android 16's Settings: a section title in the primary colour over segmented list items, then its footer. A switch row toggles as a whole, a pop-up row shows its value under the title, a text row edits in a dialog, a row that leads somewhere has a chevron, destructive rows use the error colour, and rows with swipe actions are a `SwipeToDismissBox` that never removes the row: past the threshold it ticks, and let go it springs back and opens that side's actions as a menu at that edge, so a full swipe never runs one. TalkBack lists the actions on the row |
 | `haptic` | `View.performHapticFeedback`, played only when touch feedback is on; selection and light ticks use the segment ticks on API 34 and later |
 | `Theme`, `tokens` | See Theme and motion |
 | `dialogs::open_url` | See Manifest and security |
@@ -332,9 +332,13 @@ app bar that expands into the full screen search view on a phone and a search ba
 the title from 600 dp, with recent searches while the query is empty and grouped results after.
 Leading items, large titles, the search tab, the accessory and minimizing are iOS only.
 
-On a pushed page the top app bar shows the back arrow. The arrow and the system Back gesture
-both pop it and call `on_stack`; the gesture is a `PredictiveBackHandler`, so the pop waits for
-the gesture to commit and a cancelled swipe leaves the page.
+Pages push and pop with Material's shared axis X over 300 ms: the leaving page slides 30 dp
+and fades out over the first 35%, the arriving one slides in and fades in over the rest, toward
+the start for a push and the end for a pop; the bar changes halfway. Under Reduce Motion they
+crossfade in 150 ms. On a pushed page the top app bar shows the back arrow. The arrow and the
+system Back gesture both pop it and call `on_stack`. The gesture is a `PredictiveBackHandler`
+that scrubs the pop with the swipe, as Navigation Compose does: the page under shows as the
+swipe goes, a commit finishes the pop from there, and a cancelled swipe settles back.
 
 ### Sheets
 
@@ -342,10 +346,12 @@ the gesture to commit and a cancelled swipe leaves the page.
 wide, 28 dp top corners, `surfaceContainerLow`, a drag handle, over a 32% scrim. It opens at
 its first detent (`Medium` is half the window, `Large` the window less 72 dp, `Height` the
 content's height) with the motion scheme's spatial spring and closes with a faster one; under
-Reduce Motion it crossfades in 150 ms. A drag down on the handle past half its height or a
-fling, a tap on the scrim, Back and `dismiss_sheet` close it; the predictive back gesture lowers
+Reduce Motion it crossfades in 150 ms. The sheet is as tall as its tallest detent. Dragging the
+handle moves it between detents: let go, it settles on the nearest, a fling moves one detent
+its way, and a tap on the handle steps to the next. A drag below half the lowest detent or a
+fling down from it, a tap on the scrim, Back and `dismiss_sheet` close it; the predictive back gesture lowers
 it with the swipe and a cancelled swipe brings it back. `dismissible(false)` keeps it open until
-`dismiss_sheet`. Sheets presented while one shows wait their turn, and the task resolves once
+`dismiss_sheet` and keeps drags above the lowest detent. Sheets presented while one shows wait their turn, and the task resolves once
 the sheet is gone. The page's hosted controls stop at the sheet's top edge, and the bar, rail
 and page chrome ignore taps while it covers them.
 
@@ -424,7 +430,8 @@ Every platform's behaviour is in [system.md](system.md).
 ### The examples
 
 `examples/sections.rs` shows the tabs, a page with actions, search and a FAB menu, a page with a
-floating toolbar that pushes another, and a sheet holding a form:
+floating toolbar that pushes another, a sheet holding a form with two detents, and form rows
+with swipe actions:
 `scripts/android/run.sh sections`.
 
 ### The gallery
@@ -444,10 +451,8 @@ listed under What is native.
 - GPUI's pixels and the controls reach the screen through two buffer queues. A frame's control
   batch is applied once the render thread has drawn that frame, so a moved control lands up to
   one refresh after the content around it, never before it.
-- A sheet rests at its first detent only; it is not dragged between detents.
-- Pushing and popping pages has no transition of its own, and the predictive back gesture on a
-  pushed page shows no preview before it commits; the sheet's does.
-- Form rows have no swipe actions on Android yet.
+- A sheet is dragged by its handle only, not by its content.
+- While a page pushes or pops, the hosted controls of both pages are placed, faded with them.
 - Content GPUI draws inside a form row, rather than a hosted control, does not show there.
 - Material's date and time pickers have no seconds.
 - Fixed hues (`SystemColor::SystemBlue` and the rest) are not yet harmonized toward the dynamic
