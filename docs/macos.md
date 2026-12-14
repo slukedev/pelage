@@ -19,7 +19,7 @@ needs a `#[cfg(target_os = "macos")]`, as any platform-only module does.
 |---|---|
 | `set_toolbar`, `set_customizable_toolbar` with `ToolbarItem` | `NSToolbar`: symbol buttons, segmented groups (`ToolbarItem::group`, select one or many), a search field (`ToolbarItem::search`, `set_toolbar_search_active`), pull-down menus (`ToolbarItem::menu`), a share button (`ToolbarItem::share`, an `NSSharingServicePicker`), any view, separators that track the split view's dividers, and spaces. The user can arrange a customizable toolbar; AppKit keeps the arrangement |
 | `present_popover` with `native_anchor` | `NSPopover` pointing at a GPUI element; transient, semitransient or app-defined behavior, any arrow edge. Its anchor follows the element while it shows |
-| `present_sheet` | A window attached as a sheet with `beginSheet:completionHandler:` |
+| `present_appkit_sheet` | An AppKit window attached as a sheet with `beginSheet:completionHandler:` |
 | `present_share_picker`, `airdrop` | `NSSharingServicePicker` and AirDrop |
 | `quick_look` and kin | The Quick Look panel, full screen and Markup |
 | `window_tabs`, `add_tab` | Native window tabs |

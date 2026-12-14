@@ -11,8 +11,8 @@ use objc2_app_kit::{
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
 use pelage::surfaces::{
     NativePopover, NativeSheet, PopoverOptions, ShareItem, SharePicker, SharePickerEvent,
-    SheetResponse, SurfaceAnchor, SurfaceEdge, native_anchor, present_popover,
-    present_share_picker, present_sheet, share_service_count,
+    SheetResponse, SurfaceAnchor, SurfaceEdge, native_anchor, present_appkit_sheet,
+    present_popover, present_share_picker, share_service_count,
 };
 use pelage::{native_root, window_options};
 
@@ -96,7 +96,7 @@ impl Surfaces {
         }
         let entity = cx.weak_entity();
         let ended = entity.clone();
-        self.sheet = Some(present_sheet(
+        self.sheet = Some(present_appkit_sheet(
             window,
             cx,
             move |mtm, actions| {
