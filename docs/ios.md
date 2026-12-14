@@ -72,7 +72,8 @@ simulator. Pass options to `bundle.sh` after `--`, for example `-- --release`. V
 gallery on a page.
 
 `scripts/ios/smoke.sh <example> <udid> <out-dir> [seconds]` launches an example, screenshots it
-and fails if it died or panicked; CI runs it on a fresh simulator.
+and fails if it died or panicked; CI runs it on a fresh simulator. `SMOKE_NAME` names a second
+capture of one example, and `SIMCTL_CHILD_<NAME>` variables reach the app as `<NAME>`.
 
 ## Running on a device
 
@@ -249,5 +250,5 @@ and `request_attention` does nothing. See [system.md](system.md).
 
 `scripts/check.sh` on a Mac with both rustup targets also builds the simulator examples and the
 device library and runs clippy for the simulator. CI's `ios` job adds the docs, then boots a fresh
-iPhone simulator, runs `scripts/ios/smoke.sh gallery` and uploads the screenshot and log as
-`ios-smoke`.
+iPhone simulator, runs `scripts/ios/smoke.sh` for the gallery and for the tabs (once plain, once
+with the New Item sheet) and uploads the screenshots and logs as `ios-smoke`.

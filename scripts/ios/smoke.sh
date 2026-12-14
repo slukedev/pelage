@@ -6,7 +6,9 @@
 #
 # Writes <out-dir>/ios-<example>.png and <out-dir>/ios-<example>.log (the app's stdout and
 # stderr). Bundles a release build through bundle.sh; set SMOKE_BINARY to bundle an executable
-# built already. Leaves the app installed and running.
+# built already. SMOKE_NAME names the files instead of the example, for a second capture of one
+# example; SIMCTL_CHILD_<NAME> variables reach the app as <NAME>. Leaves the app installed and
+# running.
 set -euo pipefail
 
 (( $# >= 3 )) || { printf 'usage: %s <example> <udid> <out-dir> [seconds]\n' "$0" >&2; exit 2; }
@@ -20,8 +22,10 @@ seconds=${4:-5}
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
-log="$out/ios-$example.log"
-shot="$out/ios-$example.png"
+name=${SMOKE_NAME:-$example}
+[[ $name =~ ^[a-z0-9_-]+$ ]] || { printf 'smoke: bad name %s\n' "$name" >&2; exit 2; }
+log="$out/ios-$name.log"
+shot="$out/ios-$name.png"
 bundle_id="${IOS_BUNDLE_ID_PREFIX:-dev.sluke.pelage}.${example//_/-}"
 
 bundle_args=("$example" --sim --release)
