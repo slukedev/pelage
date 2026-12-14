@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -21,6 +22,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
+import dev.sluke.pelage.chrome.PageChromeLayer
+import dev.sluke.pelage.chrome.PageSearchView
+import dev.sluke.pelage.chrome.ProvidePageSearch
+import dev.sluke.pelage.chrome.SheetScrim
+import dev.sluke.pelage.chrome.TabNavigation
 import dev.sluke.pelage.DebugLog
 import dev.sluke.pelage.bridge.Kind
 import dev.sluke.pelage.controls.BannerControl
@@ -63,6 +70,9 @@ private const val MIRROR_LINGER_MS = 15_000L
 /** A frame clock callback this long is logged, so a stall names its side. */
 private const val SLOW_FRAME_MS = 100L
 private const val TAG = "pelage"
+
+/** From here search docks beside the title instead of opening full screen. */
+private val WIDE_CHROME = 600.dp
 
 private val LEAVES_WHEN_HIDDEN = setOf(Kind.ALERT, Kind.PROGRESS, Kind.SPINNER)
 
@@ -147,11 +157,17 @@ class ControlLayer(
             }
         }
         PelageTheme {
-            Box(Modifier.fillMaxSize()) {
-                A11yMirror(host)
-                Nodes(host.roots, host)
-                NavigationPageBar(host)
-                DialogRequests(host)
+            ProvidePageSearch {
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    A11yMirror(host)
+                    Nodes(host.roots, host)
+                    NavigationPageBar(host)
+                    TabNavigation(host)
+                    PageChromeLayer(host)
+                    PageSearchView(host, wide = maxWidth >= WIDE_CHROME)
+                    SheetScrim(host)
+                    DialogRequests(host)
+                }
             }
         }
     }

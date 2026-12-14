@@ -57,6 +57,9 @@ pub(crate) mod macos;
 #[cfg(all(test, not(target_os = "macos")))]
 #[path = "macos/app_services/rules.rs"]
 mod macos_app_services_rules;
+// Tabs as the sidebar where no realizer shows them as tabs yet.
+#[cfg(not(target_os = "android"))]
+pub(crate) mod pages;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) mod shell_dialogs;
 // The Windows realizer's pure parts compile everywhere so their tests run on any host.

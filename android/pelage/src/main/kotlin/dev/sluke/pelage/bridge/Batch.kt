@@ -556,7 +556,7 @@ class BatchDecoder {
 // `NG_WRITE_GOLDEN=1 cargo test --lib android::batch` rewrites them.
 // BEGIN GENERATED
 object Wire {
-    const val VERSION = 3
+    const val VERSION = 4
     const val BATCH_MAGIC = 0x3142474e
     const val EVENT_MAGIC = 0x3145474e
     const val BATCH_HEADER_LEN = 24
@@ -661,10 +661,13 @@ object Kind {
     const val KEY_COMMANDS = 41
     const val A11Y_MIRROR = 42
     const val DIALOGS = 43
+    const val TAB_BAR = 44
+    const val PAGE_CHROME = 45
+    const val SHEET = 46
 
     fun isKnown(value: Int): Boolean =
         when (value) {
-            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 40, 41, 42, 43 -> true
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 40, 41, 42, 43, 44, 45, 46 -> true
             else -> false
         }
 }
@@ -744,10 +747,17 @@ object Prop {
     const val COMPACT = 72
     const val OPEN_SERIAL = 90
     const val ANCHOR = 91
+    const val ACTIONS = 92
+    const val TOOLBAR = 93
+    const val RESULTS = 94
+    const val SUGGESTIONS = 95
+    const val SHOWN = 96
+    const val CUTOUT = 97
+    const val CUTOUT_TOP = 98
 
     fun isKnown(value: Int): Boolean =
         when (value) {
-            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 90, 91 -> true
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 90, 91, 92, 93, 94, 95, 96, 97, 98 -> true
             else -> false
         }
 }
@@ -985,6 +995,13 @@ fun propTypeOf(prop: Int): Int =
         Prop.COMPACT -> PropType.BOOL
         Prop.OPEN_SERIAL -> PropType.I64
         Prop.ANCHOR -> PropType.F64_RANGE
+        Prop.ACTIONS -> PropType.STR_LIST
+        Prop.TOOLBAR -> PropType.STR_LIST
+        Prop.RESULTS -> PropType.STR_LIST
+        Prop.SUGGESTIONS -> PropType.STR_LIST
+        Prop.SHOWN -> PropType.BOOL
+        Prop.CUTOUT -> PropType.F64_RANGE
+        Prop.CUTOUT_TOP -> PropType.F64
         else -> -1
     }
 // END GENERATED

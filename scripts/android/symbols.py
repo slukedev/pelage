@@ -22,7 +22,7 @@ OUT = ROOT / "android/pelage/src/main/kotlin/dev/sluke/pelage/controls/Symbols.k
 OWN = [
     "add", "remove", "check", "close", "expand_more", "help", "search", "chevron_right",
     "arrow_back", "calendar_today", "schedule", "star", "star-fill", "star_half", "palette",
-    "visibility", "visibility_off", "edit", "colorize",
+    "visibility", "visibility_off", "edit", "colorize", "more_vert", "history", "menu", "menu_open",
 ]
 
 

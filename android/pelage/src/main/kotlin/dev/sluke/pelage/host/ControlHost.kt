@@ -78,6 +78,21 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
     /** The activity's Storage Access Framework pickers, set once it registered them. */
     var pickers: dev.sluke.pelage.dialogs.Pickers? = null
 
+    /** The window's sections, drawn as a navigation bar or rail over the page's edge. */
+    var tabBar by mutableStateOf<ControlNode?>(null)
+        private set
+
+    /** The page's top app bar actions, floating action button, floating toolbar and search. */
+    var pageChrome by mutableStateOf<ControlNode?>(null)
+        private set
+
+    /** Where the tab bar or rail sits, for the chrome placed around it. */
+    val chromeUi = dev.sluke.pelage.chrome.ChromeUi()
+
+    /** A modal bottom sheet's scrim and back gesture; GPUI draws the sheet in its hole. */
+    var sheet by mutableStateOf<ControlNode?>(null)
+        private set
+
     /** The app's menu commands, offered as hardware keyboard shortcuts. */
     var keyCommands by mutableStateOf<ControlNode?>(null)
         private set
@@ -284,6 +299,9 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
             Kind.NAVIGATION -> navigation = node
             Kind.KEY_COMMANDS -> keyCommands = node
             Kind.DIALOGS -> dialogs = node
+            Kind.TAB_BAR -> tabBar = node
+            Kind.PAGE_CHROME -> pageChrome = node
+            Kind.SHEET -> sheet = node
             Kind.A11Y_MIRROR -> {
                 mirrorNode = node
                 if (mirrorWanted) setA11yActive(true)
@@ -303,6 +321,9 @@ class ControlHost(private val send: (ByteBuffer, Int) -> Unit) : BatchSink {
         if (keyCommands === node) keyCommands = null
         if (mirrorNode === node) mirrorNode = null
         if (dialogs === node) dialogs = null
+        if (tabBar === node) tabBar = null
+        if (pageChrome === node) pageChrome = null
+        if (sheet === node) sheet = null
         nextFocus.remove(node.id)
         for (child in node.children) forget(child)
     }

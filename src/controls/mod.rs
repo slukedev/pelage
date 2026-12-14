@@ -16,10 +16,13 @@ pub(crate) mod image;
 pub(crate) mod label;
 pub(crate) mod link;
 pub(crate) mod menu;
+pub(crate) mod navigation;
+pub(crate) mod page_search;
 pub(crate) mod progress;
 pub(crate) mod rule;
 pub(crate) mod scroll;
 pub(crate) mod scroller;
+pub(crate) mod sheet;
 pub(crate) mod slider;
 pub(crate) mod small;
 pub(crate) mod split_button;
@@ -49,6 +52,11 @@ pub use menu::{
     MenuEntry, MenuOrigin, MenuView, NativeContextMenu, NativePopup, native_context_menu,
     native_popup,
 };
+pub use navigation::{
+    BarItem, NativePage, NativePages, PageRef, Tab, TabAccessory, bar_button, bar_group, bar_menu,
+    native_page, native_pages, tab, tab_accessory,
+};
+pub use page_search::{PageSearch, SearchResult, page_search, search_result};
 pub use progress::{
     LevelStyle, NativeLevel, NativeProgress, NativeSpinner, native_level, native_progress,
     native_spinner,
@@ -56,6 +64,7 @@ pub use progress::{
 pub use rule::{NativeRule, native_rule};
 pub use scroll::{NativeScroll, native_scroll};
 pub use scroller::{NativeScrollBars, native_scroll_bars};
+pub use sheet::{Detent, Sheet, SheetError, dismiss_sheet, present_sheet, sheet};
 pub use slider::{NativeSlider, native_slider};
 pub use small::{
     ColorWellStyle, DateElements, DatePickerStyle, NativeColorWell, NativeDatePicker,

@@ -127,6 +127,8 @@ pub use platform::android::menus::{
     prepend_menu, replace_about_row, replace_edit_rows, set_menu,
 };
 #[cfg(target_os = "android")]
+pub use platform::android::navigation::NativeNavigation;
+#[cfg(target_os = "android")]
 pub use platform::android::root::{
     NativeCached, NativeOpacity, NativeRoot, native_cached, native_opacity, native_root,
     window_options,
@@ -135,6 +137,8 @@ pub use platform::android::root::{
 pub use platform::android::sidebar::{self, *};
 #[cfg(target_os = "android")]
 pub use platform::android::system::tokens;
+#[cfg(not(target_os = "android"))]
+pub use platform::pages::NativeNavigation;
 
 #[cfg(target_os = "ios")]
 pub use platform::ios::host::{NativeHost, NativeRead, Slot, Target, wire};
