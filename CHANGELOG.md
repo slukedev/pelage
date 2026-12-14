@@ -16,6 +16,7 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 - `NativeNavigation`, `native_pages` and `native_page`: tabs with their own stacks of pages and a bar per page. iOS realizes them as a `UITabBarController` of `UINavigationController`s with a search tab, a bottom accessory, bar buttons, menus and a prominent primary action; elsewhere the tabs are the sidebar. The `tabs` example shows them, smoked on macOS and the iOS simulator.
 - `present_sheet` and `dismiss_sheet`: a GPUI view as a page sheet with detents on iOS and a window sheet on macOS. `gpui_ios` presents `Dialog` windows instead of making them the scene's root.
 - Swipe actions on iOS form rows: `FormRow::leading_swipe`, `trailing_swipe` and `swipe_action`.
+- `NativeForm::scroll_to`: a form that opens partway down (iOS only).
 
 ### Changed
 
@@ -24,6 +25,7 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 
 ### Fixed
 
+- iOS: a page's `native_form` runs under its bar and the tab bar and scrolls its rows under them, folding the large title, as a UIKit page's list does.
 - iOS: a tab's page content starts below its bar and large title and ends above the tab bar, even when UIKit lays the bar out after GPUI's last frame. The tabs smoke captures the page alone and with the sheet.
 - Android: a render thread panic aborts instead of freezing the window, the startup renderer never touches a destroyed surface, and a swapchain that keeps refusing frames is redrawn only four times.
 - Android: a frame painted before an edit's handler runs no longer undoes the edit, and hidden controls stay composed, so a scroll never rebuilds them.

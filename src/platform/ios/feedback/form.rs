@@ -42,11 +42,12 @@ use objc2_ui_kit::{
     UICollectionLayoutListHeaderMode, UICollectionReusableView, UICollectionView,
     UICollectionViewCell, UICollectionViewCompositionalLayout, UICollectionViewDelegate,
     UICollectionViewDiffableDataSource, UICollectionViewLayoutAttributes, UICollectionViewListCell,
-    UIColor, UIContentSizeCategoryIsAccessibilityCategory, UIContextualAction,
-    UIContextualActionStyle, UIGestureRecognizer, UIGestureRecognizerDelegate, UIImage,
-    UIListContentConfiguration, UIResponder, UIScrollView, UIScrollViewDelegate,
-    UISwipeActionsConfiguration, UITapGestureRecognizer, UITextField, UITraitCollection,
-    UITraitEnvironment, UIUserInterfaceLayoutDirection, UIView,
+    UICollectionViewScrollPosition, UIColor, UIContentSizeCategoryIsAccessibilityCategory,
+    UIContextualAction, UIContextualActionStyle, UIGestureRecognizer, UIGestureRecognizerDelegate,
+    UIImage, UIListContentConfiguration, UIResponder, UIScrollView,
+    UIScrollViewContentInsetAdjustmentBehavior, UIScrollViewDelegate, UISwipeActionsConfiguration,
+    UITapGestureRecognizer, UITextField, UITraitCollection, UITraitEnvironment,
+    UIUserInterfaceLayoutDirection, UIView,
 };
 
 use crate::controls::form::{
@@ -184,6 +185,8 @@ struct Model {
     digest: Option<u64>,
     /// Where each row's control lay within its room last frame.
     offsets: HashMap<String, Point<Pixels>>,
+    /// The row the app last asked to scroll to, once it has.
+    scrolled: Option<String>,
 }
 
 /// Everything about `sections` that UIKit shows, so an unchanged frame is skipped whole.
@@ -216,6 +219,7 @@ impl ComposedElement for NativeForm {
             id: self.id.clone(),
             sections: Vec::new(),
             controls: Vec::new(),
+            scroll_to: self.scroll_to.take().map(|row| row.to_string()),
         };
         let mut seen = HashSet::new();
         let accessibility = accessibility_size(&gpui_view(window).traitCollection());
@@ -523,6 +527,7 @@ struct FormList {
     id: ElementId,
     sections: Vec<Prepared>,
     controls: Vec<Control>,
+    scroll_to: Option<String>,
 }
 
 impl IntoElement for FormList {
@@ -660,11 +665,18 @@ impl Element for FormList {
             .size
             .height
             .max(window.viewport_size().height - mask.origin.y);
-        let list = host.place(element_key(id), Layer::Above, bounds, mask, |mtm, _| {
+        // A page's list runs under its bars and scrolls its rows under them.
+        let under = (!crate::platform::ios::scroll::is_nested())
+            .then(|| crate::platform::ios::tabs::under_bars(window, cx, bounds))
+            .flatten();
+        let frame = under.map_or(bounds, |under| under.frame);
+        let mask = mask.union(&frame);
+        let list = host.place(element_key(id), Layer::Above, frame, mask, |mtm, _| {
             List::new(mtm)
         });
+        list.sync_under_bars(under.map(|under| (under.top, under.bottom)));
         list.sync_keyboard(crate::core::scroll::keyboard_inset(
-            bounds.intersect(&mask).bottom().to_f64(),
+            frame.intersect(&mask).bottom().to_f64(),
             window.fully_visible_bounds().bottom().to_f64(),
             list.safeAreaInsets().bottom,
         ));
@@ -703,7 +715,7 @@ impl Element for FormList {
         let colors = (!drawn_before.is_empty()).then(|| list.fills());
         list.set_clear(colors.is_some());
         if let Some((page, _)) = colors {
-            window.paint_quad(fill(bounds, page));
+            window.paint_quad(fill(frame, page));
         }
 
         // Controls first, so every cell UIKit configures finds its row's container ready.
@@ -822,6 +834,11 @@ impl Element for FormList {
             }
         }
         list.apply(std::mem::take(&mut self.sections), laid);
+        // Under a page's bars, only once the list clears them, or the row would land under them.
+        let settled = under.is_some() || !crate::platform::ios::tabs::is_installed(window, cx);
+        if let Some(row) = self.scroll_to.take().filter(|_| settled) {
+            list.scroll_to_row(row);
+        }
     }
 }
 
@@ -892,6 +909,8 @@ struct ListIvars {
     source: RefCell<Option<Retained<UICollectionViewDiffableDataSource<NSString, NSString>>>>,
     clear: Cell<bool>,
     tap: OnceCell<Retained<TapAway>>,
+    /// The insets that clear a page's bars while the list runs under them.
+    under: Cell<Option<(f64, f64)>>,
 }
 
 define_class!(
@@ -1106,15 +1125,17 @@ impl List {
     /// keyboard's overlap is added under the content, and a field being edited scrolls up over
     /// it as the keyboard rises.
     fn sync_keyboard(&self, keyboard: f64) {
+        let floor = self.ivars().under.get().map_or(0., |(_, bottom)| bottom);
+        let bottom = keyboard.max(floor);
         let mut inset = self.contentInset();
-        if (inset.bottom - keyboard).abs() < 0.5 {
+        if (inset.bottom - bottom).abs() < 0.5 {
             return;
         }
-        let rising = keyboard > inset.bottom;
-        inset.bottom = keyboard;
+        let rising = bottom > inset.bottom && keyboard > floor;
+        inset.bottom = bottom;
         self.setContentInset(inset);
         let mut indicator = self.verticalScrollIndicatorInsets();
-        indicator.bottom = keyboard;
+        indicator.bottom = bottom;
         self.setVerticalScrollIndicatorInsets(indicator);
         if rising {
             if let Some(field) = editing_in(self) {
@@ -1122,6 +1143,57 @@ impl List {
             }
         }
     }
+    /// Puts `row` at the top of what shows, once per row asked for.
+    fn scroll_to_row(&self, row: String) {
+        if self.ivars().model.borrow().scrolled.as_ref() == Some(&row) {
+            return;
+        }
+        let Some(source) = self.ivars().source.borrow().clone() else {
+            return;
+        };
+        let Some(path) = source.indexPathForItemIdentifier(&NSString::from_str(&row)) else {
+            return;
+        };
+        self.layoutIfNeeded();
+        self.scrollToItemAtIndexPath_atScrollPosition_animated(
+            &path,
+            UICollectionViewScrollPosition::Top,
+            false,
+        );
+        self.ivars().model.borrow_mut().scrolled = Some(row);
+    }
+
+    /// Under a page's bars the list keeps clear of them itself, as UIKit's automatic insets
+    /// would inside the page: the bar watches this list's offset to fold its large title.
+    fn sync_under_bars(&self, under: Option<(f64, f64)>) {
+        let was = self.ivars().under.replace(under);
+        if was == under {
+            return;
+        }
+        let old_top = self.adjustedContentInset().top;
+        self.setContentInsetAdjustmentBehavior(if under.is_some() {
+            UIScrollViewContentInsetAdjustmentBehavior::Never
+        } else {
+            UIScrollViewContentInsetAdjustmentBehavior::Automatic
+        });
+        let top = under.map_or(0., |(top, _)| top);
+        let mut inset = self.contentInset();
+        inset.top = top;
+        inset.bottom = under.map_or(0., |(_, bottom)| bottom);
+        self.setContentInset(inset);
+        let mut indicator = self.verticalScrollIndicatorInsets();
+        indicator.top = top;
+        indicator.bottom = inset.bottom;
+        self.setVerticalScrollIndicatorInsets(indicator);
+        let mut offset = self.contentOffset();
+        if let Some(rest) =
+            crate::platform::ios::navigation::under_bars::rest_offset(offset.y, old_top, top)
+        {
+            offset.y = rest;
+            self.setContentOffset(offset);
+        }
+    }
+
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let configuration = UICollectionLayoutListConfiguration::initWithAppearance(
             UICollectionLayoutListConfiguration::alloc(mtm),
@@ -1146,6 +1218,7 @@ impl List {
             source: RefCell::new(None),
             clear: Cell::new(false),
             tap: OnceCell::new(),
+            under: Cell::new(None),
         });
         // SAFETY: UICollectionView's designated initializer, with a list layout.
         let this: Retained<Self> = unsafe {

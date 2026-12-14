@@ -19,6 +19,7 @@ use objc2_ui_kit::UIScrollView;
 use crate::controls::navigation::{NativePage, NativePages, PageRef, Tab, TabAccessory};
 use crate::core::element::wrapper_element;
 use crate::platform::ios::navigation::navigator::PARALLAX;
+pub(crate) use crate::platform::ios::navigation::under_bars::UnderBars;
 use crate::platform::ios::root::native_opacity;
 use crate::platform::ios::system::tokens;
 use controller::Shared;
@@ -170,6 +171,22 @@ pub(crate) fn page_scrolls(window: &Window, cx: &App, scroll: &UIScrollView) {
 
 pub(crate) fn insets(window: &Window, cx: &App) -> Option<(Pixels, Pixels)> {
     NativeNavigation::get(window, cx)?.insets()
+}
+
+pub(crate) fn is_installed(window: &Window, cx: &App) -> bool {
+    NativeNavigation::get(window, cx).is_some()
+}
+
+/// The page painting now, if any, lets its outermost scroll at `bounds` run under the bars.
+pub(crate) fn under_bars(window: &Window, cx: &App, bounds: Bounds<Pixels>) -> Option<UnderBars> {
+    PAINTING.with_borrow(Option::is_some).then_some(())?;
+    let (top, bottom) = insets(window, cx)?;
+    Some(UnderBars::reach(
+        bounds,
+        window.viewport_size().height,
+        top,
+        bottom,
+    ))
 }
 
 impl NativePages {

@@ -7,6 +7,7 @@
 pub(crate) mod navigator;
 pub(crate) mod outline;
 pub(crate) mod stack;
+pub(crate) mod under_bars;
 
 #[cfg(target_os = "ios")]
 mod controller;
