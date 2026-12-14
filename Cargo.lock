@@ -1574,6 +1574,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "etagere"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "482e9b9608874cd691324c61fcc7cc796cf3f7d309b4a6ba4291e240e158fc6f"
+dependencies = [
+ "euclid",
+]
+
+[[package]]
 name = "euclid"
 version = "0.22.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2080,7 +2089,7 @@ dependencies = [
  "ctor",
  "derive_more",
  "embed-resource",
- "etagere",
+ "etagere 0.2.15",
  "futures",
  "futures-concurrency",
  "getrandom 0.3.4",
@@ -2169,7 +2178,7 @@ dependencies = [
  "core-text",
  "derive_more",
  "dispatch2",
- "etagere",
+ "etagere 0.2.15",
  "foreign-types",
  "futures",
  "gpui",
@@ -2389,7 +2398,7 @@ dependencies = [
  "bytemuck",
  "collections",
  "cosmic-text",
- "etagere",
+ "etagere 0.2.15",
  "gpui",
  "gpui_util",
  "image",
@@ -2416,7 +2425,7 @@ dependencies = [
  "anyhow",
  "collections",
  "dunce",
- "etagere",
+ "etagere 0.3.1",
  "futures",
  "gpui",
  "gpui_util",
