@@ -256,6 +256,44 @@ let _phase = system::observe_app_phase(cx, |phase, cx| match phase {
   minimized, hidden or closed (or covered, where the system says so). A desktop app keeps
   running in the background, so it is a hint, not a warning.
 
+### The clock and the week
+
+```rust
+let _week = system::observe_time_conventions(cx, |time, cx| {
+    // Lay out the calendar from time.first_weekday; format times with time.clock.
+});
+```
+
+- `time_conventions(cx)` answers the user's `ClockFormat` (12 or 24 hour) and first `Weekday`;
+  `Theme::clock` and `Theme::first_weekday` hold the same values, so a view that reads the theme
+  redraws when they change.
+- macOS and iOS read the locale with the user's own choices (`NSCurrentLocaleDidChange`);
+  Windows the user locale's `LOCALE_STIMEFORMAT` and `LOCALE_IFIRSTDAYOFWEEK` again on
+  `WM_SETTINGCHANGE` for `intl`; Linux GNOME's `clock-format` from the Settings portal, else the
+  `LC_TIME` locale through glibc, else CLDR's table for the region; Android
+  `DateFormat.is24HourFormat` and `LocalePreferences.getFirstDayOfWeek`, read again on a
+  configuration change or a change to the 12/24 hour setting.
+
+## Window frames
+
+```rust
+let options = pelage::window_state::restore("main", WindowOptions::default(), cx);
+cx.open_window(options, |window, cx| cx.new(|cx| {
+    pelage::window_state::remember("main", window, cx).detach();
+    Main
+}));
+```
+
+- `restore` reads `window-state/<id>` from the app's config folder and sets the options' bounds
+  and display; `remember` saves half a second after the window stops moving or resizing;
+  `save` writes now. Saving runs on the background executor; `restore` reads its few bytes at
+  once, so call it at launch.
+- The frame keeps the windowed bounds, maximized or full screen, and the display's id. A
+  display that is gone puts the window on the one it overlaps most, else the main one; a window
+  larger than its display shrinks into the visible area.
+- Wayland places windows itself, so only the size and state come back there. iOS and Android
+  own their windows: `restore` changes nothing and `save` is `Unsupported`.
+
 ## Background refresh
 
 ```rust

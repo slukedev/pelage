@@ -19,7 +19,6 @@ pub mod system;
 pub mod window_state;
 
 pub use crate::core::exec::{Debounce, Latest, Ticket, debounce, spawn_background};
-pub use crate::core::locale::{ClockFormat, Weekday};
 pub use crate::core::menu::{MenuCommand, MenuSection, TextCommand};
 pub use crate::core::motion::{
     Animation, CROSSFADE, Curve, Easing, Frame, Motion, Spring, WhenReduced, animate,
