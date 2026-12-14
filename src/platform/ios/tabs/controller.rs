@@ -689,7 +689,7 @@ fn page_controller(
     tab: &SharedString,
     root: bool,
 ) -> Retained<UIViewController> {
-    let page = UIViewController::new(mtm);
+    let page = PageController::new(mtm, Rc::downgrade(shared)).into_super();
     if let Some(view) = page.view() {
         view.setBackgroundColor(Some(&UIColor::clearColor()));
     }
@@ -1005,6 +1005,41 @@ impl TabsContainer {
         let this = Self::alloc(mtm).set_ivars(shared);
         // SAFETY: `initWithFrame:` is UIView's designated initializer.
         unsafe { msg_send![super(this), initWithFrame: frame] }
+    }
+}
+
+define_class!(
+    /// A clear page GPUI draws under. Its safe area grows once its bar is laid out, often after
+    /// GPUI's last frame, so it asks for another and content starts below the bar.
+    #[unsafe(super(UIViewController, UIResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "NGTabsPage"]
+    #[ivars = Weak<Shared>]
+    struct PageController;
+
+    impl PageController {
+        #[unsafe(method(viewSafeAreaInsetsDidChange))]
+        fn safe_area_changed(&self) {
+            // SAFETY: UIKit requires overrides to call the superclass implementation.
+            let () = unsafe { msg_send![super(self), viewSafeAreaInsetsDidChange] };
+            self.ask_frame();
+        }
+    }
+);
+
+impl PageController {
+    fn new(mtm: MainThreadMarker, shared: Weak<Shared>) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(shared);
+        // SAFETY: UIViewController's `init` calls its designated initializer with no nib.
+        unsafe { msg_send![super(this), init] }
+    }
+
+    fn ask_frame(&self) {
+        guard(|| {
+            if let Some(shared) = self.ivars().upgrade() {
+                shared.ask_frame();
+            }
+        })
     }
 }
 
