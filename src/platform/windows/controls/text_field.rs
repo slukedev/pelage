@@ -1,14 +1,15 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use gpui::{App, SharedString, Style, Window, relative};
+use gpui::{App, FontWeight, SharedString, Style, Window, relative};
 use winui::bindings::{
     AutoSuggestBox, AutoSuggestionBoxTextChangeReason, ComboBox, Control, FocusState,
     FrameworkElement, ItemsControl, KeyRoutedEventArgs, PasswordBox, Selector, Symbol, SymbolIcon,
-    TextBox, Thickness, UIElement, VirtualKey,
+    TextAlignment, TextBox, Thickness, UIElement, VirtualKey,
 };
 use winui::windows_core::{EventRevoker, IInspectable, Interface, Ref, Result};
 
+use crate::controls::label::LabelAlign;
 use crate::controls::text_field::*;
 use crate::core::value::{NativeValue, ValueKind, hash_of};
 use crate::platform::windows::controls::{
@@ -18,7 +19,7 @@ use crate::platform::windows::controls::{
 use crate::platform::windows::fallback::labelled;
 use crate::platform::windows::menus;
 use crate::platform::windows::surface::{Events, Slot, key_held, pass};
-use crate::platform::windows::xaml::{changed, contain, read_text, report};
+use crate::platform::windows::xaml::{changed, contain, read_text, report, weight};
 
 fn channel(key: u64, name: &str) -> u64 {
     hash_of((key, name))
@@ -140,6 +141,8 @@ struct FieldShadow {
     placeholder: Option<SharedString>,
     items: Option<Vec<SharedString>>,
     font: Option<u64>,
+    weight: Option<u16>,
+    align: Option<LabelAlign>,
     borderless: Option<bool>,
     enabled: Option<bool>,
     edited: bool,
@@ -409,6 +412,21 @@ impl NativeElement for NativeTextField {
             .font_size
             .map_or_else(|| font_size_for(self.control_size), f64::from);
         sync_font_size(&live.control, &mut shadow.font, font);
+        let face = weight(self.weight.unwrap_or(FontWeight::NORMAL));
+        if changed(&mut shadow.weight, face.weight) {
+            report("field.weight", live.control.SetFontWeight(face));
+        }
+        // Only TextBox aligns its text; Segoe UI's digits are already of one width.
+        if let Field::Plain(text_box) = &field {
+            if changed(&mut shadow.align, self.align) {
+                let align = match self.align {
+                    LabelAlign::Natural | LabelAlign::Left => TextAlignment::Start,
+                    LabelAlign::Center => TextAlignment::Center,
+                    LabelAlign::Right => TextAlignment::End,
+                };
+                report("field.align", text_box.SetTextAlignment(align));
+            }
+        }
         if changed(&mut shadow.borderless, self.borderless) {
             let width = if self.borderless { 0. } else { 1. };
             let result = live.control.SetBorderThickness(Thickness {

@@ -35,7 +35,7 @@ backends without naming them.
 | Area | Linux |
 |---|---|
 | Controls | GPUI-drawn `GtkButton`, check and radio, `AdwToggleGroup`, `GtkSwitch`, `GtkScale`, `GtkSpinButton`, `GtkEntry` (password, search, combo), `GtkTextView` with an overlay scroll indicator, `AdwInlineViewSwitcher` tabs, `button.link`, dropdown, popover menus, `GtkProgressBar`, `AdwSpinner`, `GtkLevelBar`, overlay scroll bars, Nautilus path bar, `GtkCalendar` popover, colour palette |
-| Text | Real editing on GPUI's input handler: IME composition, clipboard and primary selection, word movement, undo, password peek |
+| Text | Real editing on GPUI's input handler: IME composition, clipboard and primary selection, word movement, undo, password peek. A field's `text_align` sets `GtkEntry`'s `xalign`, `font_weight` its weight, and `monospaced_digits` turns on `tnum` |
 | Window | Client-side decorations with an Adwaita header bar on GNOME (`button-layout` decides the controls); server-side on KDE |
 | Menus | One primary menu at the header bar's end; About last; chords bound with Ctrl for ⌘; Show Sidebar (F9) in a window with a sidebar |
 | Sidebar | `AdwNavigationSplitView`-style pane: neutral selection, sections, badges, disclosure, drag to resize, rows dragged onto rows or between their siblings, file drops. A window narrower than the sidebar's minimum plus the content's (`content_min_thickness`, 360 px unless set) collapses as `AdwNavigationSplitView` does: the sidebar becomes a page, and a selection pushes the content over it with a back button (Alt+Left and the mouse's back button too) |

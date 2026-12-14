@@ -31,7 +31,7 @@ nothing, and the log says once what to install.
 | `native_segmented` | `SelectorBar` |
 | `native_slider`, `native_stepper` | `Slider` with ticks and snapping, `NumberBox` with inline spin buttons |
 | `native_progress`, `native_spinner`, `native_level` | `ProgressBar`, `ProgressRing`, `RatingControl` or a paused/error `ProgressBar` |
-| `native_text_field` and kin | `TextBox`, `PasswordBox`, `AutoSuggestBox`, editable `ComboBox` |
+| `native_text_field` and kin | `TextBox`, `PasswordBox`, `AutoSuggestBox`, editable `ComboBox`. `font_weight` sets `FontWeight` on each; `text_align` sets a `TextBox`'s `TextAlignment` (the others have none) |
 | `native_text_view`, `native_tabs`, `native_link` | `TextBox` with `AcceptsReturn` and wrapping, `SelectorBar`, `HyperlinkButton` |
 | `native_popup` | `ComboBox`; a pull-down is a `DropDownButton` with a `MenuFlyout` |
 | `native_context_menu` | `MenuFlyout` at the pointer, with accelerator text |

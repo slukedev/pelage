@@ -12,21 +12,23 @@ pub(crate) mod view;
 
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, Element, ElementId, ElementInputHandler,
-    Entity, EntityInputHandler, FocusHandle, GlobalElementId, Hsla, InspectorElementId,
-    InteractiveElement, IntoElement, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent,
-    ParentElement, Pixels, Point, Role, ShapedLine, SharedString, StatefulInteractiveElement,
-    Style, Styled, Task, TextRun, UTF16Selection, UnderlineStyle, Window, div, fill, point,
-    prelude::FluentBuilder, px, relative, size,
+    Entity, EntityInputHandler, FocusHandle, FontFeatures, FontWeight, GlobalElementId, Hsla,
+    InspectorElementId, InteractiveElement, IntoElement, KeyDownEvent, LayoutId, MouseButton,
+    MouseDownEvent, ParentElement, Pixels, Point, Role, ShapedLine, SharedString,
+    StatefulInteractiveElement, Style, Styled, Task, TextRun, UTF16Selection, UnderlineStyle,
+    Window, div, fill, point, prelude::FluentBuilder, px, relative, size,
 };
 
 use self::model::{Model, masked, masked_offset, unmasked_offset};
 use super::menu::{Hooks, OpenMenu, Pick, Row, panel};
 use super::{Disabled, control_height, font_scale, keyed, pointer_capture, shape, text_base};
 use crate::controls::NativeTextField;
+use crate::controls::label::LabelAlign;
 use crate::controls::text_field::Kind;
 use crate::core::a11y::accessible_name;
 use crate::core::element::{ComposedElement, composed_element};
@@ -461,6 +463,10 @@ struct Line {
     state: Entity<EntryState>,
     placeholder: SharedString,
     font_size: Pixels,
+    weight: Option<FontWeight>,
+    tabular: bool,
+    /// Where text narrower than the field sits: 0 leading, 0.5 centered, 1 trailing.
+    align: f32,
     palette: Rc<Palette>,
     /// The text and caret: the foreground, or the error colour under `.error`.
     ink: Hsla,
@@ -526,10 +532,16 @@ impl Element for Line {
         let p = &self.palette;
         let focused = self.state.read(cx).focus.is_focused(window);
         let style = window.text_style();
-        let font = gpui::Font {
+        let mut font = gpui::Font {
             family: p.font_family.clone(),
             ..style.font()
         };
+        if let Some(weight) = self.weight {
+            font.weight = weight;
+        }
+        if self.tabular {
+            font.features = FontFeatures(Arc::new(vec![("tnum".into(), 1)]));
+        }
         let (text, selection, marked, cursor, empty) = self.state.update(cx, |state, _| {
             (
                 state.shown(),
@@ -597,7 +609,8 @@ impl Element for Line {
             state.scroll = scroll.max(px(0.));
             state.scroll
         });
-        let origin = point(bounds.left() - scroll, bounds.top());
+        let slack = |width: Pixels| (bounds.size.width - width).max(px(0.)) * self.align;
+        let origin = point(bounds.left() - scroll + slack(width), bounds.top());
 
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
             if let Some(line) = &shaped {
@@ -637,14 +650,8 @@ impl Element for Line {
                     &[run],
                     None,
                 );
-                let _ = placeholder.paint(
-                    bounds.origin,
-                    line_height,
-                    gpui::TextAlign::Left,
-                    None,
-                    window,
-                    cx,
-                );
+                let at = point(bounds.left() + slack(placeholder.width()), bounds.top());
+                let _ = placeholder.paint(at, line_height, gpui::TextAlign::Left, None, window, cx);
             }
             if focused && selection.is_empty() && self.state.read(cx).caret_visible() {
                 let x = (origin.x + caret_x).round();
@@ -783,6 +790,13 @@ impl ComposedElement for NativeTextField {
             state: state.clone(),
             placeholder: self.placeholder.clone(),
             font_size,
+            weight: self.weight,
+            tabular: self.tabular,
+            align: match self.align {
+                LabelAlign::Natural | LabelAlign::Left => 0.,
+                LabelAlign::Center => 0.5,
+                LabelAlign::Right => 1.,
+            },
             palette: p.clone(),
             ink: if self.error { p.error } else { p.fg },
             selection: if self.error { p.error } else { p.accent_bg }.opacity(0.3),

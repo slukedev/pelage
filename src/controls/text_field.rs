@@ -1,9 +1,10 @@
 use std::any::Any;
 use std::rc::Rc;
 
-use gpui::{App, ElementId, SharedString, Window};
+use gpui::{App, ElementId, FontWeight, SharedString, Window};
 
-use crate::core::value::{ControlSize, NativeDispatch, NativeHandler, text_handler};
+use crate::controls::label::LabelAlign;
+use crate::core::value::{ControlSize, FontDesign, NativeDispatch, NativeHandler, text_handler};
 
 /// `text` must be the state `on_change` writes; edit chords need `install_menus` on macOS.
 pub fn native_text_field(id: impl Into<ElementId>, text: &str) -> NativeTextField {
@@ -43,6 +44,10 @@ pub struct NativeTextField {
     pub(crate) borderless: bool,
     pub(crate) control_size: ControlSize,
     pub(crate) font_size: Option<f32>,
+    pub(crate) align: LabelAlign,
+    pub(crate) weight: Option<FontWeight>,
+    pub(crate) design: FontDesign,
+    pub(crate) tabular: bool,
     pub(crate) editing: Option<std::ops::Range<usize>>,
     pub(crate) on_change: Option<NativeHandler>,
     pub(crate) on_submit: Option<NativeHandler>,
@@ -73,6 +78,10 @@ impl NativeTextField {
             items: Vec::new(),
             control_size: ControlSize::default(),
             font_size: None,
+            align: LabelAlign::Natural,
+            weight: None,
+            design: FontDesign::Default,
+            tabular: false,
             enabled: true,
             stretch: false,
             borderless: false,
@@ -169,6 +178,31 @@ impl NativeTextField {
     /// The system font at this point size, in place of the control size's own; the height follows.
     pub fn font_size(mut self, size: f32) -> Self {
         self.font_size = Some(size);
+        self
+    }
+
+    /// Where the text and the placeholder sit in the field.
+    pub fn text_align(mut self, align: LabelAlign) -> Self {
+        self.align = align;
+        self
+    }
+
+    /// The text's weight, the system font's nearest on each platform.
+    pub fn font_weight(mut self, weight: FontWeight) -> Self {
+        self.weight = Some(weight);
+        self
+    }
+
+    /// The system font's rounded design: SF Rounded on Apple platforms; elsewhere, with no
+    /// rounded system face, the nearest the platform ships (see [`FontDesign`]).
+    pub fn font_design(mut self, design: FontDesign) -> Self {
+        self.design = design;
+        self
+    }
+
+    /// Digits of one width, so an amount does not shift as it is typed.
+    pub fn monospaced_digits(mut self, tabular: bool) -> Self {
+        self.tabular = tabular;
         self
     }
 }

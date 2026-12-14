@@ -6,19 +6,20 @@
 use std::time::Instant;
 
 use gpui::{
-    App, Bounds, Context, Hsla, Render, ScrollHandle, SharedString, UniformListScrollHandle,
-    Window, WindowBounds, actions, div, prelude::*, px, size, uniform_list,
+    App, Bounds, Context, FontWeight, Hsla, Render, ScrollHandle, SharedString,
+    UniformListScrollHandle, Window, WindowBounds, actions, div, prelude::*, px, size,
+    uniform_list,
 };
 use pelage::sidebar::{NativeSidebar, SidebarOptions, sidebar_group, sidebar_item};
 use pelage::tokens::{SystemColor, system_color};
 use pelage::{
-    CheckState, DateElements, MenuCommand, MenuEntry, MenuSection, TrackingMode, add_menu,
-    extend_menu, install_menus, native_button, native_checkbox, native_color_well,
-    native_combo_box, native_context_menu, native_date_picker, native_label, native_level,
-    native_path_control, native_popup, native_progress, native_radio, native_root, native_rule,
-    native_scroll_bars, native_search_field, native_secure_field, native_segmented, native_slider,
-    native_spinner, native_stepper, native_switch, native_text_field, replace_about_row, tokens,
-    window_options,
+    CheckState, DateElements, FontDesign, LabelAlign, MenuCommand, MenuEntry, MenuSection,
+    TrackingMode, add_menu, extend_menu, install_menus, native_button, native_checkbox,
+    native_color_well, native_combo_box, native_context_menu, native_date_picker, native_label,
+    native_level, native_path_control, native_popup, native_progress, native_radio, native_root,
+    native_rule, native_scroll_bars, native_search_field, native_secure_field, native_segmented,
+    native_slider, native_spinner, native_stepper, native_switch, native_text_field,
+    replace_about_row, tokens, window_options,
 };
 
 actions!(showcase, [About, Refresh, ToggleSidebar]);
@@ -37,6 +38,7 @@ struct Showcase {
     date: f64,
     name: String,
     password: String,
+    amount: String,
     search: String,
     combo: String,
     picked: SharedString,
@@ -175,6 +177,22 @@ impl Showcase {
                                 cx.notify();
                             })),
                     ),
+            )
+            .child(
+                row("Amount").child(
+                    native_text_field("amount", &self.amount)
+                        .placeholder("0.00")
+                        .text_align(LabelAlign::Center)
+                        .font_size(28.)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_design(FontDesign::Rounded)
+                        .monospaced_digits(true)
+                        .borderless()
+                        .on_change(cx.listener(|this, text: &String, _, cx| {
+                            this.amount = text.clone();
+                            cx.notify();
+                        })),
+                ),
             )
             .child(
                 row("Search")
@@ -429,6 +447,7 @@ fn main() {
                 date: 1_796_000_000.,
                 name: "Ada Lovelace".into(),
                 password: "hunter2".into(),
+                amount: "1,110.00".into(),
                 search: String::new(),
                 combo: "Medium".into(),
                 picked: "Right-click for a menu".into(),

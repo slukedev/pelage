@@ -25,7 +25,8 @@ pub use crate::core::sidebar::{
 };
 pub use crate::core::theme::Theme;
 pub use crate::core::value::{
-    ControlSize, Layer, NativeDispatch, NativeHandler, NativeValue, ValueKind, element_key,
+    ControlSize, FontDesign, Layer, NativeDispatch, NativeHandler, NativeValue, ValueKind,
+    element_key,
 };
 pub use controls::*;
 

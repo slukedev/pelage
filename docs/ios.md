@@ -108,7 +108,7 @@ not cover the bundle ID. Nothing in the repository names a team.
 | `native_segmented` | `UISegmentedControl` |
 | `native_slider`, `native_stepper` | `UISlider` (UIKit's ticks, with their detent haptic), `UIStepper` |
 | `native_progress`, `native_spinner`, `native_level` | `UIProgressView`; an indeterminate bar is a `UIActivityIndicatorView`; a rating is SF Symbol stars, other levels a tinted bar |
-| `native_text_field` and kin | `UITextField`, secure, `UISearchTextField`; a combo box has a chevron whose menu fills the field, and in a form row it is the row's trailing value, still editable, with the pop-up indicator's menu after it |
+| `native_text_field` and kin | `UITextField`, secure, `UISearchTextField`; a combo box has a chevron whose menu fills the field, and in a form row it is the row's trailing value, still editable, with the pop-up indicator's menu after it. `font_design(Rounded)` is SF Pro Rounded through `UIFontDescriptorSystemDesignRounded`, and `monospaced_digits` is `monospacedDigitSystemFont`, both still scaled by Dynamic Type |
 | `native_text_view`, `native_tabs`, `native_link` | `UITextView` with a placeholder label, filled as a field outside a form row; a `UISegmentedControl` (a tab bar is the app's navigation); a plain button in the link colour with the link trait |
 | `native_popup` | `UIButton` whose `UIMenu` is its primary action, the value as secondary text with chevrons in a form row |
 | `native_context_menu` | `UIContextMenuInteraction`: a long press lifts the content and shows the `UIMenu` |
