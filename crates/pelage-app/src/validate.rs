@@ -396,6 +396,47 @@ pub fn https_url(text: &str) -> Result<(), String> {
     }
 }
 
+/// Checks an app link (an Apple universal link, an Android App Link): `https://`, a lowercase
+/// host name with at least one dot, and a path that starts and ends with `/`. No port, user,
+/// query or fragment. Returns the host and the path.
+pub fn app_link(text: &str) -> Result<(String, String), String> {
+    let refuse = || {
+        format!(
+            "{text:?} is not an app link; write an https host and path prefix, such as \"https://example.com/open/\""
+        )
+    };
+    let rest = text.strip_prefix("https://").ok_or_else(refuse)?;
+    let (host, path) = match rest.find('/') {
+        Some(slash) => (&rest[..slash], &rest[slash..]),
+        None => (rest, "/"),
+    };
+    let label_ok = |label: &str| {
+        (1..=63).contains(&label.len())
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    };
+    if host.len() > 253 || !host.contains('.') || !host.split('.').all(label_ok) {
+        return Err(format!(
+            "{text:?} needs a lowercase host name such as \"example.com\", with no port or user"
+        ));
+    }
+    let path_ok = path.len() <= 1024
+        && path.ends_with('/')
+        && !path.contains("//")
+        && path
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.' | '~'));
+    if !path_ok || path.split('/').any(|part| part == "." || part == "..") {
+        return Err(format!(
+            "{text:?} needs a path prefix that ends with '/', of letters, digits, '-', '_', '.' and '~', with no query or fragment"
+        ));
+    }
+    Ok((host.to_owned(), path.to_owned()))
+}
+
 /// Checks an SPDX license expression loosely: identifiers, `AND`, `OR`, `WITH` and parentheses.
 pub fn license(text: &str) -> Result<(), String> {
     let ok = !text.is_empty()

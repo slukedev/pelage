@@ -9,6 +9,7 @@ mod autostart;
 mod awake;
 mod badge;
 mod bus;
+mod links;
 mod notify;
 mod reveal;
 mod secret;
@@ -25,11 +26,13 @@ use gpui::{App, Task, Window};
 
 use crate::core::system::{
     AppDirs, AppInfo, Attention, Capability, ClipboardContent, ClipboardWrite, LoginItemStatus,
-    NotificationId, NotificationPermission, PreparedNotification, RevealRequest, Secret,
-    ShareOutcome, ShareRequest, SystemError, SystemInfo, TaskbarProgress, Tray, XdgEnv,
+    NotificationId, NotificationPermission, PreparedNotification, RefreshSchedule, RevealRequest,
+    Secret, ShareOutcome, ShareRequest, SystemError, SystemInfo, TaskbarProgress, Tray, XdgEnv,
     app_info_from_exe, normalize_os_app_id, xdg_dirs,
 };
-use crate::system::{AwakeToken, Instance, PlatformTray, StateUpdates, StateWatch, TrayEvents};
+use crate::system::{
+    AwakeToken, Instance, PhaseUpdates, PlatformTray, StateUpdates, StateWatch, TrayEvents,
+};
 
 pub(crate) fn supports(capability: Capability) -> bool {
     match capability {
@@ -54,6 +57,10 @@ pub(crate) fn supports(capability: Capability) -> bool {
         // Neither the portal nor the notification specification has a reply field, and there
         // is no settings page to open.
         Capability::NotificationReplies | Capability::NotificationSettings => false,
+        Capability::Lifecycle => true,
+        // A desktop app keeps running while it is open; there is no system scheduler to hand
+        // work to while it is not.
+        Capability::BackgroundRefresh => false,
     }
 }
 
@@ -454,6 +461,42 @@ pub(crate) fn watch_system_state(
     state::watch(updates, cx)
 }
 
+pub(crate) fn watch_app_phase(
+    updates: PhaseUpdates,
+    cx: &mut App,
+) -> Result<StateWatch, SystemError> {
+    crate::system::desktop_phase::watch(updates, cx)
+}
+
+/// `url` is checked; the portal, else `xdg-open`, opens it.
+pub(crate) fn open_url(url: String, cx: &App) -> Task<Result<(), SystemError>> {
+    let executor = cx.background_executor().clone();
+    cx.background_executor()
+        .spawn(async move { links::open_url(url, executor).await })
+}
+
+pub(crate) fn register_url_schemes(
+    schemes: Vec<String>,
+    cx: &App,
+) -> Task<Result<(), SystemError>> {
+    let info = crate::system::app_info();
+    cx.background_executor()
+        .spawn(async move { links::register(&info.id, &info.name, &schemes) })
+}
+
+/// Never reached: [`supports`] says Linux has no background refresh.
+pub(crate) fn register_background_refresh(_: &str) -> Result<(), SystemError> {
+    Err(SystemError::Unsupported)
+}
+
+pub(crate) fn schedule_background_refresh(_: &str, _: RefreshSchedule) -> Result<(), SystemError> {
+    Err(SystemError::Unsupported)
+}
+
+pub(crate) fn cancel_background_refresh(_: &str) -> Result<(), SystemError> {
+    Err(SystemError::Unsupported)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -476,6 +519,8 @@ mod tests {
         assert!(supports(Capability::NotificationActions));
         assert!(!supports(Capability::NotificationReplies));
         assert!(!supports(Capability::NotificationSettings));
+        assert!(supports(Capability::Lifecycle));
+        assert!(!supports(Capability::BackgroundRefresh));
     }
 
     #[test]

@@ -10,6 +10,11 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 - `pelage::system` on every platform: notifications and their permission, the app badge, sharing, revealing a file, launch at login, keep awake, request attention, secure storage, app folders, and app and system info ([#2](https://github.com/slukedev/pelage/pull/2)).
 - `pelage-app`, which reads `NativeApp.toml` and writes each platform's icons and packaging files ([#2](https://github.com/slukedev/pelage/pull/2)).
 - The `app_services` example, a settings window for `pelage::system`.
+- `pelage::system::open_url` and `open_url_allowing` open a link without a window, with the same scheme rules as sharing.
+- `register_url_schemes` registers the app's link schemes for an unpackaged build: the registry on Windows, a hidden desktop entry and `mimeapps.list` on Linux. Universal links reach `on_activation` on macOS and iOS (`gpui_macos` patch 0010, `gpui_ios`), and `pelage-app` writes `[urls] links` as associated domains entitlements and Android App Links with `autoVerify`.
+- `app_phase` and `observe_app_phase` report whether the app is active, inactive or in the background; `observe_network` calls back when the network changes. Android now reports the network state.
+- `register_background_refresh`, `schedule_background_refresh` and `cancel_background_refresh`: `BGAppRefreshTask` on iOS, `NSBackgroundActivityScheduler` on macOS, WorkManager on Android. `pelage-app`'s `[background] refresh` declares the iOS task. `Capability::Lifecycle` and `Capability::BackgroundRefresh` say where they work.
+- `SystemError::Locked` for a keychain, keyring or Android credential storage that opens only once the user unlocks it, and `SecureStore::for_app_variant` for a second store beside the app's own (production and development, say).
 - CI: clippy on macOS, the packaging crate's tests on macOS and Windows, a macOS gallery smoke with light and dark screenshots, actionlint and zizmor for the workflows, and a check that every git dependency is pinned to a commit.
 - A release workflow: a version tag runs CI, builds `pelage-app` for Linux, macOS and Windows, and drafts a GitHub release with SHA-256 sums and build provenance.
 - Dependabot for GitHub Actions, Cargo and Gradle, weekly and grouped.
@@ -22,6 +27,7 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 
 - macOS: the AppKit window sheet is `present_appkit_sheet`, so `present_sheet` is the cross-platform one.
 - `rust-toolchain.toml` pins Rust 1.97, and every crate declares `rust-version = "1.97"`.
+- Linux desktop entries the library writes leave a plain executable path unquoted in `Exec`, since `xdg-open`'s own launcher does not unquote.
 
 ### Fixed
 

@@ -28,6 +28,11 @@ open a window again.
 | `sceneDidEnterBackground:` | `AppLifecyclePhase::Background`, window `Hidden`, display link paused, `draw` does nothing |
 | `applicationDidReceiveMemoryWarning:` | `on_memory_warning`; a window in the background also releases its drawables and path textures (see Memory) |
 | `scene:openURLContexts:` and launch URLs | `on_open_urls` |
+| `scene:continueUserActivity:` and launch activities (universal links) | `on_open_urls`, the activity's `webpageURL` |
+
+GPUI's `App` has no lifecycle callback, so code outside the platform reads the scene's phase
+with `gpui_ios::lifecycle_phase()` and hears each change through `gpui_ios::observe_lifecycle`,
+on the main thread (`pelage::system::observe_app_phase` uses it).
 
 ## Frames
 

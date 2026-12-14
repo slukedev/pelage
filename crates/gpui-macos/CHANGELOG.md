@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased: universal links
+
+- `patches/0010-universal-links.patch`. The app delegate answers
+  `application:continueUserActivity:restorationHandler:` for web browsing
+  activities and passes the `webpageURL` to `on_open_urls`, so universal
+  links arrive with custom-scheme links.
+
 ## Unreleased: hardening on 90d8514
 
 - `patches/0008-untrusted-ns-strings-and-promised-names.patch`.

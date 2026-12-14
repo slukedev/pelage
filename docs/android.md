@@ -83,7 +83,7 @@ The Gradle project has two modules:
 
 | Module | What it is |
 |---|---|
-| `pelage` | The library: `PelageActivity`, the control layer and every composable, the theme feed and the JNI bridge. Declares one provider, not exported, for shared files, and `POST_NOTIFICATIONS` (see System services) |
+| `pelage` | The library: `PelageActivity`, the control layer and every composable, the theme feed and the JNI bridge. Declares one provider, not exported, for shared files, `POST_NOTIFICATIONS` and `ACCESS_NETWORK_STATE` (see System services) |
 | `sample` | An app that packages one example's library, named by `-PngExample=<example>` |
 
 Both use compileSdk 37.2 and minSdk 31; the sample targets SDK 36. Versions are pinned in
@@ -419,7 +419,12 @@ background threads; the permission prompt, the share sheet and the screen flag o
   data, and written atomically. A secret whose key is gone or permanently invalidated, or whose
   file does not decrypt, is deleted and loads as `None`; any other Keystore failure (some
   devices report a passing one as an unrecoverable key) answers `Unavailable` and keeps the key
-  and every item.
+  and every item. Before the user first unlocks after a reboot it answers `Locked`.
+- **Network** comes from `ConnectivityManager.registerDefaultNetworkCallback` and Data Saver's
+  broadcast, reported on the UI thread; **the app's phase** from the activity's lifecycle.
+- **Background refresh** is WorkManager periodic work (`androidx.work`, a dependency of the
+  library). A run calls the app's handler on the UI thread while Pelage is loaded in the
+  process; started for the work alone, the process reports it done at once.
 - **App info** is the package name (`_` as `-`), label, `versionName` and `longVersionCode`;
   **system info** `Build.VERSION.RELEASE`, the default locale, and `Tablet` from a smallest width
   of 600 dp; **app dirs** `files/config`, `files/data`, `cache` and `no_backup/logs`.

@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The app declares PelageActivity. The library adds what `pelage::system` needs:
      POST_NOTIFICATIONS, asked for only when the app calls request_notification_permission (an
-     app that never notifies can drop it with tools:node="remove"), and a provider that is not
+     app that never notifies can drop it with tools:node="remove"), ACCESS_NETWORK_STATE, granted
+     at install, for observe_network, and a provider that is not
      exported and serves only the files `system::share` stages, by grant. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application>

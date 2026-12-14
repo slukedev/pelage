@@ -23,7 +23,10 @@ use objc2::{
     ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
     rc::Retained, runtime::AnyObject,
 };
-use objc2_foundation::{NSDictionary, NSObject, NSObjectProtocol, NSSet, NSString, NSURL};
+use objc2_foundation::{
+    NSDictionary, NSObject, NSObjectProtocol, NSSet, NSString, NSURL, NSUserActivity,
+    NSUserActivityTypeBrowsingWeb,
+};
 use objc2_ui_kit::{
     UIApplication, UIApplicationDelegate, UIOpenURLContext, UIResponder, UIScene,
     UISceneConfiguration, UISceneConnectionOptions, UISceneDelegate, UISceneSession,
@@ -513,6 +516,19 @@ fn urls_from(contexts: &NSSet<UIOpenURLContext>) -> Vec<String> {
         .collect()
 }
 
+/// The https link of a web browsing activity, which is how a universal link arrives.
+fn universal_link(activity: &NSUserActivity) -> Option<String> {
+    // SAFETY: reading an immutable Foundation constant.
+    let browsing = unsafe { NSUserActivityTypeBrowsingWeb };
+    if &*activity.activityType() != browsing {
+        return None;
+    }
+    activity
+        .webpageURL()
+        .and_then(|url| url.absoluteString())
+        .map(|url| url.to_string())
+}
+
 /// Runs `f` on the next main-queue turn, outside whatever UIKit callback is on the stack.
 pub(crate) fn defer_on_main(f: impl FnOnce(&PlatformState) + 'static) {
     defer_on_main_after(None, f);
@@ -700,6 +716,17 @@ define_class!(
                 defer_on_main(move |state| state.deliver_urls(urls));
             });
         }
+
+        #[unsafe(method(scene:continueUserActivity:))]
+        fn continue_user_activity(&self, scene: &UIScene, activity: &NSUserActivity) {
+            guard(|| {
+                if !platform_state().is_some_and(|state| state.is_our_scene(scene)) {
+                    return;
+                }
+                let urls: Vec<String> = universal_link(activity).into_iter().collect();
+                defer_on_main(move |state| state.deliver_urls(urls));
+            });
+        }
     }
 
     unsafe impl UIWindowSceneDelegate for SceneDelegate {
@@ -749,6 +776,16 @@ impl SceneDelegate {
         if let Some(contexts) = contexts {
             state.pending_urls.borrow_mut().extend(urls_from(&contexts));
         }
+        // A universal link that launched the app; nil when there is none, as with URLContexts.
+        // SAFETY: `userActivities` takes no arguments and returns an NSSet of NSUserActivity.
+        let activities: Option<Retained<NSSet<NSUserActivity>>> =
+            unsafe { msg_send![options, userActivities] };
+        if let Some(activities) = activities {
+            let links = activities
+                .iter()
+                .filter_map(|activity| universal_link(&activity));
+            state.pending_urls.borrow_mut().extend(links);
+        }
 
         let launch = state.finish_launching.borrow_mut().take();
         if let Some(launch) = launch {
@@ -779,4 +816,5 @@ fn scene_event(scene: &UIScene, phase: AppLifecyclePhase) {
         }
     }
     state.lifecycle_changed(phase);
+    crate::lifecycle::changed(phase);
 }

@@ -8,6 +8,7 @@ mod badge;
 mod clipboard;
 mod instance;
 mod lifecycle;
+mod links;
 mod notify;
 mod progress;
 mod secure;
@@ -34,12 +35,14 @@ use gpui::{App, Task, Window};
 
 use crate::core::system::{
     AppDirs, AppInfo, Attention, Capability, ClipboardWrite, LoginItemStatus, NotificationId,
-    NotificationPermission, PreparedNotification, RevealRequest, Secret, ShareOutcome,
-    ShareRequest, SystemError, SystemInfo, TaskbarProgress, Tray, windows_dirs,
+    NotificationPermission, PreparedNotification, RefreshSchedule, RevealRequest, Secret,
+    ShareOutcome, ShareRequest, SystemError, SystemInfo, TaskbarProgress, Tray, windows_dirs,
 };
 use crate::platform::windows::app_services_rules::{os_version, package_app_info};
 use crate::platform::windows::surface::gpui_hwnd;
-use crate::system::{AwakeToken, Instance, PlatformTray, StateUpdates, StateWatch, TrayEvents};
+use crate::system::{
+    AwakeToken, Instance, PhaseUpdates, PlatformTray, StateUpdates, StateWatch, TrayEvents,
+};
 
 /// `LOCALE_NAME_MAX_LENGTH`, in UTF-16 units with the terminating NUL.
 const LOCALE_NAME_MAX_LENGTH: usize = 85;
@@ -64,8 +67,11 @@ pub(crate) fn supports(capability: Capability) -> bool {
         | Capability::Network
         | Capability::NotificationActions
         | Capability::NotificationReplies
-        | Capability::NotificationSettings => true,
-        Capability::Thermal => false,
+        | Capability::NotificationSettings
+        | Capability::Lifecycle => true,
+        // A desktop app keeps running while it is open; there is no system scheduler to hand
+        // work to while it is not.
+        Capability::Thermal | Capability::BackgroundRefresh => false,
     }
 }
 
@@ -343,4 +349,38 @@ pub(crate) fn watch_system_state(
     cx: &App,
 ) -> Result<StateWatch, SystemError> {
     state::watch(updates, cx)
+}
+
+pub(crate) fn watch_app_phase(
+    updates: PhaseUpdates,
+    cx: &mut App,
+) -> Result<StateWatch, SystemError> {
+    crate::system::desktop_phase::watch(updates, cx)
+}
+
+pub(crate) fn open_url(url: String, cx: &App) -> Task<Result<(), SystemError>> {
+    cx.background_executor()
+        .spawn(async move { links::open_url(&url) })
+}
+
+pub(crate) fn register_url_schemes(
+    schemes: Vec<String>,
+    cx: &App,
+) -> Task<Result<(), SystemError>> {
+    let name = crate::system::app_info().name;
+    cx.background_executor()
+        .spawn(async move { links::register(&name, &schemes) })
+}
+
+/// Never reached: [`supports`] says Windows has no background refresh.
+pub(crate) fn register_background_refresh(_: &str) -> Result<(), SystemError> {
+    Err(SystemError::Unsupported)
+}
+
+pub(crate) fn schedule_background_refresh(_: &str, _: RefreshSchedule) -> Result<(), SystemError> {
+    Err(SystemError::Unsupported)
+}
+
+pub(crate) fn cancel_background_refresh(_: &str) -> Result<(), SystemError> {
+    Err(SystemError::Unsupported)
 }

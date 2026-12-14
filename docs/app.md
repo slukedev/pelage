@@ -1,7 +1,7 @@
 # App setup: NativeApp.toml
 
-One file describes the app: its name, id, version, icon, URL schemes, document types and
-permission strings. `crates/pelage-app` validates it and writes every platform's icons and
+One file describes the app: its name, id, version, icon, URL schemes and app links, document
+types, permission strings and background work. `crates/pelage-app` validates it and writes every platform's icons and
 packaging files from it: an `.icns` and `Info.plist` for macOS, an asset catalog and `Info.plist`
 for iOS, `.ico`, application manifest, resource script, compiled `.res` and MSIX manifest for
 Windows, a desktop entry, AppStream metainfo and hicolor icons for Linux, and launcher icons,
@@ -54,6 +54,10 @@ linux_svg = "icon.svg"              # Scalable icon for Linux, copied as is afte
 
 [urls]
 schemes = ["fieldnotes"]            # fieldnotes:// opens the app.
+links = ["https://notes.example.com/open/"]  # Universal links and App Links under this prefix.
+
+[background]
+refresh = true                      # pelage::system's background refresh, declared for iOS.
 
 [[documents]]
 name = "Field Notes Document"
@@ -113,6 +117,8 @@ unknown field `colour`, expected one of `name`, `id`, `version`, ...
 | `build` | 1 to 2100000000 (Play's `versionCode` limit) |
 | Colours | `#RRGGBB` |
 | `[urls] schemes` | RFC 3986 (`ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )`), lowercase, 2 to 39 characters (the MSIX limit), unique. Refused: `http`, `https`, `file`, `javascript`, `data`, `blob`, `about`, `content`, `intent`, `android-app`, `mailto`, `tel`, `sms`, `ftp`, `ws`, `wss`, `jar`, `resource`, `chrome`, `filesystem`, `vbscript`, `view-source` and every `ms-` scheme |
+| `[urls] links` | At most 16, unique. `https://`, a lowercase host name with a dot (no port or user), and a path prefix that ends with `/` of letters, digits, `-`, `_`, `.` and `~` (no query or fragment). `https://example.com` claims the whole host |
+| `[background] refresh` | `true` or `false` (default) |
 | Document `mime` | `type/subtype` per RFC 6838, lowercase, type one of `application`, `audio`, `font`, `image`, `model`, `text`, `video` |
 | Document `extensions` | At least one; 1 to 32 lowercase letters, digits, `-`, `_`; no dot; not shared with another document type |
 | Document `uti` | A Uniform Type Identifier. Without it the app declares (exports) `<id>.<slug of name>` and owns it |
@@ -186,6 +192,7 @@ inside the output directory, and a directory inside it that is a symlink to else
 target/native-app/
 ├── macos/
 │   ├── AppIcon.icns                   16, 32, 64, 128, 256, 512, 1024 (16@2x to 512@2x), PNG entries
+│   ├── App.entitlements               with [urls] links: associated domains
 │   └── Info.plist
 ├── ios/
 │   ├── Assets.xcassets/
@@ -200,6 +207,7 @@ target/native-app/
 │   │   ├── AppIcon60x60@2x.png        120, for bundling without actool
 │   │   └── AppIcon60x60@3x.png        180
 │   ├── AppIcon-1024.png               the App Store icon
+│   ├── App.entitlements               with [urls] links: associated domains
 │   └── Info.plist
 ├── windows/
 │   ├── app.ico                        16, 20, 24, 32, 40, 48, 64, 256, PNG entries
@@ -283,6 +291,11 @@ Copy `macos/Info.plist` to `<App>.app/Contents/Info.plist`, `macos/AppIcon.icns`
 `Contents/Resources/AppIcon.icns`, and the executable (named `[app] executable`) to
 `Contents/MacOS/`. The plist sets `CFBundleIconFile`, so no asset catalog is needed.
 
+With `[urls] links`, sign with `macos/App.entitlements` (`codesign --entitlements`), merged into
+the app's own entitlements if it has others. It holds `com.apple.developer.associated-domains`
+with `applinks:<host>` for each host, which needs a provisioning profile that allows Associated
+Domains. The same goes for `ios/App.entitlements`.
+
 ### iOS
 
 With Xcode, add `ios/Assets.xcassets` to the target and use `ios/Info.plist`. Without Xcode, as
@@ -296,6 +309,10 @@ plutil -replace CFBundleSupportedPlatforms -json '["iPhoneSimulator"]' "$app/Inf
 plutil -replace DTPlatformName -string iphonesimulator "$app/Info.plist"                   # simulator only
 cp target/native-app/ios/bundle/*.png "$app/"
 ```
+
+With `[background] refresh = true`, the plist lists `<id>.refresh` in
+`BGTaskSchedulerPermittedIdentifiers` and adds `fetch` to `UIBackgroundModes`, which
+`pelage::system::register_background_refresh` needs ([system.md](system.md#background-refresh)).
 
 The plist's `CFBundleIcons` names `AppIcon60x60`, which iOS finds as the two PNGs in the bundle;
 `CFBundleIconName` and `NSAccentColorName` take effect only with an asset catalog compiled by
@@ -369,8 +386,9 @@ The fragment sets `android:icon`, `android:roundIcon` and `android:label` (`@str
 with `tools:replace`, adds the permissions except `POST_NOTIFICATIONS` (the library declares
 it), and adds intent filters to
 `PelageActivity`, the launcher activity and the app's only exported component: `VIEW` with
-`DEFAULT` and `BROWSABLE` for each URL scheme, and `VIEW` with `DEFAULT` for each document MIME
-type on `content:` URIs. Nothing else is exported. The app reads the URL or document from its
+`DEFAULT` and `BROWSABLE` for each URL scheme, the same with `android:autoVerify="true"` for each
+app link (`https`, its host, and `pathPrefix` unless it claims the whole host), and `VIEW` with
+`DEFAULT` for each document MIME type on `content:` URIs. Nothing else is exported. The app reads the URL or document from its
 launch intent.
 
 `ic_stat_notify` replaces the library's notification bell. It is a white mask on
@@ -383,6 +401,10 @@ above is the integration, unverified here because no Android SDK was available.
 
 ## Not covered
 
-- Signing, notarization, entitlements and sandboxing: each platform's own tools.
+- Signing, notarization, sandboxing and entitlements other than associated domains: each
+  platform's own tools.
+- The site's half of app links: `/.well-known/apple-app-site-association` (team id and bundle
+  id) and `/.well-known/assetlinks.json` (package name and signing certificate SHA-256), which
+  name signing details only the developer has.
 - Localized names and strings.
 - macOS and iOS asset catalogs are not compiled; that needs Xcode's `actool`.

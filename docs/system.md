@@ -2,10 +2,11 @@
 
 `pelage::system` is one API for what an app needs from the system around it:
 notifications and what the user does with them, the app badge, sharing, revealing a file,
-launch at login, keeping the display awake, asking for attention, secure storage, links and
-files the system opens the app with, one instance per user, the app's folders, who the app is
-and what it runs on, the clipboard, dropped and dragged files, a tray item, taskbar progress,
-and the power, network and thermal state. App code needs no `cfg`.
+launch at login, keeping the display awake, asking for attention, secure storage, opening links
+in the browser, the app's own link schemes, links and files the system opens the app with, one
+instance per user, the app's folders, who the app is and what it runs on, the clipboard, dropped
+and dragged files, a tray item, taskbar progress, the power, network and thermal state, whether
+the app is in front, and background refresh. App code needs no `cfg`.
 
 ```rust
 use pelage::system::{self, Capability, Notification, Secret, SecureStore};
@@ -25,11 +26,14 @@ let saved = SecureStore::for_app().save("sync", Secret::from(token), cx);
 - A call the platform cannot make is `Unsupported`, and `supports(capability)` says so up front,
   without I/O and without asking the user. A supported call can still fail at run time:
   `Unavailable` when something it needs is missing now (an app bundle, a portal, a runtime),
-  `Denied` when the user or a policy said no, `Failed` for anything else. Error messages never
-  hold a secret, an account name or notification text.
+  `Denied` when the user or a policy said no, `Locked` when the secure store opens only once the
+  user unlocks it, `Failed` for anything else. Error messages never hold a secret, an account
+  name or notification text.
 - Calls that can block return a `gpui::Task` and run on GPUI's background executor, or finish
   through the OS's own callback. UI (the permission prompt, share sheets) is shown from the UI
   thread. `keep_awake` and `request_attention` are synchronous and never block.
+- Callbacks from the platform (links, the app's phase, the network, background refresh) reach
+  the app on the UI thread, through the same channels as everything else here.
 - `request_attention` returns nothing and does nothing on phones. It is the only call that can
   do nothing without saying so.
 
@@ -65,12 +69,16 @@ executable name. Configure a real id, or let the build helper set one, before sh
 | `clipboard_change_count` | `NSPasteboard.changeCount` | `UIPasteboard.changeCount` | `GetClipboardSequenceNumber` | Unsupported | Unsupported |
 | `show_tray` | `NSStatusItem` with an `NSMenu` | Unsupported | `Shell_NotifyIconW` with a popup menu | `StatusNotifierItem` and `com.canonical.dbusmenu` | Unsupported |
 | `set_taskbar_progress` | A bar on the `NSDockTile` | Unsupported | `ITaskbarList3::SetProgressState` and `SetProgressValue` | `com.canonical.Unity.LauncherEntry` `progress` | Unsupported |
-| System state | `NSProcessInfo` low power and thermal notifications, `NWPathMonitor`, the power source notification | `NSProcessInfo` notifications, `NWPathMonitor` | `PowerManager` and `NetworkInformation` events | NetworkMonitor and PowerProfileMonitor portals, UPower `OnBattery` | Unsupported |
+| System state | `NSProcessInfo` low power and thermal notifications, `NWPathMonitor`, the power source notification | `NSProcessInfo` notifications, `NWPathMonitor` | `PowerManager` and `NetworkInformation` events | NetworkMonitor and PowerProfileMonitor portals, UPower `OnBattery` | The network only: `ConnectivityManager`'s default network callback and Data Saver |
+| App phase | `NSApplication` active, hidden and occlusion notifications | The scene's `sceneDidBecomeActive`, `sceneWillResignActive`, `sceneDidEnterBackground` | The windows' focus and visibility, as GPUI sees them | Same as Windows | The activity's `onResume`, `onPause`, `onStop` |
+| Background refresh | `NSBackgroundActivityScheduler`, while the app runs | `BGAppRefreshTask` | Unsupported | Unsupported | WorkManager periodic work |
+| `open_url` | `NSWorkspace.openURL` | `UIApplication.open` | `ShellExecuteW` | OpenURI portal, else `xdg-open` | Custom Tab for web links, else `ACTION_VIEW` |
+| `register_url_schemes` | The bundle's `CFBundleURLTypes` (does nothing) | Same as macOS | `HKEY_CURRENT_USER\Software\Classes`; the package's protocol under MSIX | A hidden desktop entry and `mimeapps.list`; the package's entry when installed | The manifest's intent filters (does nothing) |
 | Notification actions | `UNNotificationCategory` with `UNNotificationAction` and `UNTextInputNotificationAction` | Same as macOS | Toast `<actions>`, a reply as an `<input>` | Portal `buttons`, server `actions`; a reply is a plain button | `NotificationCompat.Action`, a reply with `RemoteInput` |
 | Clicks (`on_activation`) | `UNUserNotificationCenterDelegate` | Same as macOS | `AppNotificationManager.NotificationInvoked`, and the activation arguments of a process a click started | Portal or server `ActionInvoked` | The intent the activity is started or resumed with |
 | `withdraw_all_notifications` | `removeAllDeliveredNotifications` and pending | Same as macOS | `AppNotificationManager.RemoveAllAsync` | Each id still known, withdrawn one by one | `NotificationManagerCompat.cancelAll` |
 | `open_notification_settings` | `x-apple.systempreferences:` Notifications pane, the app selected | `UIApplicationOpenNotificationSettingsURLString` | `ms-settings:notifications` | Unsupported | `ACTION_APP_NOTIFICATION_SETTINGS` |
-| Links and files | `application:openURLs:` through `open_urls` | `scene:openURLContexts:` through `open_urls` | The command line, through `single_instance` | The command line and `org.freedesktop.Application.Open`, through `single_instance` | `VIEW` intents |
+| Links and files | `application:openURLs:` and universal links through `open_urls` | `scene:openURLContexts:` and universal links through `open_urls` | The command line, through `single_instance` | The command line and `org.freedesktop.Application.Open`, through `single_instance` | `VIEW` intents |
 | `single_instance` | The system's (does nothing) | The system's (does nothing) | A named pipe for the user and session | The app id's name on the session bus | The system's (does nothing) |
 
 `app_dirs()` gives four folders named by the app id, created on first use, owner-only on Unix.
@@ -97,6 +105,7 @@ A folder that is a symbolic link or a file is an error, never followed.
 | Reveal | An absolute path that exists |
 | `keep_awake` reason | One line, at most 128 bytes |
 | `SecureStore` service | Reverse DNS, like an app id |
+| `SecureStore::for_app_variant` | 1 to 32 ASCII letters, digits and `-`, starting with a letter; the service is `<app id>.<variant>` |
 | Account | 1 to 256 bytes, no control characters |
 | Secret | At most 64 KiB; may be empty |
 | Clipboard text | Not empty, at most 16 MiB, no NUL |
@@ -111,6 +120,9 @@ A folder that is a symbolic link or a file is an error, never followed.
 | Action id | Like a notification id, and not `default` |
 | Action title and reply placeholder | Not blank (the title), at most 64 bytes, one line |
 | Reply text the app gets | At most 4096 bytes, control characters other than line breaks and tabs removed |
+| `open_url` | At most 8 KiB, parses as a URL, `http`, `https` or `mailto` (`open_url_allowing` takes the app's own list); `file`, `content`, `intent`, `android-app`, `javascript`, `data` and `vbscript` are always refused; the standard form is opened |
+| `register_url_schemes` | 1 to 16 unique schemes, as `NativeApp.toml`'s `[urls] schemes` ([app.md](app.md)) |
+| Refresh interval | 15 minutes (Android's floor) to 7 days |
 | Links the app is opened with | At most 8 KiB, parse as URLs; `javascript`, `data`, `vbscript`, `intent`, `android-app` and `content` links are dropped, `file` links arrive as paths |
 | Paths the app is opened with | Absolute, no `..`, at most 4096 bytes |
 | Activations waiting for `on_activation` | The 64 most recent |
@@ -124,6 +136,30 @@ everywhere, and the link shared is its standard form (`HTTPS://Example.COM` beco
 Shared and revealed paths are resolved (symbolic links and `..`) off the UI thread before they
 reach the OS, and the resolved path is what is shared. A file can still change between then and
 when the receiving app reads it.
+
+## Secure storage
+
+```rust
+let store = if cfg!(debug_assertions) {
+    SecureStore::for_app_variant("development")? // <app id>.development
+} else {
+    SecureStore::for_app()
+};
+match store.load("session", cx).await {
+    Ok(Some(token)) => { /* signed in */ }
+    Ok(None) => { /* never saved, or deleted */ }
+    Err(SystemError::Locked) => { /* try again once the user unlocks */ }
+    Err(error) => { /* the store failed */ }
+}
+```
+
+- A missing item loads as `None`, never an error. `Locked` means the store could not be opened
+  until the user unlocks it: the iOS and macOS Keychain before the first unlock after a restart,
+  a locked Linux keyring the user did not unlock when asked, Android before the first unlock
+  (direct boot). Nothing was read or changed, so try again later. Windows has no such state.
+- `for_app_variant` keeps a second set of secrets beside the app's own, under
+  `<app id>.<variant>`: production and development accounts, say, without one overwriting the
+  other. `SecureStore::new` takes any reverse-DNS service.
 
 ## Clipboard, drag and drop
 
@@ -197,6 +233,95 @@ let _watch = system::observe_system_state(cx, |state, cx| {
 - `expensive` is a metered, cellular or roaming connection; `constrained` is Low Data Mode or
   Windows' background data restriction.
 - The thermal state exists on macOS and iOS only.
+### The network and the app's phase
+
+```rust
+let _network = system::observe_network(cx, |network, cx| {
+    if network.reachability == Reachability::Online { /* sync what waited */ }
+});
+let _phase = system::observe_app_phase(cx, |phase, cx| match phase {
+    AppPhase::Active => { /* sync now */ }
+    AppPhase::Background => { /* save, stop timers */ }
+    _ => {}
+});
+```
+
+- `observe_network` calls back only when the network part of the state changes.
+- `AppPhase` is `Active` (in front and taking input), `Inactive` (visible, not taking input: a
+  system sheet on a phone, another app's window in front on a desktop) or `Background` (not
+  visible; a phone may end the process). `app_phase(cx)` answers the last one seen;
+  `Capability::Lifecycle` says whether the platform reports it.
+- Windows and Linux have no app phase of their own: it comes from the app's windows. Active
+  when one has focus, inactive when one can be seen, background when every window is
+  minimized, hidden or closed (or covered, where the system says so). A desktop app keeps
+  running in the background, so it is a hint, not a warning.
+
+## Background refresh
+
+```rust
+fn main() {
+    system::configure(pelage::app_info!()).expect("a valid app id");
+    // Before GPUI: iOS takes the handler only while the app launches.
+    system::register_background_refresh(|run| {
+        std::thread::spawn(move || {
+            let synced = sync_quickly(|| run.is_expired());
+            run.finish(synced);
+        });
+    })
+    .ok();
+    // ...
+}
+// At launch, each time:
+system::schedule_background_refresh(RefreshSchedule::every(Duration::from_secs(3600)))?;
+```
+
+The system decides when a refresh runs: no sooner than the interval after the last, later or
+not at all when the device is busy, low on battery or the app is rarely used. The handler gets a
+`BackgroundRun` on the main thread, with or without a window or GPUI. Do the work elsewhere and
+call `finish`; dropping the run reports failure. `is_expired` turns true when the system takes
+the time back: stop soon. `RefreshSchedule::needs_network(true)` (the default) holds the run
+until a network is connected on Android; elsewhere check `system_state` yourself.
+
+- iOS: a `BGAppRefreshTask` under `<app id>.refresh`, about 30 seconds a run. Declare
+  `[background] refresh = true` in `NativeApp.toml`, which lists the identifier in
+  `BGTaskSchedulerPermittedIdentifiers` and adds the `fetch` background mode ([app.md](app.md)).
+  The interval is kept in the app's user defaults, so each run asks for the next even when the
+  app was launched only for it. Background App Refresh off in Settings answers `Unavailable`.
+- macOS: `NSBackgroundActivityScheduler`, which picks a moment when the Mac is idle, on power
+  where it can, while the app runs. Schedule at every launch. Each run finishes the activity;
+  it is never deferred.
+- Android: WorkManager periodic work named `<app id>.refresh`, kept across launches and
+  reboots. A run reaches the handler while the app's process runs Pelage. When Android starts
+  the process only for the work, the library is not loaded, so the run is reported done with
+  nothing done and the next comes at the next interval. A run Android stops early is expired.
+- Windows and Linux: `Unsupported`. A desktop app keeps running while it is open (a tray item
+  can keep it open with no window), so it refreshes on its own timer, with `observe_app_phase`
+  and `observe_network` to decide when.
+
+## Links
+
+`open_url(url, cx)` opens a link in the app the user chose for it, the browser for web links,
+without a window: `dialogs::open_url` is the same with a window to present over. It answers
+once the system took the link.
+
+An app's own scheme (`bureau://`) and https links (universal links, App Links) reach it through
+`on_activation` as `Activation::OpenUrls`, at a cold launch and while it runs:
+
+- Declare them in `NativeApp.toml`: `[urls] schemes = ["bureau"]` and, for https,
+  `links = ["https://example.com/open/"]` ([app.md](app.md)). `pelage-app` writes
+  `CFBundleURLTypes`, the associated domains entitlement (`applinks:`), the MSIX protocol, the
+  desktop entry's `MimeType` and Android intent filters (`autoVerify` for https).
+- The site vouches for the app: `/.well-known/apple-app-site-association` with the app's team
+  and bundle id, and `/.well-known/assetlinks.json` with its package name and signing
+  certificate's SHA-256. Neither is generated: they name signing details only the developer has.
+- At launch, call `register_url_schemes(&["bureau"], cx)`. It does nothing where a package
+  declared the schemes, and registers them for an unpackaged build on Windows (the registry)
+  and Linux (a hidden desktop entry), so `cargo run` builds open links too.
+- Call `single_instance()` in `main` on Windows and Linux, so a link opened while the app runs
+  reaches the running instance (a named pipe, or `org.freedesktop.Application` on D-Bus) and
+  the second process exits. macOS, iOS and Android always deliver to the running app.
+- A link's text came from another app: parse it, and check its scheme and host before acting.
+
 ## Activation
 
 `on_activation` calls its handler on the UI thread for each thing outside the app that asks it
@@ -278,7 +403,11 @@ the two states `notify` can post in.
   as categories named after their set (`ng.` and a hash); registering replaces categories the
   app set itself.
 - Links and files the app is opened with reach `on_activation` only through `open_urls`, passed
-  to `Application::on_open_urls` before `run`.
+  to `Application::on_open_urls` before `run`. Universal links arrive the same way, from
+  `application:continueUserActivity:restorationHandler:`. Associated domains on macOS need a
+  provisioning profile that allows them, so a Developer ID build must be signed with one.
+- A locked keychain answers `Locked` (`errSecInteractionNotAllowed`), as on iOS before the first
+  unlock.
 - Without `configure`, `app_info()` reads the bundle's `Info.plist`. The name is
   `CFBundleDisplayName`, else `CFBundleName`, else `CFBundleExecutable`, else the id's last part.
   The version is `CFBundleShortVersionString`, else `CFBundleVersion`, else `0.0.0`. The build
@@ -293,7 +422,12 @@ the two states `notify` can post in.
   works.
 - One share sheet at a time; a second `share` while one is up answers `Unavailable`.
 - Clicks, actions and replies come through the notification center's delegate, as on macOS.
-  Links reach `on_activation` through `open_urls`.
+  Links reach `on_activation` through `open_urls`, universal links too (`scene:continueUserActivity:`
+  and the activities a cold launch connects with).
+- `SecureStore` answers `Locked` while the device has not been unlocked since it started; the
+  items are readable after first unlock.
+- The app's phase follows the scene; with no scene yet (a launch for a background refresh) the
+  app is in the background.
 - No file manager to reveal in and no login items; `request_attention` does nothing.
 - Without `configure`, `app_info()` reads the bundle as on macOS.
 - `read_clipboard` shows iOS's paste prompt unless the user pasted; call it only for a paste.
@@ -326,6 +460,12 @@ the two states `notify` can post in.
   MSIX (`pelage-app` declares one, [app.md](app.md)). One the user turned off in Task
   Manager reads `RequiresApproval`: only the user can turn it back on. Under MSIX, a policy that
   holds the task in the other state answers `Denied`.
+- Credential Manager has no lock of its own: it opens with the user's session. A missing logon
+  session answers `Unavailable`, never `Locked`.
+- `register_url_schemes` writes `HKEY_CURRENT_USER\Software\Classes\<scheme>` (`URL Protocol`, an
+  icon, and `shell\open\command` starting the executable with the link) for an unpackaged app;
+  under MSIX the package's `windows.protocol` extension does it. `open_url` calls
+  `ShellExecuteW` off the UI thread.
 - Credential Manager holds at most 2,560 bytes per credential, so a larger secret is split
   across numbered credentials under a random generation, with the secret's SHA-256 in the
   first. Calls for one account run one at a time across the app's processes in a session. A
@@ -379,11 +519,18 @@ the two states `notify` can post in.
   the app's config folder.
 - `SecureStore` talks to the Secret Service (GNOME Keyring, KWallet, KeePassXC) over an
   encrypted session. A service that offers only plain sessions is refused, as it would send
-  secrets over the bus in the clear. A locked keyring asks the user to unlock it. In a sandbox
+  secrets over the bus in the clear. A locked keyring asks the user to unlock it; if they
+  dismiss the prompt, or the keyring stays locked, the call answers `Locked`. In a sandbox
   with the Secret portal, items go to the app's own keyring file, encrypted with a key from the
   portal. The session uses `dh-ietf1024-sha256-aes128-cbc-pkcs7`, whose 1024-bit
   Diffie-Hellman group the Secret Service specification fixes. Calls run one at a time and
   share one session, opened again after a call fails.
+- `open_url` asks the OpenURI portal; outside a sandbox, without a portal, it runs `xdg-open`,
+  which answers `Ok` if it is still running after 5 s. `register_url_schemes` writes
+  `$XDG_DATA_HOME/applications/<id>.desktop` (hidden, `Exec=<executable> %u`, or the AppImage)
+  and puts it first for each `x-scheme-handler/<scheme>` under `[Added Associations]` in
+  `$XDG_CONFIG_HOME/mimeapps.list`, keeping every other line. It does nothing in a sandbox or
+  when `<id>.desktop` is already installed in `$XDG_DATA_DIRS`.
 - Each D-Bus call times out after 5 s, and a request that can show a prompt after 2 minutes, so
   every task ends.
 
@@ -407,18 +554,25 @@ the two states `notify` can post in.
   delete its own file once shared. Copies stay an hour, for apps that read them late (a mail
   draft), and are removed by a later share or the next launch.
 - `SecureStore` encrypts with AES-256-GCM under one Android Keystore key, into files in
-  `no_backup/`, so secrets are never backed up. A secret whose key is gone or permanently
+  `no_backup/`, so secrets are never backed up. From boot until the user first unlocks (direct
+  boot), it answers `Locked`. A secret whose key is gone or permanently
   invalidated, or whose file no longer decrypts, is deleted and loads as `None`. Any other
   Keystore failure answers `Unavailable` and deletes nothing.
 - Clipboard text goes through `AppServices`, as GPUI's own write cannot mark it sensitive.
-  The system state, images and files on the clipboard, and change counts are not wired yet.
+  Images and files on the clipboard, and change counts are not wired yet.
+- The system state is the network alone: `ConnectivityManager`'s default network (online once
+  Android validated it, limited before, offline when it is lost), metered or roaming as
+  expensive, Data Saver as constrained. The library declares `ACCESS_NETWORK_STATE`, which
+  Android grants at install. Power and thermal state are not reported.
 - A tap on a notification or a button opens the app's launcher activity with the notification's
   tag, the action, and a key made for this install and kept outside backups. The activity is
   exported, so an intent without that key is ignored. The tap's `PendingIntent` is immutable,
   except a reply's, which the system must fill in; its component is explicit, so it cannot be
   sent elsewhere. A reply removes its notification, as Android expects.
 - Links come from the `VIEW` intents the activity is started or resumed with; `content`, `file`,
-  `intent` and similar links are dropped. Declare `android:launchMode="singleTask"`, as
+  `intent` and similar links are dropped. App Links (`autoVerify` intent filters for https)
+  open the app only once Android verified the site's `assetlinks.json`; before that they open
+  in the browser. Declare `android:launchMode="singleTask"`, as
   `android/sample` does ([android.md](android.md)), so a link reaches the running activity.
 - `withdraw_all_notifications` removes the app's notifications and their thread summaries.
 - No badge (launchers draw one from notifications), no file manager to reveal in and no login
@@ -428,6 +582,8 @@ More on Android in [android.md](android.md#system-services).
 
 ## Not covered
 
+- No background refresh on Windows and Linux, and none on Android while the process runs
+  without Pelage loaded.
 - No quick actions (dock menu, jump list, home screen shortcuts) yet, and no text dragged into
   or out of a view: GPUI carries only files.
 - Linux has no reply field and no settings page, and a click after the app quit starts it only

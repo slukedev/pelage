@@ -302,6 +302,48 @@ fn duplicate_schemes_are_rejected() {
 }
 
 #[test]
+fn app_links_parse_into_host_and_path() {
+    let text = format!(
+        "{MINIMAL}\n[urls]\nlinks = [\"https://example.com/open/\", \"https://www.example.com\"]\n"
+    );
+    let links = parse(&text).unwrap().app_links;
+    assert_eq!(
+        links
+            .iter()
+            .map(|link| (link.host.as_str(), link.path.as_str()))
+            .collect::<Vec<_>>(),
+        [("example.com", "/open/"), ("www.example.com", "/")]
+    );
+}
+
+#[test]
+fn app_links_are_validated_and_unique() {
+    for bad in [
+        "http://example.com/",
+        "https://Example.com/",
+        "https://example.com:8443/",
+        "https://localhost/",
+        "https://example.com/open",
+        "https://example.com/open/?q=1",
+        "https://example.com/../",
+    ] {
+        let text = format!("{MINIMAL}\n[urls]\nlinks = [{bad:?}]\n");
+        assert!(error(&text).starts_with("[urls] links"), "{bad}");
+    }
+    let twice = format!(
+        "{MINIMAL}\n[urls]\nlinks = [\"https://example.com/a/\", \"https://example.com/a/\"]\n"
+    );
+    assert!(error(&twice).contains("twice"));
+}
+
+#[test]
+fn background_refresh_is_off_unless_asked() {
+    assert!(!parse(MINIMAL).unwrap().background.refresh);
+    let text = format!("{MINIMAL}\n[background]\nrefresh = true\n");
+    assert!(parse(&text).unwrap().background.refresh);
+}
+
+#[test]
 fn documents_are_parsed_with_slugs_and_default_role() {
     let text = format!(
         "{MINIMAL}\n[[documents]]\nname = \"Notes Document\"\nextensions = [\"notes\"]\nmime = \"application/x-notes\"\n"

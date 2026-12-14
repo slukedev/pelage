@@ -233,6 +233,17 @@ pub(crate) fn manifest_fragment(manifest: &Manifest) -> String {
             xml(scheme)
         ));
     }
+    for link in &manifest.app_links {
+        let path = if link.path == "/" {
+            String::new()
+        } else {
+            format!(" android:pathPrefix=\"{}\"", xml(&link.path))
+        };
+        filters.push_str(&format!(
+            "            <intent-filter android:autoVerify=\"true\">\n                <action android:name=\"android.intent.action.VIEW\" />\n                <category android:name=\"android.intent.category.DEFAULT\" />\n                <category android:name=\"android.intent.category.BROWSABLE\" />\n                <data android:scheme=\"https\" android:host=\"{}\"{path} />\n            </intent-filter>\n",
+            xml(&link.host)
+        ));
+    }
     for document in &manifest.documents {
         filters.push_str(&format!(
             "            <intent-filter>\n                <action android:name=\"android.intent.action.VIEW\" />\n                <category android:name=\"android.intent.category.DEFAULT\" />\n                <data android:scheme=\"content\" android:mimeType=\"{}\" />\n            </intent-filter>\n",

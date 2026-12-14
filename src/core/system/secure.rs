@@ -68,6 +68,27 @@ pub fn validate_service(service: &str) -> Result<(), SystemError> {
     })
 }
 
+/// The longest variant name [`variant_service`] takes, in bytes.
+pub const VARIANT_MAX_BYTES: usize = 32;
+
+/// `<service>.<variant>`: a store beside `service` whose items no other store sees. `variant` is
+/// 1 to 32 ASCII letters, digits and `-`, starting with a letter.
+pub fn variant_service(service: &str, variant: &str) -> Result<String, SystemError> {
+    let valid = variant.len() <= VARIANT_MAX_BYTES
+        && variant.starts_with(|c: char| c.is_ascii_alphabetic())
+        && variant
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    if !valid {
+        return Err(SystemError::InvalidInput(
+            "the variant must be 1 to 32 ASCII letters, digits and '-', starting with a letter",
+        ));
+    }
+    let combined = format!("{service}.{variant}");
+    validate_service(&combined)?;
+    Ok(combined)
+}
+
 /// An account name: 1 to 256 bytes, not blank, no control characters.
 pub fn validate_account(account: &str) -> Result<(), SystemError> {
     if account.trim().is_empty() {
@@ -99,6 +120,32 @@ pub fn validate_secret(secret: &Secret) -> Result<(), SystemError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_variant_is_a_store_beside_the_service() {
+        assert_eq!(
+            variant_service("com.example.notes", "development"),
+            Ok("com.example.notes.development".to_owned())
+        );
+        assert_eq!(
+            variant_service("com.example.notes", "staging-2"),
+            Ok("com.example.notes.staging-2".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_variant_name_follows_its_rules() {
+        for variant in ["", "2dev", "dev.x", "dev_x", "dév", &"a".repeat(33)] {
+            assert!(
+                matches!(
+                    variant_service("com.example.notes", variant),
+                    Err(SystemError::InvalidInput(_))
+                ),
+                "{variant:?}"
+            );
+        }
+        assert!(variant_service("com.example.notes", &"a".repeat(32)).is_ok());
+    }
 
     #[test]
     fn debug_shows_only_the_length() {

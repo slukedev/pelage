@@ -10,6 +10,7 @@
 
 mod integration;
 mod keychain;
+mod lifecycle;
 mod login;
 mod notifications;
 pub(crate) mod rules;
@@ -30,10 +31,10 @@ use objc2_io_kit::{
 };
 
 use crate::core::system::{
-    AppDirs, AppInfo, Attention, Capability, SystemError, SystemInfo, apple_dirs,
+    AppDirs, AppInfo, Attention, Capability, RefreshSchedule, SystemError, SystemInfo, apple_dirs,
 };
 use crate::platform::apple::app_services::rules::{BundleFields, bundle_app_info, os_version};
-use crate::system::AwakeToken;
+use crate::system::{AwakeToken, PhaseUpdates, StateWatch};
 
 pub(crate) use integration::{
     clipboard_change_count, set_taskbar_progress, show_tray, watch_system_state, write_clipboard,
@@ -70,7 +71,9 @@ pub(crate) fn supports(capability: Capability) -> bool {
         | Capability::Thermal
         | Capability::NotificationActions
         | Capability::NotificationReplies
-        | Capability::NotificationSettings => true,
+        | Capability::NotificationSettings
+        | Capability::Lifecycle
+        | Capability::BackgroundRefresh => true,
     }
 }
 
@@ -204,4 +207,38 @@ pub(crate) fn request_attention(attention: Attention, _: &Window, _: &App) {
     app.requestUserAttention(NSRequestUserAttentionType(rules::attention_request(
         attention,
     )));
+}
+
+pub(crate) fn watch_app_phase(
+    updates: PhaseUpdates,
+    _: &mut App,
+) -> Result<StateWatch, SystemError> {
+    lifecycle::watch_app_phase(updates)
+}
+
+/// `url` is checked; `NSWorkspace` opens it in the app the user chose for its scheme.
+pub(crate) fn open_url(url: String, cx: &App) -> Task<Result<(), SystemError>> {
+    lifecycle::open_url(url, cx)
+}
+
+/// The app bundle's `CFBundleURLTypes`, which `pelage-app` writes, claim the schemes when the
+/// app is installed; LaunchServices reads them, so there is nothing to register at run time.
+pub(crate) fn register_url_schemes(_: Vec<String>, _: &App) -> Task<Result<(), SystemError>> {
+    Task::ready(Ok(()))
+}
+
+/// The scheduler is made when the refresh is scheduled; nothing to register before then.
+pub(crate) fn register_background_refresh(_: &str) -> Result<(), SystemError> {
+    Ok(())
+}
+
+pub(crate) fn schedule_background_refresh(
+    app_id: &str,
+    schedule: RefreshSchedule,
+) -> Result<(), SystemError> {
+    lifecycle::schedule_background_refresh(app_id, schedule)
+}
+
+pub(crate) fn cancel_background_refresh(_: &str) -> Result<(), SystemError> {
+    lifecycle::cancel_background_refresh()
 }
