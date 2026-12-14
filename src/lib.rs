@@ -127,6 +127,8 @@ pub use platform::android::menus::{
     prepend_menu, replace_about_row, replace_edit_rows, set_menu,
 };
 #[cfg(target_os = "android")]
+pub use platform::android::navigation::NativeNavigation;
+#[cfg(target_os = "android")]
 pub use platform::android::root::{
     NativeCached, NativeOpacity, NativeRoot, native_cached, native_opacity, native_root,
     window_options,
@@ -156,7 +158,7 @@ pub use platform::ios::system::tokens;
 pub use platform::ios::tabs::NativeNavigation;
 #[cfg(target_os = "ios")]
 pub use platform::ios::uikit::{fitting_size, fitting_size_keyed, focus_gpui};
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub use platform::pages::NativeNavigation;
 
 #[cfg(target_os = "linux")]

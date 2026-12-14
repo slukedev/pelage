@@ -195,6 +195,13 @@ internal object Haptics {
         )
     }
 
+    /** A swipe crossing the point where letting go acts. */
+    fun threshold(view: View) {
+        view.performHapticFeedback(
+            if (modern) HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE else HapticFeedbackConstants.CONTEXT_CLICK,
+        )
+    }
+
     fun press(view: View) {
         view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
     }

@@ -109,7 +109,7 @@ mod tests;
 
 /// 2 added the text view, tabs and link kinds and the `Lines` prop; 3 the banner, status page
 /// and split button kinds and the `ActionTitle`, `Severity` and `Compact` props.
-pub(crate) const PROTOCOL_VERSION: u16 = 3;
+pub(crate) const PROTOCOL_VERSION: u16 = 4;
 pub(crate) const BATCH_MAGIC: u32 = u32::from_le_bytes(*b"NGB1");
 pub(crate) const EVENT_MAGIC: u32 = u32::from_le_bytes(*b"NGE1");
 pub(crate) const BATCH_HEADER_LEN: usize = 24;
@@ -249,6 +249,14 @@ wire_enum! {
         A11yMirror = 42,
         /// File pickers and the colour sheet the app asked for; Kotlin opens each request once.
         Dialogs = 43,
+        /// The window's sections as a navigation bar under 600 dp and a navigation rail from there.
+        TabBar = 44,
+        /// The page's top app bar actions, floating action button or FAB menu, floating toolbar
+        /// and search; Kotlin draws each in its place around the page.
+        PageChrome = 45,
+        /// A modal bottom sheet's scrim, with a hole where GPUI draws the sheet, and its back
+        /// gesture.
+        Sheet = 46,
     }
 }
 
@@ -355,6 +363,24 @@ wire_enum! {
         OpenSerial = 90,
         /// Where a menu opens, x (start) and y (end) in dp from the node's origin.
         Anchor = 91,
+        /// Top app bar actions, five fields each: id, title, symbol, enabled and overflow (`1` or
+        /// `0`).
+        Actions = 92,
+        /// Floating toolbar actions, as [`Prop::Actions`].
+        Toolbar = 93,
+        /// Search results, five fields each: id, title, detail, symbol, group.
+        Results = 94,
+        /// Recent searches, shown while the query is empty.
+        Suggestions = 95,
+        /// The floating action button shows; it hides while content scrolls down.
+        Shown = 96,
+        /// A sheet's start and end edges in dp, where the scrim leaves its hole.
+        Cutout = 97,
+        /// A sheet's top edge in dp.
+        CutoutTop = 98,
+        /// A form row's swipe actions, four fields each: side (`leading` or `trailing`), title,
+        /// symbol, and tone (`destructive`, an ARGB colour in decimal, or empty).
+        Swipes = 99,
     }
 }
 
@@ -365,19 +391,20 @@ impl Prop {
             Enabled | FillWidth | On | IsDefault | AllowsMixed | SnapToTicks | Vertical | Wraps
             | Autorepeat | Indeterminate | Editable | IsError | Borderless | PullDown
             | OpensOnClick | SupportsAlpha | Emphasized | Tabular | Truncates | Untinted
-            | Destructive | Expanded | Activatable | Leaving | Compact => PropType::Bool,
+            | Destructive | Expanded | Activatable | Leaving | Compact | Shown => PropType::Bool,
             ControlSize | FontWeight | ButtonKind | Checked | SelectedIndex | TrackingMode
             | Ticks | LevelStyle | MenuOrigin | Style | DateElements | Align | RowStyle
             | CancelIndex | Lines | Severity => PropType::I32,
             TextGeneration | ImageHandle | OpenSerial => PropType::I64,
             FontSize | Width | Square | CornerRadius => PropType::F32,
-            Value | Increment | WarningValue | CriticalValue => PropType::F64,
+            Value | Increment | WarningValue | CriticalValue | CutoutTop => PropType::F64,
             AccessibilityLabel | Title | Symbol | TrailingSymbol | Text | Placeholder
             | Subtitle | Description | ActionTitle => PropType::Str,
-            Items | Symbols | Commands | Titles | ButtonRoles => PropType::StrList,
+            Items | Symbols | Commands | Titles | ButtonRoles | Actions | Toolbar | Results
+            | Suggestions | Swipes => PropType::StrList,
             Color | Tint => PropType::Argb,
             Menu => PropType::Menu,
-            Range | Anchor => PropType::F64Range,
+            Range | Anchor | Cutout => PropType::F64Range,
             Selection => PropType::I32Range,
             SegmentsEnabled | SegmentsSelected => PropType::BoolList,
         }

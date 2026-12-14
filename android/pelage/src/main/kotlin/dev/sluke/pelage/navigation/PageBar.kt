@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import dev.sluke.pelage.bridge.Prop
+import dev.sluke.pelage.chrome.PageActions
 import dev.sluke.pelage.controls.Symbols
 import dev.sluke.pelage.host.ControlHost
 
@@ -79,6 +80,7 @@ internal fun NavigationPageBar(host: ControlHost) {
                 }
             }
         },
+        actions = { PageActions(host, wide = ui.wide) },
         windowInsets = WindowInsets.statusBars,
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = Color.Transparent,

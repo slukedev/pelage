@@ -2,15 +2,18 @@
 //! iOS realizes it as a `UITabBarController` whose tabs each hold a `UINavigationController`,
 //! with GPUI drawing every page under its bar. Elsewhere the tabs become the window's sidebar and
 //! the selected tab's top page is drawn alone (see [`NativeNavigation`](crate::NativeNavigation)).
+//! Android realizes it with Material 3 Expressive: a navigation bar or rail for the tabs, and
+//! each page's bar as its top app bar, floating action button and floating toolbar.
 
-// Bars, the accessory and detents are read only by the iOS realizer.
-#![cfg_attr(not(target_os = "ios"), allow(dead_code))]
+// Bars and the accessory are read only by the iOS and Android realizers.
+#![cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
 
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use gpui::{AnyElement, App, IntoElement, SharedString, Window};
 
+use crate::controls::page_search::PageSearch;
 use crate::core::menu::MenuEntry;
 
 pub(crate) type Action = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -209,6 +212,7 @@ pub struct PageRef {
 
 /// A page and its navigation bar. On iOS the bar is the page's `UINavigationItem`: the title,
 /// large or inline, buttons at either end and the primary action, prominent at the trailing end.
+/// On Android it is the page's top app bar, floating action button and floating toolbar.
 /// Elsewhere only `child` is drawn: put the actions in the platform's own place (macOS's toolbar).
 pub fn native_page(child: impl IntoElement) -> NativePage {
     NativePage {
@@ -229,6 +233,8 @@ pub(crate) struct PageBar {
     pub(crate) leading: Vec<BarItem>,
     pub(crate) trailing: Vec<BarItem>,
     pub(crate) primary: Option<BarItem>,
+    pub(crate) toolbar: Vec<BarItem>,
+    pub(crate) search: Option<PageSearch>,
 }
 
 impl PageBar {
@@ -267,16 +273,34 @@ impl NativePage {
         self
     }
 
-    /// iOS only: items at the bar's trailing end, in reading order.
+    /// Items at the bar's trailing end, in reading order. On Android each button is a top app
+    /// bar action, those that don't fit and every menu's rows going under More options. Ignored
+    /// on other platforms.
     pub fn trailing(mut self, item: BarItem) -> Self {
         self.bar.trailing.push(item);
         self
     }
 
-    /// iOS only: the page's one main action, outermost at the trailing end in the tinted
-    /// prominent glass style. A group's items all take that style.
+    /// The page's one main action: on iOS outermost at the trailing end in the tinted prominent
+    /// glass style, a group's items all taking that style; on Android the floating action
+    /// button, a menu opening as the FAB menu and a group showing its first item. Ignored on
+    /// other platforms.
     pub fn primary(mut self, item: BarItem) -> Self {
         self.bar.primary = Some(item);
+        self
+    }
+
+    /// Android only: an item in the page's floating toolbar, which holds the primary action
+    /// as its floating action button when both are given.
+    pub fn toolbar(mut self, item: BarItem) -> Self {
+        self.bar.toolbar.push(item);
+        self
+    }
+
+    /// Android only: the page's search, a search bar in the top app bar that expands into a
+    /// search view. iOS searches in the search tab.
+    pub fn search(mut self, search: PageSearch) -> Self {
+        self.bar.search = Some(search);
         self
     }
 }
