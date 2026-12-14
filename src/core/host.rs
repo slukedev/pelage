@@ -109,6 +109,7 @@ struct HostState<S: Surface> {
     kept: HashMap<EntityId, (Vec<u64>, u64)>,
     generation: u64,
     alpha: f32,
+    occluder: Option<Bounds<Pixels>>,
 }
 
 impl<S: Surface> HostState<S> {
@@ -215,6 +216,7 @@ impl<S: Surface> Host<S> {
             kept: HashMap::new(),
             generation: 1,
             alpha: 1.,
+            occluder: None,
         })))
     }
 
@@ -254,7 +256,10 @@ impl<S: Surface> Host<S> {
         let state = &mut *self.0.borrow_mut();
         let clip_frame = bounds.intersect(&mask);
         let view_frame = bounds - clip_frame.origin;
-        let hidden = clip_frame.is_empty();
+        let hidden = clip_frame.is_empty()
+            || state
+                .occluder
+                .is_some_and(|occluder| occluder.intersects(&clip_frame));
 
         let rebuild = state.slots.get(&key).is_some_and(|slot| {
             slot.layer != layer
@@ -398,13 +403,23 @@ impl<S: Surface> Host<S> {
         self.0.borrow_mut().alpha = alpha;
     }
 
+    /// Views claimed while set are hidden where they meet it: what a sheet drawn over them
+    /// would otherwise sit under.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub(crate) fn set_occluder(&self, occluder: Option<Bounds<Pixels>>) {
+        self.0.borrow_mut().occluder = occluder;
+    }
+
     /// A cached view that placed nothing replayed its last paint: its views stay placed.
     pub(crate) fn keep(&self, owner: EntityId, from: usize, fresh: bool) {
         let HostState {
+            surface,
             slots,
             order,
             kept,
             generation,
+            alpha,
+            occluder,
             ..
         } = &mut *self.0.borrow_mut();
         if fresh || order.len() > from {
@@ -419,6 +434,17 @@ impl<S: Surface> Host<S> {
             if let Some(slot) = slots.get_mut(key) {
                 slot.generation = *generation;
                 order.push(*key);
+                // A sheet opened or closed over a replayed view still covers or dims it.
+                let hidden = slot.clip_frame.is_empty()
+                    || occluder.is_some_and(|occluder| occluder.intersects(&slot.clip_frame));
+                if slot.hidden != hidden {
+                    surface.set_hidden(&slot.clip, hidden);
+                    slot.hidden = hidden;
+                }
+                if slot.alpha != *alpha {
+                    surface.set_alpha(&slot.clip, *alpha);
+                    slot.alpha = *alpha;
+                }
             }
         }
     }

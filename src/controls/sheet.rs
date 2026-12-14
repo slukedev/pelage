@@ -1,13 +1,20 @@
-//! A sheet: a GPUI view presented over the window that asks for it, as iOS's page sheet with
-//! detents, macOS's window sheet and Android's modal bottom sheet. The task resolves when the
-//! sheet is gone, however it went.
+//! A sheet: a GPUI view presented over the window that asks for it, with the platform's own
+//! chrome around it: iOS's page sheet with detents and a navigation bar, a window sheet on
+//! macOS, an `AdwDialog` on Linux, a `ContentDialog` on Windows, and Material 3's modal bottom
+//! sheet or full-screen dialog on Android. The task resolves when the sheet is gone, however it
+//! went.
 
 // Detents and the grabber are read only by the iOS and Android realizers.
 #![cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
 
-use gpui::{App, Context, Pixels, Render, Size, Task, Window, px, size};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
-/// A height a sheet rests at; on iOS the person drags between them.
+use gpui::{
+    AnyWindowHandle, App, AppContext, Context, Entity, Pixels, Render, SharedString, Task, Window,
+};
+
+/// A height a sheet rests at; on iOS and Android the person drags between them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Detent {
     /// About half the screen.
@@ -16,33 +23,78 @@ pub enum Detent {
     Large,
     /// This tall, for content that knows its height.
     Height(Pixels),
+    /// As tall as the content and its chrome, following it as it grows and shrinks.
+    Fit,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// How the sheet presents on a phone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SheetStyle {
+    /// A sheet that rests at its detents over the page.
+    Sheet,
+    /// A long task: iOS's page sheet at its full height, Android's full-screen dialog.
+    Dialog,
+}
+
+type Dismissed = Rc<RefCell<Option<Box<dyn FnOnce(&mut App)>>>>;
+
+#[derive(Clone)]
 pub struct Sheet {
+    pub(crate) style: SheetStyle,
     pub(crate) detents: Vec<Detent>,
     pub(crate) grabber: Option<bool>,
     pub(crate) dismissible: bool,
-    pub(crate) size: Size<Pixels>,
+    pub(crate) width: Pixels,
+    pub(crate) height: Option<Pixels>,
+    pub(crate) title: Option<SharedString>,
+    pub(crate) cancel: Option<SharedString>,
+    pub(crate) primary: Option<SharedString>,
+    pub(crate) primary_enabled: bool,
+    pub(crate) on_dismiss: Option<Dismissed>,
 }
 
-/// A sheet at the large detent, dismissible by a swipe down or Escape.
-///
-/// On Android it is Material 3's modal bottom sheet drawn in the window, at most 640 dp wide with
-/// 28 dp top corners over a 32% scrim, opening at the first detent. Its handle drags it between
-/// detents, and a drag down past the lowest, a tap on the scrim and Back, with its predictive
-/// preview, dismiss it.
+impl std::fmt::Debug for Sheet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sheet")
+            .field("style", &self.style)
+            .field("detents", &self.detents)
+            .field("title", &self.title)
+            .field("cancel", &self.cancel)
+            .field("primary", &self.primary)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A sheet at the large detent, dismissible by a swipe down, a tap outside, Back or Escape.
 pub fn sheet() -> Sheet {
     Sheet {
+        style: SheetStyle::Sheet,
         detents: vec![Detent::Large],
         grabber: None,
         dismissible: true,
-        size: size(px(480.), px(400.)),
+        width: gpui::px(480.),
+        height: None,
+        title: None,
+        cancel: None,
+        primary: None,
+        primary_enabled: true,
+        on_dismiss: None,
+    }
+}
+
+/// A sheet for a long task, such as a form of many sections: iOS's page sheet at its full height
+/// and Android's full-screen dialog, which slides up over the whole window with its close button,
+/// title and action in a top app bar. On macOS, Windows and Linux it is the same as [`sheet`].
+pub fn dialog() -> Sheet {
+    Sheet {
+        style: SheetStyle::Dialog,
+        ..sheet()
     }
 }
 
 impl Sheet {
     /// iOS and Android only: the heights it rests at, smallest first; it opens at the first.
+    /// A [`dialog`] is always full height.
     pub fn detents(mut self, detents: impl IntoIterator<Item = Detent>) -> Self {
         let detents: Vec<Detent> = detents.into_iter().collect();
         if !detents.is_empty() {
@@ -58,108 +110,446 @@ impl Sheet {
         self
     }
 
-    /// Whether a swipe down closes it. Off for a sheet with edits, whose Cancel asks first.
+    /// Whether a swipe down, a tap outside or Back may close it. Cancel and Escape always may.
+    /// For a sheet that asks before losing edits, use [`SheetHandle::set_has_edits`] instead.
     pub fn dismissible(mut self, dismissible: bool) -> Self {
         self.dismissible = dismissible;
         self
     }
 
-    /// macOS only: the sheet's content size.
-    pub fn size(mut self, size: Size<Pixels>) -> Self {
-        self.size = size;
+    /// The navigation bar's title on iOS; on macOS it is drawn at the top of the content on its
+    /// margin, as a macOS 27 sheet names itself. The header bar's on Linux, the dialog's on
+    /// Windows and, on Android, a headline over the content or the full-screen dialog's bar.
+    pub fn title(mut self, title: impl Into<SharedString>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    /// A button that closes the sheet without saving, labelled `label`: iOS's close button (the
+    /// label is what VoiceOver reads), a push button on macOS and Windows, the header bar's start
+    /// on Linux and Android's close button. Escape presses it everywhere.
+    pub fn cancel(mut self, label: impl Into<SharedString>) -> Self {
+        self.cancel = Some(label.into());
+        self
+    }
+
+    /// The action the sheet is for, such as Add or Save, run by [`SheetHandle::on_primary`]:
+    /// iOS's confirm button (the label is what VoiceOver reads), the default push button on
+    /// macOS, the accent button on Windows, the suggested action on Linux and the action at the
+    /// end of Android's bar. Return presses it on the desktop while it is enabled.
+    pub fn primary(mut self, label: impl Into<SharedString>) -> Self {
+        self.primary = Some(label.into());
+        self
+    }
+
+    /// Whether the primary button starts enabled; [`SheetHandle::set_primary_enabled`] changes it.
+    pub fn primary_enabled(mut self, enabled: bool) -> Self {
+        self.primary_enabled = enabled;
+        self
+    }
+
+    /// The content's width on macOS, Windows and Linux's floating dialog, 480 px unless set. Its
+    /// height follows the content up to what the window can show, and the content scrolls past
+    /// that.
+    pub fn width(mut self, width: Pixels) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// A fixed height for the content on macOS, Windows and Linux, for content that fills what it
+    /// is given, such as a list, rather than having a height of its own.
+    pub fn height(mut self, height: Pixels) -> Self {
+        self.height = Some(height);
+        self
+    }
+
+    /// Runs once the sheet is gone, however it went, as the task [`present_sheet`] returns
+    /// resolves.
+    pub fn on_dismiss(mut self, run: impl FnOnce(&mut App) + 'static) -> Self {
+        self.on_dismiss = Some(Rc::new(RefCell::new(Some(Box::new(run)))));
         self
     }
 
     pub(crate) fn shows_grabber(&self) -> bool {
         self.grabber.unwrap_or(self.detents.len() > 1)
     }
+
+    /// Whether the platform draws a bar or header around the content.
+    pub(crate) fn has_chrome(&self) -> bool {
+        self.title.is_some() || self.cancel.is_some() || self.primary.is_some()
+    }
+
+    pub(crate) fn fire_dismissed(&self, cx: &mut App) {
+        let run = self
+            .on_dismiss
+            .as_ref()
+            .and_then(|run| run.borrow_mut().take());
+        if let Some(run) = run {
+            run(cx);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SheetError {
-    /// Windows and Linux have no sheets: show the content in the window instead.
-    Unsupported,
     /// The sheet's window could not be opened.
     Failed,
 }
 
-/// Presents `build`'s view as a sheet over `window`. The task resolves once the sheet is gone:
-/// closed by [`dismiss_sheet`], a swipe down or Escape. On iOS the sheet is the presented page
-/// sheet; on macOS it is a window sheet on the main window; on Android it is drawn over the
-/// window's page, which Back, the scrim and the handle also close.
+pub(crate) type Callback = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// What the chrome shows, as the content last set it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Chrome {
+    pub(crate) title: Option<SharedString>,
+    pub(crate) cancel: Option<SharedString>,
+    pub(crate) primary: Option<SharedString>,
+    pub(crate) primary_enabled: bool,
+    pub(crate) has_edits: bool,
+    pub(crate) dismissible: bool,
+}
+
+/// Where a sheet lives: the window that draws its content and how to close it there.
+pub(crate) struct Mount {
+    pub(crate) window: AnyWindowHandle,
+    pub(crate) close: Callback,
+    /// iOS: pushes a changed title, button or edits to UIKit's bar and presentation.
+    pub(crate) changed: Option<Rc<dyn Fn(&Chrome)>>,
+}
+
+pub(crate) struct SheetState {
+    chrome: RefCell<Chrome>,
+    on_primary: RefCell<Option<Callback>>,
+    on_attempt: RefCell<Option<Callback>>,
+    mount: RefCell<Option<Mount>>,
+    closing: Cell<bool>,
+    /// The content's height with its chrome, for [`Detent::Fit`], and who to tell it changed.
+    fit: Cell<f32>,
+    on_fit: RefCell<Option<Rc<dyn Fn()>>>,
+}
+
+/// The content's hold on its sheet: the title and buttons it shows, whether it has edits, what
+/// its buttons do, and a way to close it. Cheap to clone; every clone is the same sheet.
+#[derive(Clone)]
+pub struct SheetHandle(pub(crate) Rc<SheetState>);
+
+impl std::fmt::Debug for SheetHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("SheetHandle")
+            .field(&*self.0.chrome.borrow())
+            .finish()
+    }
+}
+
+impl SheetHandle {
+    pub(crate) fn new(sheet: &Sheet) -> Self {
+        Self(Rc::new(SheetState {
+            chrome: RefCell::new(Chrome {
+                title: sheet.title.clone(),
+                cancel: sheet.cancel.clone(),
+                primary: sheet.primary.clone(),
+                primary_enabled: sheet.primary_enabled,
+                has_edits: false,
+                dismissible: sheet.dismissible,
+            }),
+            on_primary: RefCell::new(None),
+            on_attempt: RefCell::new(None),
+            mount: RefCell::new(None),
+            closing: Cell::new(false),
+            fit: Cell::new(0.),
+            on_fit: RefCell::new(None),
+        }))
+    }
+
+    /// Runs `run` on the content when the primary button is pressed, or Return on the desktop.
+    /// The sheet stays up: call [`Self::dismiss`] once the work is saved.
+    pub fn on_primary<V: 'static>(
+        &self,
+        cx: &mut Context<V>,
+        run: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    ) {
+        *self.0.on_primary.borrow_mut() = Some(callback(cx.entity(), run));
+    }
+
+    /// Runs `run` on the content when the person tries to close a sheet that has edits: Cancel,
+    /// Escape, a swipe down, a tap outside or Back. Ask whether to discard them, then call
+    /// [`Self::dismiss`] to close it. Without it, those do nothing while there are edits.
+    pub fn on_attempt_dismiss<V: 'static>(
+        &self,
+        cx: &mut Context<V>,
+        run: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    ) {
+        *self.0.on_attempt.borrow_mut() = Some(callback(cx.entity(), run));
+    }
+
+    /// Whether the content holds edits that closing would lose. While it does, the sheet cannot
+    /// be swiped away and every way out but [`Self::dismiss`] calls
+    /// [`Self::on_attempt_dismiss`].
+    pub fn set_has_edits(&self, has_edits: bool, cx: &mut App) {
+        self.update(cx, |chrome| chrome.has_edits = has_edits);
+    }
+
+    /// Enables or disables the primary button, as the content becomes ready to save.
+    pub fn set_primary_enabled(&self, enabled: bool, cx: &mut App) {
+        self.update(cx, |chrome| chrome.primary_enabled = enabled);
+    }
+
+    pub fn set_title(&self, title: impl Into<SharedString>, cx: &mut App) {
+        let title = title.into();
+        self.update(cx, |chrome| chrome.title = Some(title));
+    }
+
+    pub fn has_edits(&self) -> bool {
+        self.0.chrome.borrow().has_edits
+    }
+
+    pub fn primary_enabled(&self) -> bool {
+        self.0.chrome.borrow().primary_enabled
+    }
+
+    /// Closes the sheet with its exit motion, edits or not. The task resolves once it is gone.
+    pub fn dismiss(&self, cx: &mut App) {
+        if self.0.closing.replace(true) {
+            return;
+        }
+        let Some((window, close)) = self
+            .0
+            .mount
+            .borrow()
+            .as_ref()
+            .map(|mount| (mount.window, mount.close.clone()))
+        else {
+            return;
+        };
+        // Deferred: the content usually asks from inside its own window's update.
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| close(window, cx));
+        });
+    }
+
+    pub(crate) fn chrome(&self) -> Chrome {
+        self.0.chrome.borrow().clone()
+    }
+
+    pub(crate) fn is_closing(&self) -> bool {
+        self.0.closing.get()
+    }
+
+    /// Marks it closing without asking its mount: the platform closed it itself.
+    pub(crate) fn closed(&self) {
+        self.0.closing.set(true);
+    }
+
+    pub(crate) fn mount(&self, mount: Mount) {
+        *self.0.mount.borrow_mut() = Some(mount);
+    }
+
+    pub(crate) fn fit(&self) -> f32 {
+        self.0.fit.get()
+    }
+
+    /// The content and chrome laid out this tall: a [`Detent::Fit`] sheet follows it.
+    pub(crate) fn set_fit(&self, height: f32) {
+        if (self.0.fit.replace(height) - height).abs() < 0.5 {
+            return;
+        }
+        let hook = self.0.on_fit.borrow().clone();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
+    pub(crate) fn on_fit(&self, hook: Rc<dyn Fn()>) {
+        *self.0.on_fit.borrow_mut() = Some(hook);
+    }
+
+    pub(crate) fn same(&self, other: &SheetHandle) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// Whether a swipe, a tap outside or Back closes it right now, rather than asking.
+    pub(crate) fn closes_freely(&self) -> bool {
+        let chrome = self.0.chrome.borrow();
+        chrome.dismissible && !chrome.has_edits
+    }
+
+    /// Whether those gestures are heard at all: they close it, or they ask the content.
+    pub(crate) fn hears_dismissal(&self) -> bool {
+        let chrome = self.0.chrome.borrow();
+        if chrome.has_edits {
+            self.0.on_attempt.borrow().is_some()
+        } else {
+            chrome.dismissible
+        }
+    }
+
+    /// Cancel, Escape or a dismissing gesture: closes it, or asks the content while it has
+    /// edits. `explicit` is Cancel or Escape, which close even a sheet that is not dismissible.
+    pub(crate) fn request_dismiss(&self, explicit: bool, window: &mut Window, cx: &mut App) {
+        if self.0.closing.get() {
+            return;
+        }
+        let (has_edits, dismissible) = {
+            let chrome = self.0.chrome.borrow();
+            (chrome.has_edits, chrome.dismissible)
+        };
+        if has_edits {
+            let attempt = self.0.on_attempt.borrow().clone();
+            if let Some(attempt) = attempt {
+                attempt(window, cx);
+            }
+        } else if dismissible || explicit {
+            self.dismiss(cx);
+        }
+    }
+
+    /// The primary button or Return: runs the content's handler while it is enabled.
+    pub(crate) fn activate_primary(&self, window: &mut Window, cx: &mut App) {
+        if self.0.closing.get() || !self.primary_enabled() {
+            return;
+        }
+        let run = self.0.on_primary.borrow().clone();
+        if let Some(run) = run {
+            run(window, cx);
+        }
+    }
+
+    fn update(&self, cx: &mut App, change: impl FnOnce(&mut Chrome)) {
+        let chrome = {
+            let mut chrome = self.0.chrome.borrow_mut();
+            let before = chrome.clone();
+            change(&mut chrome);
+            if *chrome == before {
+                return;
+            }
+            chrome.clone()
+        };
+        let mount = self.0.mount.borrow();
+        let Some(mount) = mount.as_ref() else {
+            return;
+        };
+        if let Some(changed) = &mount.changed {
+            changed(&chrome);
+        }
+        let window = mount.window;
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, _| window.refresh());
+        });
+    }
+}
+
+fn callback<V: 'static>(
+    entity: Entity<V>,
+    run: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) -> Callback {
+    let entity = entity.downgrade();
+    Rc::new(move |window: &mut Window, cx: &mut App| {
+        let _ = entity.update(cx, |view, cx| run(view, window, cx));
+    })
+}
+
+/// Presents `build`'s view as a sheet over `window`, with the chrome `sheet` asks for. `build`
+/// gets the sheet's [`SheetHandle`]: keep it to say what the primary button does, enable it as
+/// the content becomes valid, mark edits, and close the sheet once its work is done.
+///
+/// The task resolves once the sheet is gone: closed by [`SheetHandle::dismiss`], Cancel, a swipe
+/// down, a tap outside, Back or Escape.
+///
+/// - iOS: the GPUI window's view controller as a page sheet with detents and a grabber, inside a
+///   navigation controller when it has a title or buttons. The content keeps above the keyboard.
+/// - macOS: a GPUI window attached to the main window as a sheet and sized to its content, the
+///   title drawn on the content's margin and the buttons along the bottom.
+/// - Windows: WinUI 3's `ContentDialog`, drawn in the window over its smoke layer.
+/// - Linux: an adaptive `AdwDialog` drawn in the window: floating where the window is wide, a
+///   bottom sheet where it is 450 px wide or less.
+/// - Android: Material 3's modal bottom sheet or, for a [`dialog`], its full-screen dialog,
+///   drawn in the window over the page, with predictive back.
 pub fn present_sheet<V: Render + 'static>(
     sheet: Sheet,
     window: &mut Window,
     cx: &mut App,
-    build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
+    build: impl FnOnce(&SheetHandle, &mut Window, &mut Context<V>) -> V + 'static,
 ) -> Task<Result<(), SheetError>> {
+    let handle = SheetHandle::new(&sheet);
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
-        present(sheet, window, cx, build)
+        present_window(sheet, handle, window, cx, build)
     }
-    #[cfg(target_os = "android")]
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     {
-        crate::platform::android::sheet::present(sheet, window, cx, build)
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
-    {
-        let _ = (sheet, window, cx, build);
-        Task::ready(Err(SheetError::Unsupported))
+        let held = handle.clone();
+        let view = cx.new(|cx| build(&held, window, cx)).into();
+        crate::platform::sheets::present(sheet, handle, view, window, cx)
     }
 }
 
-/// Closes the sheet `window` is: its task resolves and, on iOS, the page sheet slides away. On
-/// Android the sheet shares its page's window, so this closes the sheet over `window` with its
-/// exit motion.
+/// Closes the sheet `window` is (iOS and macOS), or the topmost sheet over `window` (Windows,
+/// Linux and Android). Its task resolves once it is gone.
 pub fn dismiss_sheet(window: &mut Window, cx: &mut App) {
-    #[cfg(target_os = "android")]
-    crate::platform::android::sheet::dismiss(window, cx);
-    #[cfg(not(target_os = "android"))]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
         let _ = cx;
         window.remove_window();
     }
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    crate::platform::sheets::dismiss_top(window, cx);
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn present<V: Render + 'static>(
+fn present_window<V: Render + 'static>(
     sheet: Sheet,
+    handle: SheetHandle,
     window: &mut Window,
     cx: &mut App,
-    build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
+    build: impl FnOnce(&SheetHandle, &mut Window, &mut Context<V>) -> V + 'static,
 ) -> Task<Result<(), SheetError>> {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
     use futures_channel::oneshot;
-    use gpui::{AppContext, Bounds, WindowBounds, WindowKind, WindowOptions};
+    use gpui::{Bounds, WindowBounds, WindowKind, WindowOptions, px, size};
 
+    // The height follows the content once it has laid out.
+    let height = sheet.height.unwrap_or(px(160.));
     let options = WindowOptions {
         kind: WindowKind::Dialog,
         titlebar: None,
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None, sheet.size, cx,
+            None,
+            size(sheet.width, height),
+            cx,
         ))),
         ..WindowOptions::default()
     };
-    let handle = match cx.open_window(options, |window, cx| cx.new(|cx| build(window, cx))) {
-        Ok(handle) => handle,
+    let held = handle.clone();
+    let framed = sheet.clone();
+    let opened = cx.open_window(options, move |window, cx| {
+        let content = cx.new(|cx| build(&held, window, cx));
+        cx.new(|cx| crate::platform::apple::sheet_frame::SheetRoot::new(framed, held, content, cx))
+    });
+    let opened = match opened {
+        Ok(opened) => opened,
         Err(_) => return Task::ready(Err(SheetError::Failed)),
     };
-    let id = handle.window_id();
+    let sheet_window: AnyWindowHandle = opened.into();
+    handle.mount(Mount {
+        window: sheet_window,
+        close: Rc::new(|window, _| window.remove_window()),
+        changed: None,
+    });
     #[cfg(target_os = "ios")]
-    crate::platform::ios::sheet::present(window, handle.into(), &sheet, cx);
+    crate::platform::ios::sheet::present(window, sheet_window, &sheet, &handle, cx);
     #[cfg(target_os = "macos")]
-    let _ = (window, &sheet);
+    let _ = window;
 
     let (sender, receiver) = oneshot::channel::<()>();
     let sender = Rc::new(RefCell::new(Some(sender)));
     let subscription = Rc::new(RefCell::new(None));
     let held = subscription.clone();
+    let id = sheet_window.window_id();
     *subscription.borrow_mut() = Some(cx.on_window_closed(move |cx, closed| {
         if closed != id {
             return;
         }
+        handle.closed();
+        sheet.fire_dismissed(cx);
         if let Some(sender) = sender.borrow_mut().take() {
             let _ = sender.send(());
         }
@@ -168,4 +558,78 @@ fn present<V: Render + 'static>(
         cx.defer(move |_| drop(held.borrow_mut().take()));
     }));
     cx.spawn(async move |_| receiver.await.map_err(|_| SheetError::Failed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_chrome_starts_from_the_builder() {
+        let sheet = sheet()
+            .title("New Expense")
+            .cancel("Cancel")
+            .primary("Add")
+            .primary_enabled(false);
+        assert!(sheet.has_chrome());
+        let handle = SheetHandle::new(&sheet);
+        let chrome = handle.chrome();
+        assert_eq!(chrome.title.as_deref(), Some("New Expense"));
+        assert_eq!(chrome.cancel.as_deref(), Some("Cancel"));
+        assert_eq!(chrome.primary.as_deref(), Some("Add"));
+        assert!(!chrome.primary_enabled);
+        assert!(!chrome.has_edits);
+        assert!(handle.closes_freely());
+        assert!(!super::sheet().has_chrome());
+    }
+
+    #[test]
+    fn edits_stop_gestures_which_are_heard_only_with_a_handler() {
+        let handle = SheetHandle::new(&sheet());
+        handle.0.chrome.borrow_mut().has_edits = true;
+        assert!(!handle.closes_freely());
+        assert!(
+            !handle.hears_dismissal(),
+            "nothing to ask, so nothing to hear"
+        );
+        *handle.0.on_attempt.borrow_mut() = Some(Rc::new(|_, _| {}));
+        assert!(handle.hears_dismissal());
+
+        let fixed = SheetHandle::new(&sheet().dismissible(false));
+        assert!(!fixed.closes_freely());
+        assert!(!fixed.hears_dismissal());
+    }
+
+    #[test]
+    fn a_closing_sheet_takes_no_more_presses() {
+        let handle = SheetHandle::new(&sheet().primary("Save"));
+        assert!(!handle.is_closing());
+        handle.closed();
+        assert!(handle.is_closing());
+        assert!(handle.same(&handle.clone()));
+        assert!(!handle.same(&SheetHandle::new(&sheet())));
+    }
+
+    #[test]
+    fn a_dialog_keeps_the_sheet_defaults() {
+        let dialog = dialog().title("Edit Class");
+        assert_eq!(dialog.style, SheetStyle::Dialog);
+        assert!(dialog.dismissible);
+        assert_eq!(dialog.detents, vec![Detent::Large]);
+        assert!(!dialog.shows_grabber());
+        assert!(
+            sheet()
+                .detents([Detent::Medium, Detent::Large])
+                .shows_grabber()
+        );
+    }
+
+    #[test]
+    fn on_dismiss_runs_at_most_once_across_clones() {
+        let sheet = sheet().on_dismiss(|_| {});
+        let copy = sheet.clone();
+        let taken = sheet.on_dismiss.as_ref().unwrap().borrow_mut().take();
+        assert!(taken.is_some());
+        assert!(copy.on_dismiss.unwrap().borrow_mut().take().is_none());
+    }
 }

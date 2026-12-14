@@ -124,7 +124,7 @@ not cover the bundle ID. Nothing in the repository names a team.
 | `native_form` | A `UICollectionView` list in the inset-grouped style, with `UIListContentConfiguration` cells, hosted controls as accessories, and real section headers and footers. At accessibility text sizes a row's title stacks over its control |
 | `NativeNavigation`, `native_pages` | A `UITabBarController` of `UITab`s (a `UISearchTab` for `tab(..).search()`), each a `UINavigationController` of clear pages that GPUI draws under. The tab bar minimizes on scroll; `set_accessory` is its bottom accessory. Pushes, pops, the back button, its menu of earlier pages and the edge swipe are UIKit's |
 | `native_page` | The page's `UINavigationItem`: title, large title, `UIBarButtonItem`s (an SF Symbol, or a `UIMenu` for `bar_menu`), a `bar_group` sharing one glass capsule, and the primary action in the prominent style |
-| `present_sheet` | The GPUI window's view controller as a page sheet: `UISheetPresentationController` detents (medium, large, a fixed height) and the grabber; a swipe down closes it unless it is not `dismissible` |
+| `present_sheet` | The GPUI window's view controller as a page sheet: `UISheetPresentationController` detents (medium, large, a fixed height, or `Fit`, the content's own height) and the grabber; with a title or buttons, inside a `UINavigationController` whose bar holds Cancel and the primary action (`.prominent`). A swipe down closes it unless it is not `dismissible`; while the content has edits it is `modalInPresentation` and the swipe asks the content instead. `dialog()` is the page sheet at its full height without a grabber |
 | `FormRow::leading_swipe`, `trailing_swipe` | `UIContextualAction`s from the list's swipe action providers; a full swipe never runs one |
 | `Theme` | Trait changes (appearance, contrast, Dynamic Type) and the Reduce Motion and Reduce Transparency notifications, fed in only when a value changes |
 
@@ -177,8 +177,10 @@ not cover the bundle ID. Nothing in the repository names a team.
   window the scene's root: it draws while its view is on screen, and dropping it dismisses its
   controller. The sheet is presented from the frontmost controller over the asking window, so a
   sheet can open over a sheet only when the app asks for it. The task resolves once the window is
-  gone, whether by `dismiss_sheet`, a swipe down or Escape. macOS attaches the window as a sheet
-  to the main window; Windows, Linux and Android answer `SheetError::Unsupported`.
+  gone, whether by `dismiss_sheet`, `SheetHandle::dismiss`, Cancel, a swipe down or Escape. The
+  content keeps above the keyboard: its bottom inset follows the keyboard's frame. macOS attaches
+  the window as a sheet to the main window, its title on the content's margin and its buttons
+  along the bottom; Windows, Linux and Android draw the sheet in the asking window.
 - **Swipe actions.** `FormRow::leading_swipe` and `trailing_swipe` take `swipe_action`s: a title,
   an optional SF Symbol and tint, and `destructive` for red. Handlers run a turn after the tap.
   Play `Haptic::Success` from a Complete action's handler, as Reminders does. Other platforms

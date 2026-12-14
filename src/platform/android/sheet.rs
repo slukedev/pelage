@@ -1,8 +1,8 @@
-//! Material 3's modal bottom sheet around a GPUI view. Compose's own sheet is a separate window
-//! that cannot show GPUI's pixels, so GPUI draws the sheet and its motion, and Kotlin draws what
-//! must sit over the page's hosted controls: the 32% scrim, with a hole where the sheet is, and
-//! the back gesture. While a sheet is up, the page's hosted controls are cut off at its top edge
-//! ([`occluded`]), so none floats over it.
+//! Material 3's modal bottom sheet, or its full-screen dialog, around a GPUI view. Compose's own
+//! sheet is a separate window that cannot show GPUI's pixels, so GPUI draws the sheet, its header
+//! and its motion, and Kotlin draws what must sit over the page's hosted controls: the 32% scrim,
+//! with a hole where the sheet is, and the back gesture. While a sheet is up, the page's hosted
+//! controls are cut off at its top edge ([`occluded`]), so none floats over it.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -11,12 +11,14 @@ use std::time::{Duration, Instant};
 
 use futures_channel::oneshot;
 use gpui::{
-    AnyElement, AnyView, App, AppContext, Bounds, Context, DispatchPhase, ElementId, Global,
+    AnyElement, AnyView, App, Bounds, DispatchPhase, ElementId, FontWeight, Global,
     InteractiveElement, IntoElement, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
-    Pixels, Render, Styled, Task, Window, WindowId, canvas, div, prelude::FluentBuilder, px,
+    Pixels, StatefulInteractiveElement, Styled, Task, Window, WindowId, canvas, div,
+    prelude::FluentBuilder, px,
 };
 
-use crate::controls::{Detent, Sheet, SheetError};
+use crate::controls::sheet::{Mount, SheetHandle};
+use crate::controls::{ButtonBezel, Detent, Sheet, SheetError, SheetStyle, native_button};
 use crate::core::element::{ComposedElement, wrapper_element};
 use crate::core::motion::{Animation, Curve, Easing, Spring, animate};
 use crate::core::theme::Theme;
@@ -32,6 +34,9 @@ const MAX_WIDTH: f32 = 640.;
 const RADIUS: f32 = 28.;
 const HANDLE_ROW: f32 = 48.;
 const TOP_GAP: f32 = 72.;
+/// The header over a sheet's content, and the full-screen dialog's small top app bar.
+const HEADER: f32 = 56.;
+const APP_BAR: f32 = 64.;
 
 /// A release faster than this, in dp per second downward, dismisses whatever the distance.
 const FLING: f32 = 1_000.;
@@ -52,6 +57,7 @@ const BACK: u16 = 1;
 
 struct Pending {
     sheet: Sheet,
+    handle: SheetHandle,
     view: AnyView,
     done: oneshot::Sender<()>,
 }
@@ -66,6 +72,7 @@ struct Drag {
 
 struct Shown {
     sheet: Sheet,
+    handle: SheetHandle,
     view: AnyView,
     done: Option<oneshot::Sender<()>>,
     /// How much of the sheet shows, 0 to 1, moving from `from` to `to` along `motion`.
@@ -125,6 +132,7 @@ impl WindowSheet {
             self.stops.clear();
             self.shown = Some(Shown {
                 sheet: next.sheet,
+                handle: next.handle,
                 view: next.view,
                 done: Some(next.done),
                 from: 0.,
@@ -136,17 +144,17 @@ impl WindowSheet {
         }
     }
 
-    /// Ends a sheet whose exit finished, resolving its task, and shows the next.
-    fn settle(&mut self, window: &Window) {
+    /// Ends a sheet whose exit finished and shows the next; the caller resolves what it returns.
+    fn settle(&mut self, window: &Window) -> Option<(Sheet, Option<oneshot::Sender<()>>)> {
         let gone = self.shown.as_ref().is_some_and(|shown| {
             shown.closing() && shown.drag.is_none() && shown.position(window) <= 0.
         }) && self.panel != Bounds::default();
-        if gone {
-            if let Some(done) = self.shown.take().and_then(|shown| shown.done) {
-                let _ = done.send(());
-            }
-            self.promote();
+        if !gone {
+            return None;
         }
+        let shown = self.shown.take()?;
+        self.promote();
+        Some((shown.sheet, shown.done))
     }
 
     fn height(&self) -> f32 {
@@ -158,6 +166,7 @@ impl WindowSheet {
         let Some(shown) = self.shown.as_mut().filter(|shown| !shown.closing()) else {
             return;
         };
+        shown.handle.closed();
         let mut from = shown.position(window) - shown.back * BACK_SHIFT / height;
         if reduced {
             // Fade out from the first detent rather than sliding down to it.
@@ -203,18 +212,29 @@ fn reduced(cx: &App) -> bool {
     Theme::global(cx).reduced_motion
 }
 
-pub(crate) fn present<V: Render + 'static>(
+pub(crate) fn present(
     sheet: Sheet,
+    handle: SheetHandle,
+    view: AnyView,
     window: &mut Window,
     cx: &mut App,
-    build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
 ) -> Task<Result<(), SheetError>> {
-    let view = cx.new(|cx| build(window, cx)).into();
     let (done, finished) = oneshot::channel();
     let state = sheet_of(window, cx);
+    let closer = handle.clone();
+    handle.mount(Mount {
+        window: window.window_handle(),
+        close: Rc::new(move |window, cx| close(&closer, window, cx)),
+        changed: None,
+    });
     {
         let mut state = state.borrow_mut();
-        state.waiting.push_back(Pending { sheet, view, done });
+        state.waiting.push_back(Pending {
+            sheet,
+            handle,
+            view,
+            done,
+        });
         state.promote();
     }
     window.refresh();
@@ -225,10 +245,46 @@ pub(crate) fn present<V: Render + 'static>(
     })
 }
 
-pub(crate) fn dismiss(window: &mut Window, cx: &mut App) {
-    if let Some(state) = existing(window, cx) {
-        state.borrow_mut().close(window, reduced(cx));
-        window.refresh();
+/// Closes `handle`'s sheet: its exit runs if it is up, and a waiting one is dropped at once.
+fn close(handle: &SheetHandle, window: &mut Window, cx: &mut App) {
+    let Some(state) = existing(window, cx) else {
+        return;
+    };
+    let dropped = {
+        let mut state = state.borrow_mut();
+        if state
+            .shown
+            .as_ref()
+            .is_some_and(|shown| shown.handle.same(handle))
+        {
+            state.close(window, reduced(cx));
+            None
+        } else {
+            let at = state
+                .waiting
+                .iter()
+                .position(|pending| pending.handle.same(handle));
+            at.and_then(|at| state.waiting.remove(at))
+        }
+    };
+    if let Some(dropped) = dropped {
+        dropped.sheet.fire_dismissed(cx);
+        let _ = dropped.done.send(());
+    }
+    window.refresh();
+}
+
+pub(crate) fn dismiss_top(window: &mut Window, cx: &mut App) {
+    let top = existing(window, cx).and_then(|state| {
+        let state = state.borrow();
+        state
+            .shown
+            .as_ref()
+            .filter(|shown| !shown.closing())
+            .map(|shown| shown.handle.clone())
+    });
+    if let Some(top) = top {
+        close(&top, window, cx);
     }
 }
 
@@ -286,10 +342,16 @@ impl ComposedElement for SheetLayer {
         let Some(state) = existing(window, cx) else {
             return div().into_any_element();
         };
-        state.borrow_mut().settle(window);
+        let settled = state.borrow_mut().settle(window);
+        if let Some((sheet, done)) = settled {
+            sheet.fire_dismissed(cx);
+            if let Some(done) = done {
+                let _ = done.send(());
+            }
+        }
         let reduced = reduced(cx);
         let laid_out;
-        let (view, position, back, height, detents, grabber) = {
+        let (view, handle, sheet, position, back, height) = {
             let mut sheet = state.borrow_mut();
             laid_out = sheet.panel != Bounds::default();
             let height = sheet.height();
@@ -307,29 +369,53 @@ impl ComposedElement for SheetLayer {
             }
             (
                 shown.view.clone(),
+                shown.handle.clone(),
+                shown.sheet.clone(),
                 shown.position(window),
                 shown.back,
                 height,
-                shown.sheet.detents.clone(),
-                shown.sheet.grabber.unwrap_or(true),
             )
         };
 
+        let full = sheet.style == SheetStyle::Dialog;
+        let grabber = !full && sheet.grabber.unwrap_or(true);
+        let chrome = handle.chrome();
+        let header = if full {
+            px(APP_BAR)
+        } else if sheet.has_chrome() {
+            px(HEADER)
+        } else {
+            px(0.)
+        };
         let viewport = window.viewport_size();
         let visible = window.fully_visible_bounds();
-        let width = viewport.width.min(px(MAX_WIDTH));
+        let width = if full {
+            viewport.width
+        } else {
+            viewport.width.min(px(MAX_WIDTH))
+        };
         let left = (viewport.width - width) / 2.;
         let inset = viewport.height - visible.bottom();
-        let max_height = viewport.height - visible.top() - px(TOP_GAP);
+        let max_height = if full {
+            viewport.height
+        } else {
+            viewport.height - visible.top() - px(TOP_GAP)
+        };
+        let around = inset + header + if grabber { px(HANDLE_ROW) } else { px(0.) };
+        let detents = if full {
+            vec![Detent::Large]
+        } else {
+            sheet.detents.clone()
+        };
         let heights: Vec<Pixels> = detents
             .iter()
             .map(|detent| {
                 match detent {
                     Detent::Medium => viewport.height * 0.5,
                     Detent::Large => max_height,
-                    Detent::Height(content) => {
-                        *content + inset + if grabber { px(HANDLE_ROW) } else { px(0.) }
-                    }
+                    Detent::Height(content) => *content + around,
+                    Detent::Fit if handle.fit() > 0. => px(handle.fit()) + around,
+                    Detent::Fit => max_height,
                 }
                 .min(max_height)
             })
@@ -348,8 +434,26 @@ impl ComposedElement for SheetLayer {
             ((1. - position) * height + back * BACK_SHIFT, 1.)
         };
         let record = state.clone();
+        let fit = handle.clone();
+        let content = div().w_full().child(view).child(
+            canvas(
+                move |bounds, window, _| {
+                    let before = fit.fit();
+                    fit.set_fit(f32::from(bounds.size.height));
+                    if (before - fit.fit()).abs() >= 0.5 {
+                        window.refresh();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        );
+        let interactive = !handle.is_closing();
         let panel = div()
             .id("ng-sheet")
+            .role(gpui::Role::Dialog)
+            .when_some(chrome.title.clone(), |this, title| this.aria_label(title))
             .absolute()
             .left(left)
             .bottom(px(-offset))
@@ -358,13 +462,30 @@ impl ComposedElement for SheetLayer {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .rounded_tl(px(RADIUS))
-            .rounded_tr(px(RADIUS))
-            .bg(material(MaterialRole::SurfaceContainerLow))
+            .when(!full, |panel| {
+                panel
+                    .rounded_tl(px(RADIUS))
+                    .rounded_tr(px(RADIUS))
+                    .bg(material(MaterialRole::SurfaceContainerLow))
+            })
+            .when(full, |panel| panel.bg(material(MaterialRole::Surface)))
             .opacity(if laid_out { opacity } else { 0. })
             .occlude()
-            .when(grabber, |panel| panel.child(handle(state.clone())))
-            .child(div().flex_1().min_h_0().child(view))
+            .when(grabber, |panel| panel.child(drag_handle(state.clone())))
+            .when(full, |panel| {
+                panel.child(app_bar(&handle, &chrome, visible.top(), interactive))
+            })
+            .when(!full && sheet.has_chrome(), |panel| {
+                panel.child(sheet_header(&handle, &chrome, interactive))
+            })
+            .child(
+                div()
+                    .id("ng-sheet-content")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(content),
+            )
             .child(div().flex_none().h(inset))
             .child(
                 canvas(
@@ -386,9 +507,104 @@ impl ComposedElement for SheetLayer {
 
 crate::core::element::composed_element!(SheetLayer);
 
+fn title(text: gpui::SharedString, size: f32, weight: FontWeight) -> impl IntoElement {
+    div()
+        .min_w_0()
+        .truncate()
+        .text_size(px(size))
+        .font_weight(weight)
+        .text_color(material(MaterialRole::OnSurface))
+        .child(text)
+}
+
+/// A sheet's header: Cancel, the title, and the primary action as a filled button.
+fn sheet_header(
+    handle: &SheetHandle,
+    chrome: &crate::controls::sheet::Chrome,
+    interactive: bool,
+) -> impl IntoElement {
+    let cancel = chrome.cancel.clone().map(|label| {
+        let handle = handle.clone();
+        native_button("ng-sheet-cancel", label.to_string())
+            .bezel_style(ButtonBezel::Toolbar)
+            .on_click(move |_, window, cx| handle.request_dismiss(true, window, cx))
+    });
+    let primary = chrome.primary.clone().map(|label| {
+        let handle = handle.clone();
+        native_button("ng-sheet-primary", label.to_string())
+            .default_button(interactive)
+            .enabled(chrome.primary_enabled)
+            .on_click(move |_, window, cx| handle.activate_primary(window, cx))
+    });
+    div()
+        .relative()
+        .flex_none()
+        .h(px(HEADER))
+        .px(px(12.))
+        .flex()
+        .items_center()
+        .children(cancel)
+        .child(div().flex_1())
+        .children(primary)
+        .children(chrome.title.clone().map(|text| {
+            div()
+                .absolute()
+                .inset_0()
+                .px(px(96.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(title(text, 16., FontWeight::MEDIUM))
+        }))
+}
+
+/// The full-screen dialog's top app bar: close, the title, and the primary action as a text
+/// button.
+fn app_bar(
+    handle: &SheetHandle,
+    chrome: &crate::controls::sheet::Chrome,
+    top: Pixels,
+    interactive: bool,
+) -> impl IntoElement {
+    let close = (chrome.cancel.is_some() || chrome.dismissible).then(|| {
+        let handle = handle.clone();
+        native_button("ng-sheet-cancel", "")
+            .symbol("xmark")
+            .accessible_label(chrome.cancel.clone().unwrap_or_else(|| "Close".into()))
+            .bezel_style(ButtonBezel::Toolbar)
+            .on_click(move |_, window, cx| handle.request_dismiss(true, window, cx))
+    });
+    let primary = chrome.primary.clone().map(|label| {
+        let handle = handle.clone();
+        native_button("ng-sheet-primary", label.to_string())
+            .bezel_style(ButtonBezel::Toolbar)
+            .enabled(chrome.primary_enabled && interactive)
+            .on_click(move |_, window, cx| handle.activate_primary(window, cx))
+    });
+    div().flex_none().pt(top).child(
+        div()
+            .h(px(APP_BAR))
+            .px(px(4.))
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .children(close)
+            .child(
+                div().flex_1().min_w_0().pl(px(12.)).children(
+                    chrome
+                        .title
+                        .clone()
+                        .map(|text| title(text, 22., FontWeight::NORMAL)),
+                ),
+            )
+            .children(primary)
+            .child(div().w(px(8.))),
+    )
+}
+
 /// The drag handle's row: dragging it moves the sheet between its detents, and a release far or
 /// fast enough down dismisses it. A tap steps to the next detent, as Material's handle does.
-fn handle(state: Rc<RefCell<WindowSheet>>) -> impl IntoElement {
+fn drag_handle(state: Rc<RefCell<WindowSheet>>) -> impl IntoElement {
     div()
         .flex_none()
         .h(px(HANDLE_ROW))
@@ -421,7 +637,7 @@ fn drag_events(state: &Rc<RefCell<WindowSheet>>, bounds: Bounds<Pixels>, window:
         }
         let mut sheet = down.borrow_mut();
         let dragging = sheet.shown.as_ref().is_some_and(|shown| {
-            !shown.closing() && (shown.sheet.dismissible || shown.sheet.detents.len() > 1)
+            !shown.closing() && (shown.handle.hears_dismissal() || shown.sheet.detents.len() > 1)
         });
         if !dragging {
             return;
@@ -461,7 +677,11 @@ fn drag_events(state: &Rc<RefCell<WindowSheet>>, bounds: Bounds<Pixels>, window:
             drag.velocity = (y - drag.last.0) / elapsed;
         }
         drag.last = (y, now);
-        let floor = if shown.sheet.dismissible { 0. } else { lowest };
+        let floor = if shown.handle.hears_dismissal() {
+            0.
+        } else {
+            lowest
+        };
         shown.to = (drag.origin.1 - (y - drag.origin.0) / height).clamp(floor, 1.);
         window.refresh();
     });
@@ -480,12 +700,28 @@ fn drag_events(state: &Rc<RefCell<WindowSheet>>, bounds: Bounds<Pixels>, window:
         };
         let at = shown.to;
         let tapped = (drag.last.0 - drag.origin.0).abs() < TAP_SLOP;
+        let heard = shown.handle.hears_dismissal();
         let to = if tapped {
             sheet_tap(at, &stops)
         } else {
-            sheet_release(at, drag.velocity, FLING, &stops, shown.sheet.dismissible)
+            sheet_release(at, drag.velocity, FLING, &stops, heard)
         };
+        // A sheet with edits springs back and asks the content.
+        let ask = to == 0. && !shown.handle.closes_freely();
+        let to = if ask {
+            stops.first().copied().unwrap_or(1.)
+        } else {
+            to
+        };
+        if to == 0. {
+            shown.handle.closed();
+        }
         shown.move_to(to, at, reduced(cx));
+        let handle = shown.handle.clone();
+        drop(sheet);
+        if ask {
+            handle.request_dismiss(false, window, cx);
+        }
         window.refresh();
     });
 }
@@ -507,7 +743,15 @@ pub(crate) fn sync(window: &mut Window, cx: &mut App) {
     // The scrim is full once the sheet reaches its first detent.
     let first = sheet.stops.first().copied().unwrap_or(1.).max(0.01);
     let fraction = shown.map_or(0., |shown| (shown.position(window) / first).clamp(0., 1.));
-    let dismissible = shown.is_some_and(|shown| shown.sheet.dismissible);
+    let dismissible = shown.is_some_and(|shown| shown.handle.hears_dismissal());
+    // A full-screen dialog's hole reaches past the top, so its rounding shows nothing.
+    let top = shown.map_or(panel.top(), |shown| {
+        if shown.sheet.style == SheetStyle::Dialog {
+            panel.top() - px(RADIUS)
+        } else {
+            panel.top()
+        }
+    });
     host.props(node, |props| {
         props
             .bool(Prop::Shown, shown.is_some())
@@ -518,7 +762,7 @@ pub(crate) fn sync(window: &mut Window, cx: &mut App) {
                 f64::from(f32::from(panel.left())),
                 f64::from(f32::from(panel.right())),
             )
-            .f64(Prop::CutoutTop, f64::from(f32::from(panel.top())));
+            .f64(Prop::CutoutTop, f64::from(f32::from(top)));
     });
 }
 
@@ -530,19 +774,22 @@ fn wire(host: &NativeHost, key: u64, state: &Rc<RefCell<WindowSheet>>) {
             return;
         };
         let mut sheet = state.borrow_mut();
-        let dismissible = sheet
-            .shown
-            .as_ref()
-            .is_some_and(|shown| shown.sheet.dismissible);
-        if !dismissible {
+        let Some(shown) = sheet.shown.as_mut().filter(|shown| !shown.closing()) else {
+            return;
+        };
+        if !shown.handle.hears_dismissal() {
             return;
         }
         match (event.channel, event.payload) {
-            (DISMISS, _) => sheet.close(window, reduced(cx)),
-            (BACK, EventPayload::Number(progress)) => {
-                if let Some(shown) = sheet.shown.as_mut().filter(|shown| !shown.closing()) {
-                    shown.back = (progress as f32).clamp(0., 1.);
-                }
+            (DISMISS, _) => {
+                shown.back = 0.;
+                let handle = shown.handle.clone();
+                drop(sheet);
+                handle.request_dismiss(false, window, cx);
+            }
+            // Back previews only what it would close; a sheet with edits asks instead.
+            (BACK, EventPayload::Number(progress)) if shown.handle.closes_freely() => {
+                shown.back = (progress as f32).clamp(0., 1.);
             }
             _ => return,
         }

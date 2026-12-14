@@ -1,22 +1,26 @@
 //! Tabs: an app whose sections are tabs, each with its own stack of pages. On iPhone a tab bar
 //! with a search tab, pages pushed under a navigation bar with its own buttons, swipe actions on
-//! rows, a timer above the tab bar and a sheet with detents. Elsewhere the tabs are the sidebar
-//! and the sheet is the window's (macOS) or not shown. No `cfg`: the same file runs everywhere.
+//! rows, a timer above the tab bar and a sheet with detents. Elsewhere the tabs are the sidebar,
+//! and the sheet is each platform's own: a window sheet on macOS, a `ContentDialog` on Windows,
+//! an `AdwDialog` on Linux and a bottom sheet on Android. No `cfg`: the same file runs
+//! everywhere.
 //!
 //! The New Item sheet opens at launch, so a screenshot shows the sheet, the bar and the tabs;
 //! `NG_TABS_PLAIN=1` leaves it closed.
 
 use gpui::{
-    App, AppContext, Bounds, Context, Entity, IntoElement, ParentElement, Render, SharedString,
-    Styled, Window, WindowBounds, WindowOptions, div, px, rgb, size,
+    App, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, StatefulInteractiveElement, Styled, Window, WindowBounds, WindowOptions,
+    div, px, rgb, size,
 };
+use pelage::kit::Design;
 use pelage::sidebar::SidebarMetrics;
 use pelage::tokens::{SystemColor, system_color};
 use pelage::{
-    Detent, Haptic, MenuEntry, NativeNavigation, PageRef, Tab, bar_button, bar_group, bar_menu,
-    dismiss_sheet, form_row, form_section, haptic, native_button, native_form, native_page,
-    native_pages, native_root, present_sheet, sheet, swipe_action, tab, tab_accessory, tokens,
-    window_options,
+    Alert, AlertRole, Detent, Haptic, MenuEntry, NativeNavigation, PageRef, SheetHandle, Tab,
+    bar_button, bar_group, bar_menu, form_row, form_section, haptic, native_form, native_page,
+    native_pages, native_root, present_alert, present_sheet, sheet, swipe_action, tab,
+    tab_accessory, tokens, window_options,
 };
 
 const SECTIONS: [(&str, &str, &str); 3] = [
@@ -257,55 +261,127 @@ impl Render for TabsApp {
     }
 }
 
-/// The New Item sheet: a name, and Add.
+/// The New Item sheet: a name, the days it repeats on, and Add once there is a name. Typing
+/// marks edits, so a swipe down, Cancel or Escape asks before discarding them.
 struct NewItem {
     app: Entity<TabsApp>,
     tab: SharedString,
     name: SharedString,
+    days: [bool; 7],
+    sheet: SheetHandle,
+}
+
+impl NewItem {
+    fn new(
+        app: Entity<TabsApp>,
+        tab: SharedString,
+        sheet: &SheetHandle,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        sheet.on_primary(cx, |this, _, cx| this.add(cx));
+        sheet.on_attempt_dismiss(cx, |this, window, cx| this.confirm_discard(window, cx));
+        Self {
+            app,
+            tab,
+            name: SharedString::default(),
+            days: [false; 7],
+            sheet: sheet.clone(),
+        }
+    }
+
+    fn edited(&mut self, cx: &mut Context<Self>) {
+        let edits = !self.name.trim().is_empty() || self.days.contains(&true);
+        self.sheet.set_has_edits(edits, cx);
+        self.sheet
+            .set_primary_enabled(!self.name.trim().is_empty(), cx);
+        cx.notify();
+    }
+
+    fn add(&mut self, cx: &mut Context<Self>) {
+        let tab = SECTIONS
+            .iter()
+            .map(|(id, ..)| *id)
+            .find(|id| *id == self.tab.as_ref())
+            .unwrap_or("today");
+        let name = self.name.trim().to_owned();
+        self.app.update(cx, |app, cx| {
+            app.add(tab, &name);
+            cx.notify();
+        });
+        self.sheet.dismiss(cx);
+    }
+
+    fn confirm_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let answer = present_alert(
+            Alert::new("Discard Changes?")
+                .button("Discard Changes", AlertRole::Destructive)
+                .button("Keep Editing", AlertRole::Cancel),
+            window,
+            cx,
+        );
+        let sheet = self.sheet.clone();
+        cx.spawn(async move |_, cx| {
+            if answer.await == Some(0) {
+                cx.update(|cx| sheet.dismiss(cx));
+            }
+        })
+        .detach();
+    }
 }
 
 impl Render for NewItem {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let this = cx.entity();
-        let typed = this.clone();
-        let form = native_form("new-item").section(form_section().title("New Item").row(
+        let design = Design::current(cx);
+        let typed = cx.entity();
+        let days = ["S", "M", "T", "W", "T", "F", "S"]
+            .iter()
+            .enumerate()
+            .map(|(index, letter)| {
+                let on = self.days[index];
+                let toggled = cx.entity();
+                div()
+                    .id(("day", index))
+                    .size(px(36.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(if on {
+                        design.accent()
+                    } else {
+                        design.color(SystemColor::SecondarySystemFill)
+                    })
+                    .text_color(if on {
+                        gpui::white()
+                    } else {
+                        design.color(SystemColor::Label)
+                    })
+                    .child(*letter)
+                    .on_click(move |_, _, cx| {
+                        toggled.update(cx, |this, cx| {
+                            this.days[index] = !this.days[index];
+                            this.edited(cx);
+                        });
+                    })
+            });
+        // GPUI's own drawing in the sheet, above a native form.
+        let repeat = div()
+            .w_full()
+            .px_5()
+            .pt_4()
+            .pb_2()
+            .flex()
+            .justify_between()
+            .children(days);
+        let form = native_form("new-item").section(form_section().row(
             form_row("name", "Name").entry(self.name.clone(), move |text, _, cx| {
-                typed.update(cx, |sheet, _| sheet.name = text.clone().into());
+                typed.update(cx, |sheet, cx| {
+                    sheet.name = text.clone().into();
+                    sheet.edited(cx);
+                });
             }),
         ));
-        let add =
-            native_button("add", "Add")
-                .default_button(true)
-                .on_click(move |_, window, cx| {
-                    let (app, tab, name) = {
-                        let sheet = this.read(cx);
-                        (sheet.app.clone(), sheet.tab.clone(), sheet.name.clone())
-                    };
-                    let tab = SECTIONS
-                        .iter()
-                        .map(|(id, ..)| *id)
-                        .find(|id| *id == tab.as_ref())
-                        .unwrap_or("today");
-                    let name = if name.is_empty() {
-                        "New Item".into()
-                    } else {
-                        name
-                    };
-                    app.update(cx, |app, cx| {
-                        app.add(tab, &name);
-                        cx.notify();
-                    });
-                    dismiss_sheet(window, cx);
-                });
-        native_root(
-            div()
-                .size_full()
-                .pt_6()
-                .flex()
-                .flex_col()
-                .child(div().flex_1().child(form))
-                .child(div().p_4().flex().justify_end().child(add)),
-        )
+        div().w_full().flex().flex_col().child(repeat).child(form)
     }
 }
 
@@ -330,15 +406,15 @@ fn open_sheet(app: &Entity<TabsApp>, tab: SharedString, window: &mut Window, cx:
     let app = app.clone();
     let task = present_sheet(
         sheet()
+            .title("New Item")
+            .cancel("Cancel")
+            .primary("Add")
+            .primary_enabled(false)
             .detents([Detent::Medium, Detent::Large])
-            .size(size(px(420.), px(260.))),
+            .width(px(420.)),
         window,
         cx,
-        move |_, _| NewItem {
-            app,
-            tab,
-            name: SharedString::default(),
-        },
+        move |sheet, _, cx| NewItem::new(app, tab, sheet, cx),
     );
     let handle = window.window_handle();
     cx.spawn(async move |cx| {
@@ -348,7 +424,7 @@ fn open_sheet(app: &Entity<TabsApp>, tab: SharedString, window: &mut Window, cx:
                 sync(&app, window, cx);
             }
             if let Err(error) = shown {
-                log::warn!("tabs: no sheet here: {error:?}");
+                log::warn!("tabs: the sheet did not open: {error:?}");
             }
         });
     })

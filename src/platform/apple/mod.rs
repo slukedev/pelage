@@ -2,3 +2,5 @@
 
 pub(crate) mod app_services;
 pub(crate) mod design;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) mod sheet_frame;

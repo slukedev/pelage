@@ -216,7 +216,7 @@ uploads the captures and logs as `android-smoke`.
 | `dialogs::open_url` | See Manifest and security |
 | `NativeNavigation`, `native_pages` | A `ShortNavigationBar` under 600 dp, a `WideNavigationRail` from 600 dp, expanded from 1200 dp; each tab keeps its own stack of pages. See Tabs and pages |
 | `native_page` | The page's bar: its title in the `LargeFlexibleTopAppBar` with a back arrow on a pushed page, trailing items as actions, the primary item as a FAB or FAB menu, and Android's own `toolbar` (a `HorizontalFloatingToolbar`) and `search` (`SearchBar` and its search view) |
-| `present_sheet`, `dismiss_sheet` | Material 3's modal bottom sheet drawn in the window over a scrim; see Sheets |
+| `present_sheet`, `dismiss_sheet` | Material 3's modal bottom sheet or full-screen dialog drawn in the window over a scrim; see Sheets |
 | `NativeSidebar` | Material list and detail: push navigation with predictive back under 600 dp, the list beside the page from 600 dp; see Sidebar |
 | `native_context_menu` | A Material `DropdownMenu` at the touch point on long press |
 | `install_menus` and the menu API | Hardware keyboard shortcuts, listed by Meta+/ |
@@ -354,6 +354,14 @@ it with the swipe and a cancelled swipe brings it back. `dismissible(false)` kee
 `dismiss_sheet` and keeps drags above the lowest detent. Sheets presented while one shows wait their turn, and the task resolves once
 the sheet is gone. The page's hosted controls stop at the sheet's top edge, and the bar, rail
 and page chrome ignore taps while it covers them.
+
+A sheet with a title or buttons has a 56 dp header under its handle: Cancel as a text button,
+the title in Title Medium, and the primary action as a filled button. `Detent::Fit` rests at the
+content's own height. `dialog()` is the full-screen dialog for long forms: no handle or corners,
+a 64 dp top app bar under the status bar with a close icon, the title in Title Large and the
+primary action as a text button. While the content has edits (`SheetHandle::set_has_edits`),
+a tap on the scrim, Back and a drag past the lowest detent ask it (`on_attempt_dismiss`)
+instead of closing: the drag springs back, and the back gesture shows no preview.
 
 ### Menus and keyboard shortcuts
 

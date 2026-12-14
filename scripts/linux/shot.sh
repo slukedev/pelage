@@ -5,6 +5,7 @@
 # env: SHOT_APPEARANCE=light|dark  serve that color scheme from a fake Settings portal
 #      SHOT_DISPLAY                X display to use (default :99); an X server already on it is reused
 #      SHOT_SIZE                   Xvfb screen (default 1280x800x24)
+#      SHOT_WINDOW_SIZE            resize the window to WxH before settling, e.g. 400x720
 #      SHOT_KEEP_X=1               leave an Xvfb this script started running, for the next shot
 #      SHOT_PYTHON                 interpreter with python3-gi (default: the first python3 that has it)
 #      VK_ICD_FILENAMES            Vulkan driver (default: lavapipe, the software rasterizer, if installed)
@@ -89,6 +90,10 @@ for (( i = 0; i < 100; i++ )); do
   sleep 0.1
 done
 [[ -n $window ]] || { echo "shot: no window after 10 s; see $log" >&2; exit 1; }
+if [[ -n ${SHOT_WINDOW_SIZE:-} ]]; then
+  [[ $SHOT_WINDOW_SIZE =~ ^([0-9]+)x([0-9]+)$ ]] || { echo "shot: SHOT_WINDOW_SIZE must be WxH" >&2; exit 2; }
+  xdotool windowsize "$window" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+fi
 
 sleep "$settle"
 kill -0 "$app" 2>/dev/null || { echo "shot: app exited while settling; see $log" >&2; exit 1; }

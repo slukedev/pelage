@@ -8,6 +8,7 @@ use crate::controls::toast::toast_layer;
 use crate::core::element::wrapper_element;
 use crate::core::theme::Theme;
 use crate::platform::windows::palette::chrome;
+use crate::platform::windows::sheet::{Occlusion, sheet_layer};
 use crate::platform::windows::sidebar::NativeSidebar;
 use crate::platform::windows::surface::{WinHost, gpui_hwnd};
 use crate::platform::windows::window::windows_build;
@@ -21,6 +22,7 @@ pub fn native_root(child: impl IntoElement) -> NativeRoot {
         content: Some(child.into_any_element()),
         child: None,
         chrome: Pixels::ZERO,
+        occlusion: None,
     }
 }
 
@@ -89,6 +91,7 @@ pub struct NativeRoot {
     child: Option<AnyElement>,
     /// The title bar's height, which the pane starts below with the menu bar.
     chrome: Pixels,
+    occlusion: Option<Occlusion>,
 }
 
 impl NativeRoot {
@@ -137,6 +140,8 @@ impl NativeRoot {
             pane.toggle_in_title_bar(extended);
         }
         let title = extended.then(|| titlebar::title_bar(window, cx, pane));
+        let (sheets, occlusion) = sheet_layer(window, cx).unzip();
+        self.occlusion = occlusion;
         let layer = left.map(|left| {
             div()
                 .absolute()
@@ -151,6 +156,7 @@ impl NativeRoot {
                 .rounded_tl(px(8.))
         });
         div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -174,6 +180,7 @@ impl NativeRoot {
                             .child(toast_layer()),
                     ),
             )
+            .children(sheets)
             .into_any_element()
     }
 
@@ -196,6 +203,9 @@ impl NativeRoot {
             }
         });
         menus::flush(cx);
+        if let Some(occlusion) = &self.occlusion {
+            occlusion.apply(window, cx);
+        }
         child.paint(window, cx);
         sidebar::sync(window, cx, self.chrome + menus::bar_height(), bounds);
         host.commit();

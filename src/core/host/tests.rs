@@ -353,6 +353,25 @@ fn alpha_set_while_painting_fades_the_clip() {
 }
 
 #[test]
+fn views_under_the_occluder_hide_until_it_lifts() {
+    let rig = Rig::new();
+    rig.host.set_occluder(Some(bounds(100., 100., 200., 200.)));
+    rig.place_at(1, bounds(150., 150., 40., 20.), window());
+    rig.place_at(2, bounds(600., 600., 40., 20.), window());
+    rig.host.set_occluder(None);
+    rig.place_at(3, bounds(150., 150., 40., 20.), window());
+    let ops = rig.take_ops();
+    assert!(ops.contains(&Op::Hidden(rig.clip(1), true)));
+    assert!(
+        !ops.iter()
+            .any(|op| matches!(op, Op::Hidden(..)) && *op != Op::Hidden(rig.clip(1), true))
+    );
+    rig.commit();
+    rig.place_at(1, bounds(150., 150., 40., 20.), window());
+    assert!(rig.take_ops().contains(&Op::Hidden(rig.clip(1), false)));
+}
+
+#[test]
 fn views_created_around_older_ones_stack_in_paint_order() {
     let order = [1, 2, 10, 11, 3, 4, 12];
     let new = |key: &u64| *key < 10;
