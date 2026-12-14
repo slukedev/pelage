@@ -1274,6 +1274,12 @@ fn diag_dump(page: &UIViewController, scroll: &UIScrollView) {
             eprintln!("DIAG added edge interaction to {:p}", &*bar);
         }
     }
+    if std::env::var_os("PELAGE_IOS_REPARENT").is_some() {
+        if let Some(view) = page.view() {
+            view.addSubview(scroll);
+            eprintln!("DIAG moved the list into the page view {:p}", &*view);
+        }
+    }
     let page = page.retain();
     let scroll = scroll.retain();
     let block =
