@@ -14,8 +14,8 @@ use gpui::{
     GpuSpecs, Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
     PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
     Scene, Size, TextInputConfiguration, TextInputStateChange, WindowAppearance,
-    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowInsets, WindowParams,
-    WindowVisibility, px, size,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowInsets, WindowKind,
+    WindowParams, WindowVisibility, px, size,
 };
 use gpui_apple::metal_renderer::MetalRenderer;
 use objc2::{
@@ -94,6 +94,8 @@ pub(crate) struct WindowState {
     visible: Cell<bool>,
     closed: Cell<bool>,
     attached: Cell<bool>,
+    /// A dialog window: presented by the app over another window, never the scene's content.
+    presented_kind: bool,
     frame_requested: Cell<bool>,
     presented: Cell<bool>,
     force_render: Cell<bool>,
@@ -364,6 +366,33 @@ impl WindowState {
         self.update_geometry();
         self.update_safe_area();
         self.request_frame();
+    }
+
+    /// A presented window's view entered or left a UIKit window: it draws only while shown.
+    pub(crate) fn presented_moved(self: &Rc<Self>, shown: bool) {
+        if !self.presented_kind || self.closed.get() || self.attached.get() == shown {
+            return;
+        }
+        self.attached.set(shown);
+        if !shown {
+            self.stop_display_link();
+            return;
+        }
+        if let Some(platform) = platform_state() {
+            *self.display.borrow_mut() = platform.display();
+            self.active.set(platform.scene_is_active());
+            self.visible.set(platform.scene_is_foreground());
+        }
+        self.force_render.set(true);
+        self.request_frame();
+    }
+
+    pub(crate) fn is_presented_kind(&self) -> bool {
+        self.presented_kind
+    }
+
+    pub(crate) fn is_attached(&self) -> bool {
+        self.attached.get()
     }
 
     pub(crate) fn scene_disconnected(self: &Rc<Self>) {
@@ -730,6 +759,11 @@ impl Drop for WindowState {
         self.accessibility.take();
         self.view.ivars().clear();
         self.controller.clear();
+        if self.presented_kind
+            && let Some(presenter) = self.controller.presentingViewController()
+        {
+            presenter.dismissViewControllerAnimated_completion(true, None);
+        }
         if let Some(window) = self.view.window() {
             let is_root = window
                 .rootViewController()
@@ -748,7 +782,7 @@ impl IosWindow {
     pub(crate) fn new(
         platform: &PlatformState,
         handle: AnyWindowHandle,
-        _params: WindowParams,
+        params: WindowParams,
     ) -> Self {
         let mtm = platform.mtm;
         let display = platform.display();
@@ -793,6 +827,7 @@ impl IosWindow {
                 visible: Cell::new(true),
                 closed: Cell::new(false),
                 attached: Cell::new(false),
+                presented_kind: matches!(params.kind, WindowKind::Dialog),
                 frame_requested: Cell::new(false),
                 presented: Cell::new(false),
                 force_render: Cell::new(true),

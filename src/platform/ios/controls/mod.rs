@@ -148,7 +148,7 @@ fn nsstring_is(text: &NSString, want: &str) -> bool {
 }
 
 /// An SF Symbol drawn at the text style's size and weight, so it scales with Dynamic Type.
-fn symbol_image(name: &str, style: TextStyle) -> Option<Retained<UIImage>> {
+pub(crate) fn symbol_image(name: &str, style: TextStyle) -> Option<Retained<UIImage>> {
     let configuration = UIImageSymbolConfiguration::configurationWithTextStyle_scale(
         text_style(style),
         UIImageSymbolScale::Medium,

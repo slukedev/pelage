@@ -30,8 +30,12 @@ pub(crate) mod root;
 #[cfg(target_os = "ios")]
 pub(crate) mod scroll;
 #[cfg(target_os = "ios")]
+pub(crate) mod sheet;
+#[cfg(target_os = "ios")]
 pub mod sidebar;
 #[cfg(target_os = "ios")]
 pub(crate) mod system;
+#[cfg(target_os = "ios")]
+pub mod tabs;
 #[cfg(target_os = "ios")]
 pub(crate) mod uikit;

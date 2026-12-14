@@ -47,7 +47,7 @@ use pelage::{
 use pelage::surfaces::SurfaceEdge;
 use pelage::{
     NativePopover, NativeSheet, PopoverBehavior, PopoverOptions, ShareItem, SurfaceAnchor,
-    native_anchor, present_popover, present_share_picker, present_sheet,
+    native_anchor, present_appkit_sheet, present_popover, present_share_picker,
 };
 
 use pelage::tokens::{
@@ -59,6 +59,12 @@ use pelage::{
     Alert, AlertRole, AlertStyle, FormRow, FormSection, NativeForm, Toast, ToastPriority,
     dismiss_toast, form_button_row, form_row, form_section, native_form, present_alert,
     show_toast,
+};
+
+use pelage::{
+    BarItem, Detent, NativeNavigation, NativePage, NativePages, PageRef, Sheet, SheetError,
+    SwipeAction, Tab, TabAccessory, bar_button, bar_group, bar_menu, dismiss_sheet, native_page,
+    native_pages, present_sheet, sheet, swipe_action, tab, tab_accessory,
 };
 
 use pelage::{

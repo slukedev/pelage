@@ -42,6 +42,9 @@ jobs:
       # The window, light and dark, as every pull request's macOS preview.
       - name: Smoke the gallery
         run: scripts/macos/smoke.sh target/release/examples/gallery shots 6
+      # Tabs as the sidebar, with the New Item sheet attached to the window.
+      - name: Smoke the tabs
+        run: scripts/macos/smoke.sh target/release/examples/tabs shots 6
       - run: cargo build --locked --release --examples --features private-api
       # The vendored gpui crates are checked upstream; ours are gated here.
       - run: cargo clippy --locked --release --all-targets -- -D warnings
@@ -118,6 +121,13 @@ jobs:
         env:
           UDID: ${{ steps.simulator.outputs.udid }}
           SMOKE_BINARY: target/aarch64-apple-ios-sim/release/examples/${{ env.SMOKE_EXAMPLE }}
+
+      # The tab bar, a page's bar buttons and the New Item sheet at its medium detent.
+      - name: Smoke the tabs on the simulator
+        run: scripts/ios/smoke.sh tabs "$UDID" shots "$SMOKE_SECONDS"
+        env:
+          UDID: ${{ steps.simulator.outputs.udid }}
+          SMOKE_BINARY: target/aarch64-apple-ios-sim/release/examples/tabs
 
       - name: Upload the iOS smoke
         if: always() && hashFiles('shots/**') != ''

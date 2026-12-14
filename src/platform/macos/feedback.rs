@@ -444,6 +444,7 @@ fn flatten(row: FormRow, depth: usize, window: &mut Window, cx: &mut App, out: &
         enabled,
         destructive: _,
         kind,
+        swipe: _,
     } = row;
     let inset = ROW_INSET + NEST_INSET * depth as f32;
     let mut trailing: Option<AnyElement> = None;

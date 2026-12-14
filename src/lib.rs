@@ -137,8 +137,6 @@ pub use platform::android::root::{
 pub use platform::android::sidebar::{self, *};
 #[cfg(target_os = "android")]
 pub use platform::android::system::tokens;
-#[cfg(not(target_os = "android"))]
-pub use platform::pages::NativeNavigation;
 
 #[cfg(target_os = "ios")]
 pub use platform::ios::host::{NativeHost, NativeRead, Slot, Target, wire};
@@ -157,7 +155,11 @@ pub use platform::ios::sidebar::{self, *};
 #[cfg(target_os = "ios")]
 pub use platform::ios::system::tokens;
 #[cfg(target_os = "ios")]
+pub use platform::ios::tabs::NativeNavigation;
+#[cfg(target_os = "ios")]
 pub use platform::ios::uikit::{fitting_size, fitting_size_keyed, focus_gpui};
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub use platform::pages::NativeNavigation;
 
 #[cfg(target_os = "linux")]
 pub use platform::linux::chrome::frame::window_options;

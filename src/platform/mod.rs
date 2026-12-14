@@ -58,7 +58,7 @@ pub(crate) mod macos;
 #[path = "macos/app_services/rules.rs"]
 mod macos_app_services_rules;
 // Tabs as the sidebar where no realizer shows them as tabs yet.
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub(crate) mod pages;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) mod shell_dialogs;
