@@ -139,6 +139,14 @@ jobs:
           SMOKE_BINARY: target/aarch64-apple-ios-sim/release/examples/tabs
           SMOKE_NAME: tabs-plain
           SIMCTL_CHILD_NG_TABS_PLAIN: "1"
+      # Today scrolled partway: rows under the folded bar and the tab bar.
+      - name: Smoke the tabs scrolled on the simulator
+        run: scripts/ios/smoke.sh tabs "$UDID" shots "$SMOKE_SECONDS"
+        env:
+          UDID: ${{ steps.simulator.outputs.udid }}
+          SMOKE_BINARY: target/aarch64-apple-ios-sim/release/examples/tabs
+          SMOKE_NAME: tabs-scrolled
+          SIMCTL_CHILD_NG_TABS_SCROLL: "1"
       - name: Smoke the tabs with the sheet on the simulator
         run: scripts/ios/smoke.sh tabs "$UDID" shots "$SMOKE_SECONDS"
         env:
