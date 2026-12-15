@@ -49,7 +49,7 @@ use crate::core::sidebar::model::{Model, Node};
 use crate::core::sidebar::plan::plan_diff;
 pub use crate::core::sidebar::{
     PaneAlign, SidebarDiff, SidebarDrop, SidebarExpand, SidebarIcon, SidebarItem, SidebarMetrics,
-    SidebarMove, SidebarRowSize, sidebar_group, sidebar_item,
+    SidebarMove, SidebarRowDrop, SidebarRowSize, sidebar_group, sidebar_item,
 };
 
 pub const BADGE_GAP: f64 = 6.0;
@@ -89,6 +89,9 @@ pub struct SidebarOptions {
     /// Re-parent [`crate::Layer::Below`] containers into the content pane and mirror GPUI's frame.
     pub adopt_below_layer: bool,
     pub reorderable: bool,
+    /// Rows set [`draggable`](SidebarItem::draggable) drag onto rows that accept drops,
+    /// reported by `on_drop_row`. macOS sets up the drag when the sidebar is installed.
+    pub draggable_rows: bool,
     pub content_min_thickness: Pixels,
     pub backdrop: Option<Material>,
     /// A separator-coloured line down the sidebar's trailing edge.
@@ -108,6 +111,7 @@ impl Default for SidebarOptions {
             align: PaneAlign::WindowAligned,
             adopt_below_layer: true,
             reorderable: false,
+            draggable_rows: false,
             content_min_thickness: px(0.),
             backdrop: Some(Material::Card),
             edge_rule: false,
@@ -148,6 +152,7 @@ type SelectHandler = Rc<dyn Fn(&Option<SharedString>, &mut Window, &mut App)>;
 type ReorderHandler = Rc<dyn Fn(&SidebarMove, &mut Window, &mut App)>;
 type EjectHandler = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 type DropHandler = Rc<dyn Fn(&SidebarDrop, &mut Window, &mut App)>;
+type DropRowHandler = Rc<dyn Fn(&SidebarRowDrop, &mut Window, &mut App)>;
 type ExpandHandler = Rc<dyn Fn(&SidebarExpand, &mut Window, &mut App)>;
 type MenuHandler = Rc<dyn Fn(&SharedString) -> Vec<MenuEntry>>;
 type MenuPickHandler = Rc<dyn Fn(&SharedString, usize, &mut Window, &mut App)>;
@@ -159,6 +164,9 @@ struct Shared {
     on_reorder: RefCell<Option<ReorderHandler>>,
     on_eject: RefCell<Option<EjectHandler>>,
     on_drop_paths: RefCell<Option<DropHandler>>,
+    on_drop_row: RefCell<Option<DropRowHandler>>,
+    /// Rows move within their parent; otherwise only draggable rows drag, onto others.
+    reorderable: bool,
     on_expand: RefCell<Option<ExpandHandler>>,
     on_menu: RefCell<Option<(MenuHandler, MenuPickHandler)>>,
     menu_row: RefCell<Option<SharedString>>,
@@ -537,6 +545,12 @@ impl NativeSidebar {
 
     pub fn on_drop_paths(&self, handler: impl Fn(&SidebarDrop, &mut Window, &mut App) + 'static) {
         *self.0.shared.on_drop_paths.borrow_mut() = Some(Rc::new(handler));
+    }
+
+    /// A [`draggable`](SidebarItem::draggable) row dropped on one that
+    /// [`accepts_drops`](SidebarItem::accepts_drops); needs `draggable_rows` at install.
+    pub fn on_drop_row(&self, handler: impl Fn(&SidebarRowDrop, &mut Window, &mut App) + 'static) {
+        *self.0.shared.on_drop_row.borrow_mut() = Some(Rc::new(handler));
     }
 
     pub fn on_eject(&self, handler: impl Fn(&SharedString, &mut Window, &mut App) + 'static) {
@@ -1022,6 +1036,7 @@ impl PaneShared {
                 (cv_size.width - (pane_in_cv.origin.x + pane_in_cv.size.width) + safe.right) as f32,
             ),
             bottom: px((pane_in_cv.origin.y + safe.bottom) as f32),
+            chrome: gpui::Size::default(),
             thickness: px(pane_in_cv.origin.x as f32),
             collapsed: pane_in_cv.origin.x <= 1.0,
         };
@@ -1356,6 +1371,8 @@ fn build(window: &mut Window, cx: &mut App, options: SidebarOptions) -> NativeSi
         on_reorder: RefCell::new(None),
         on_eject: RefCell::new(None),
         on_drop_paths: RefCell::new(None),
+        on_drop_row: RefCell::new(None),
+        reorderable: options.reorderable,
         on_expand: RefCell::new(None),
         on_menu: RefCell::new(None),
         menu_row: RefCell::new(None),
@@ -1368,14 +1385,15 @@ fn build(window: &mut Window, cx: &mut App, options: SidebarOptions) -> NativeSi
     });
     let menu = NSMenu::new(mtm);
     menu.setAutoenablesItems(false);
-    let source = if options.reorderable {
+    let drags = options.reorderable || options.draggable_rows;
+    let source = if drags {
         ReorderSource::attach(mtm, shared.clone(), &outline, &menu)
     } else {
         OutlineSource::attach(mtm, shared.clone(), &outline, &menu)
     };
     unsafe { outline.setMenu(Some(&menu)) };
     let mut dragged_types = vec![unsafe { NSPasteboardTypeFileURL }.retain()];
-    if options.reorderable {
+    if drags {
         dragged_types.push(ns_string!(ROW_PASTEBOARD_TYPE).retain());
         outline.setDraggingSourceOperationMask_forLocal(NSDragOperation::Move, true);
         outline.setDraggingSourceOperationMask_forLocal(NSDragOperation::empty(), false);

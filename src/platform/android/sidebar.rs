@@ -19,7 +19,7 @@ use crate::core::sidebar::model::Model;
 use crate::core::sidebar::plan::{Plan, plan_diff};
 pub use crate::core::sidebar::{
     PaneAlign, SidebarDiff, SidebarDrop, SidebarExpand, SidebarIcon, SidebarItem, SidebarMetrics,
-    SidebarMove, SidebarRowSize, sidebar_group, sidebar_item,
+    SidebarMove, SidebarRowDrop, SidebarRowSize, sidebar_group, sidebar_item,
 };
 use crate::core::value::{NativeDispatch, hash_of};
 use crate::platform::android::batch::{Kind, Prop};
@@ -73,6 +73,9 @@ pub struct SidebarOptions {
     pub adopt_below_layer: bool,
     /// macOS only; ignored elsewhere.
     pub reorderable: bool,
+    /// Rows set [`draggable`](SidebarItem::draggable) drag onto rows that accept drops,
+    /// reported by `on_drop_row`. macOS sets up the drag when the sidebar is installed.
+    pub draggable_rows: bool,
     /// macOS only; ignored elsewhere.
     pub content_min_thickness: Pixels,
     /// macOS only; ignored elsewhere.
@@ -92,6 +95,7 @@ impl Default for SidebarOptions {
             align: PaneAlign::WindowAligned,
             adopt_below_layer: true,
             reorderable: false,
+            draggable_rows: false,
             content_min_thickness: px(0.),
             edge_rule: false,
         }
@@ -323,6 +327,8 @@ impl NativeSidebar {
 
     /// macOS only; ignored elsewhere.
     pub fn on_drop_paths(&self, _: impl Fn(&SidebarDrop, &mut Window, &mut App) + 'static) {}
+    /// Not on Android: rows do not drag, so this never fires.
+    pub fn on_drop_row(&self, _: impl Fn(&SidebarRowDrop, &mut Window, &mut App) + 'static) {}
 
     /// macOS only; ignored elsewhere.
     pub fn on_eject(&self, _: impl Fn(&SharedString, &mut Window, &mut App) + 'static) {}

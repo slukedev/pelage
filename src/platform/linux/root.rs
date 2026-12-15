@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, AnyView, App, Bounds, ElementId, Global, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Pixels, SharedString, StatefulInteractiveElement, StyleRefinement,
-    Styled, Window, WindowId, div, prelude::FluentBuilder, px,
+    KeyDownEvent, MouseButton, ParentElement, Pixels, SharedString, StyleRefinement, Styled,
+    Window, WindowId, div, prelude::FluentBuilder, px, size,
 };
 
 use super::chrome::frame::{self, corners};
@@ -23,8 +23,10 @@ use super::glyph::Glyph;
 use super::menus;
 use super::popover::{self, Placement};
 use super::style::palette;
+use super::tokens::adwaita::metrics as m;
 use crate::controls::toast::toast_layer;
 use crate::core::element::{ComposedElement, composed_element};
+use crate::core::sidebar::SidebarMetrics;
 use crate::core::value::{NativeHandler, NativeValue};
 
 pub fn native_root(child: impl IntoElement) -> NativeRoot {
@@ -33,6 +35,7 @@ pub fn native_root(child: impl IntoElement) -> NativeRoot {
         child: Some(child.into_any_element()),
         title: None,
         subtitle: None,
+        sidebar_title: None,
         start: Vec::new(),
         end: Vec::new(),
         header: true,
@@ -46,24 +49,30 @@ pub struct NativeRoot {
     child: Option<AnyElement>,
     title: Option<SharedString>,
     subtitle: Option<SharedString>,
+    sidebar_title: Option<SharedString>,
     start: Vec<AnyElement>,
     end: Vec<AnyElement>,
     header: bool,
 }
 
 impl NativeRoot {
-    /// The window's title, centred in the header bar; with a sidebar beside the content it heads
-    /// the sidebar instead, as `AdwNavigationSplitView` does. Linux only; elsewhere set the
-    /// window's.
+    /// The content's title, centered in its header bar with the subtitle under it, as
+    /// `AdwWindowTitle` draws them. Linux only; elsewhere set the window's.
     pub fn title(mut self, title: impl Into<SharedString>) -> Self {
         self.title = Some(title.into());
         self
     }
 
-    /// Under the title; with a sidebar it is the content's own title (the page shown), alone in
-    /// the content's header bar. Linux only; ignored elsewhere.
+    /// Under the title, smaller and dimmed. Linux only; ignored elsewhere.
     pub fn subtitle(mut self, subtitle: impl Into<SharedString>) -> Self {
         self.subtitle = Some(subtitle.into());
+        self
+    }
+
+    /// Heads the sidebar's own header bar, usually the app's name, as `AdwNavigationSplitView`
+    /// apps do; it is also the window's title. Linux only; ignored elsewhere.
+    pub fn sidebar_title(mut self, title: impl Into<SharedString>) -> Self {
+        self.sidebar_title = Some(title.into());
         self
     }
 
@@ -162,12 +171,12 @@ impl ComposedElement for NativeRoot {
             menu_bounds: Bounds::default(),
             actions: Vec::new(),
         });
-        if state.read(cx).title != self.title {
-            if let Some(title) = &self.title {
+        let window_title = self.sidebar_title.clone().or_else(|| self.title.clone());
+        if state.read(cx).title != window_title {
+            if let Some(title) = &window_title {
                 window.set_window_title(title);
             }
-            let title = self.title.clone();
-            state.update(cx, |state, _| state.title = title);
+            state.update(cx, |state, _| state.title = window_title);
         }
 
         let root_focus = state.read(cx).focus.clone();
@@ -180,13 +189,18 @@ impl ComposedElement for NativeRoot {
             .take()
             .unwrap_or_else(|| div().into_any_element());
         let sidebar = NativeSidebar::get(window, cx);
-        let layout = sidebar.as_ref().map(|s| sidebar::layout(s, window, &p));
+        let (frame_width, frame_height) = frame::insets(window);
+        let available = window.viewport_size().width - frame_width;
+        let layout = sidebar
+            .as_ref()
+            .map(|s| sidebar::layout(s, available, window, &p));
         let active = window.is_window_active();
         let corner = corners(window, &p);
+        let pushed = layout.as_ref().is_some_and(|l| l.pushed);
 
         let side_by_side = layout
             .as_ref()
-            .filter(|l| !l.overlay && l.visible > 0.)
+            .filter(|l| !l.pushed && l.visible > 0.)
             .map(|l| l.width * l.visible);
         let sidebar_header = side_by_side.filter(|_| layout.as_ref().is_some_and(|l| l.toolbar));
         // Adwaita's bars are flat over their pane (`AdwToolbarView`); Breeze's take the header
@@ -196,6 +210,11 @@ impl ComposedElement for NativeRoot {
             (false, _) => gpui::transparent_black(),
             (true, true) => p.headerbar_bg,
             (true, false) => p.headerbar_backdrop,
+        };
+        let sidebar_bg = if active {
+            p.sidebar_bg
+        } else {
+            p.sidebar_backdrop
         };
         let primary = menus::has_primary_menu(window, cx)
             .then(|| primary_menu_button(&state, &p, window, cx));
@@ -225,186 +244,288 @@ impl ComposedElement for NativeRoot {
             )
         });
 
-        let overlay_toggle = sidebar
-            .clone()
-            .filter(|_| layout.as_ref().is_some_and(|l| l.overlay))
-            .map(|sidebar| {
-                flat_symbol_button(
-                    "ng-sidebar-toggle",
-                    shape(Glyph::Menu, px(16.), p.headerbar_fg),
-                    &p,
-                    move |window, _| {
-                        sidebar::toggle_overlay(&sidebar);
-                        window.refresh();
-                    },
-                )
-                .into_any_element()
-            });
-
-        let mut end = std::mem::take(&mut self.end);
-        let mut start = overlay_toggle.into_iter().collect::<Vec<_>>();
-        start.append(&mut self.start);
-        let (sidebar_end, content_title, content_subtitle) = match (&sidebar, sidebar_header) {
-            (None, _) => {
-                end.extend(primary);
-                (None, self.title.clone(), self.subtitle.clone())
-            }
-            (Some(_), Some(_)) => (primary, self.subtitle.clone(), None),
-            (Some(_), None) => {
-                end.extend(primary);
-                (None, self.subtitle.clone().or(self.title.clone()), None)
-            }
+        let header_height = if self.header {
+            px(m::HEADERBAR_TITLEBAR_MIN_HEIGHT) + if raised { px(1.) } else { px(0.) }
+        } else {
+            px(0.)
         };
+        publish_metrics(
+            sidebar.as_ref(),
+            size(
+                frame_width + side_by_side.unwrap_or_default(),
+                frame_height + header_height,
+            ),
+            window,
+            cx,
+        );
 
-        let header = self.header.then(|| {
-            let content = header_bar::bar(
-                "ng-header",
-                Bar {
-                    title: content_title,
-                    subtitle: content_subtitle,
-                    start,
-                    end,
-                    start_controls: side_by_side.is_none(),
-                    end_controls: true,
-                    bg: header_bg,
-                    active,
-                },
-                &p,
-                window,
-                cx,
-            );
-            match sidebar_header {
-                Some(width) => div()
-                    .flex()
-                    .flex_none()
-                    .child(
-                        div()
-                            .relative()
-                            .flex_none()
-                            .w(width)
-                            .overflow_hidden()
-                            .rounded_tl(corner.top_left)
-                            .bg(if active {
-                                p.sidebar_bg
-                            } else {
-                                p.sidebar_backdrop
-                            })
-                            .child(div().w(layout.as_ref().map_or(width, |l| l.width)).child(
-                                header_bar::bar(
-                                    "ng-sidebar-header",
-                                    Bar {
-                                        title: self.title.clone(),
-                                        subtitle: None,
-                                        start: Vec::new(),
-                                        end: sidebar_end.into_iter().collect(),
-                                        start_controls: true,
-                                        end_controls: false,
-                                        bg: gpui::transparent_black(),
-                                        active,
-                                    },
-                                    &p,
-                                    window,
-                                    cx,
-                                ),
-                            ))
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top_0()
-                                    .bottom_0()
-                                    .right_0()
-                                    .w(px(1.))
-                                    .bg(p.sidebar_border),
-                            ),
+        let line =
+            || (self.header && raised).then(|| div().h(px(1.)).flex_none().bg(p.headerbar_shade));
+        let header_line = line();
+        let undershoot = (self.header && !raised).then(|| undershoot::undershoot(&p));
+        let mut end = std::mem::take(&mut self.end);
+        let mut start = std::mem::take(&mut self.start);
+
+        let (header, body) = match (&sidebar, &layout) {
+            (Some(sidebar), Some(layout)) if layout.pushed => {
+                // A collapsed `AdwNavigationSplitView`: the sidebar's page, and the content's
+                // pushed over it with a back button.
+                let back = {
+                    let sidebar = sidebar.clone();
+                    flat_symbol_button(
+                        "ng-sidebar-back",
+                        shape(Glyph::PanStart, px(16.), p.headerbar_fg),
+                        &p,
+                        move |window, _| {
+                            sidebar::show_page(&sidebar, false);
+                            window.refresh();
+                        },
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .rounded_tr(corner.top_right)
-                            .overflow_hidden()
-                            .bg(header_bg)
-                            .child(content),
+                    .into_any_element()
+                };
+                start.insert(0, back);
+                let bar = |id: &'static str, parts: Bar, window: &mut Window, cx: &mut App| {
+                    self.header
+                        .then(|| header_bar::bar(id, parts, &p, window, cx))
+                        .map(|bar| {
+                            div()
+                                .flex_none()
+                                .rounded_tl(corner.top_left)
+                                .rounded_tr(corner.top_right)
+                                .overflow_hidden()
+                                .bg(header_bg)
+                                .child(bar)
+                        })
+                };
+                let t = layout.page;
+                let sidebar_page = (t < 1.).then(|| {
+                    page_column(
+                        bar(
+                            "ng-sidebar-header",
+                            Bar {
+                                title: self.sidebar_title.clone(),
+                                subtitle: None,
+                                start: Vec::new(),
+                                end: primary.into_iter().collect(),
+                                start_controls: true,
+                                end_controls: true,
+                                bg: gpui::transparent_black(),
+                                active,
+                            },
+                            window,
+                            cx,
+                        ),
+                        line(),
+                        sidebar::pane(sidebar, corner.bottom_left, window, cx),
+                        (self.header && !raised).then(|| undershoot::undershoot(&p)),
                     )
-                    .into_any_element(),
-                None => div()
+                    .bg(sidebar_bg)
                     .rounded_tl(corner.top_left)
                     .rounded_tr(corner.top_right)
-                    .overflow_hidden()
-                    .bg(header_bg)
-                    .child(content)
-                    .into_any_element(),
-            }
-        });
-        let header_line =
-            (self.header && raised).then(|| div().h(px(1.)).flex_none().bg(p.headerbar_shade));
-        let undershoot = (self.header && !raised).then(|| undershoot::undershoot(&p));
-
-        let body = match (&sidebar, &layout) {
-            (Some(sidebar), Some(layout)) if !layout.overlay => div()
-                .relative()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .when(layout.visible > 0., |this| {
-                    this.child(
-                        div()
-                            .relative()
-                            .flex_none()
-                            .w(layout.width * layout.visible)
-                            .overflow_hidden()
-                            .rounded_bl(corner.bottom_left)
-                            .child(div().w(layout.width).h_full().child(sidebar::pane(
-                                sidebar,
-                                corner.bottom_left,
-                                window,
-                                cx,
-                            )))
-                            .child(sidebar::edge(sidebar, &p)),
+                });
+                let content_page = (t > 0.).then(|| {
+                    page_column(
+                        bar(
+                            "ng-header",
+                            Bar {
+                                title: self.title.clone(),
+                                subtitle: self.subtitle.clone(),
+                                start,
+                                end,
+                                start_controls: true,
+                                end_controls: true,
+                                bg: gpui::transparent_black(),
+                                active,
+                            },
+                            window,
+                            cx,
+                        ),
+                        header_line,
+                        child,
+                        undershoot,
                     )
-                })
-                .child(div().relative().flex_1().min_w_0().h_full().child(child))
-                .children(undershoot),
-            (Some(sidebar), Some(layout)) => {
-                let width = layout.width;
-                let offset = width * (layout.visible - 1.);
-                let close = sidebar.clone();
-                div()
+                    .bg(p.window_bg)
+                    .rounded_tl(corner.top_left)
+                    .rounded_tr(corner.top_right)
+                });
+                let width = available;
+                let reduced = layout.reduced_motion;
+                let back_sidebar = sidebar.clone();
+                let pages = div()
+                    .id("ng-pages")
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .child(div().size_full().child(child))
-                    .children(undershoot)
-                    .when(layout.visible > 0., |this| {
-                        this.child(div().id("ng-sidebar-scrim").absolute().inset_0().on_click(
-                            move |_, window, _| {
-                                close.set_collapsed(true);
-                                window.refresh();
-                            },
-                        ))
-                        .child(
+                    .overflow_hidden()
+                    .rounded_bl(corner.bottom_left)
+                    .rounded_br(corner.bottom_right)
+                    .on_mouse_down(
+                        MouseButton::Navigate(gpui::NavigationDirection::Back),
+                        move |_, window, _| {
+                            sidebar::show_page(&back_sidebar, false);
+                            window.refresh();
+                        },
+                    )
+                    .children(sidebar_page.map(|page| {
+                        page.absolute()
+                            .inset_0()
+                            .when(t > 0. && reduced, |this| this.opacity(1. - t))
+                    }))
+                    .when(t > 0. && t < 1. && !reduced, |this| {
+                        // The page underneath dims as the new one covers it.
+                        this.child(
                             div()
                                 .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .left(offset)
-                                .w(width)
-                                .shadow(p.popover_shadow())
-                                .child(sidebar::pane(sidebar, px(0.), window, cx)),
+                                .inset_0()
+                                .bg(gpui::black().opacity(DIMMING * t)),
                         )
                     })
+                    .children(content_page.map(|page| {
+                        let page = page.absolute().top_0().bottom_0().w(width);
+                        if reduced {
+                            page.left_0().opacity(t)
+                        } else {
+                            page.left(width * (1. - t))
+                                .when(t < 1., |this| this.shadow(p.popover_shadow()))
+                        }
+                    }));
+                (None, pages.into_any_element())
             }
-            _ => div()
-                .relative()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .child(child)
-                .children(undershoot),
+            _ => {
+                let (sidebar_end, content_title, content_subtitle) =
+                    match (&sidebar, sidebar_header) {
+                        (Some(_), Some(_)) => (primary, self.title.clone(), self.subtitle.clone()),
+                        _ => {
+                            end.extend(primary);
+                            (None, self.title.clone(), self.subtitle.clone())
+                        }
+                    };
+                let header = self.header.then(|| {
+                    let content = header_bar::bar(
+                        "ng-header",
+                        Bar {
+                            title: content_title,
+                            subtitle: content_subtitle,
+                            start,
+                            end,
+                            start_controls: side_by_side.is_none(),
+                            end_controls: true,
+                            bg: header_bg,
+                            active,
+                        },
+                        &p,
+                        window,
+                        cx,
+                    );
+                    match sidebar_header {
+                        Some(width) => div()
+                            .flex()
+                            .flex_none()
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex_none()
+                                    .w(width)
+                                    .overflow_hidden()
+                                    .rounded_tl(corner.top_left)
+                                    .bg(sidebar_bg)
+                                    .child(
+                                        div().w(layout.as_ref().map_or(width, |l| l.width)).child(
+                                            header_bar::bar(
+                                                "ng-sidebar-header",
+                                                Bar {
+                                                    title: self.sidebar_title.clone(),
+                                                    subtitle: None,
+                                                    start: Vec::new(),
+                                                    end: sidebar_end.into_iter().collect(),
+                                                    start_controls: true,
+                                                    end_controls: false,
+                                                    bg: gpui::transparent_black(),
+                                                    active,
+                                                },
+                                                &p,
+                                                window,
+                                                cx,
+                                            ),
+                                        ),
+                                    )
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .top_0()
+                                            .bottom_0()
+                                            .right_0()
+                                            .w(px(1.))
+                                            .bg(p.sidebar_border),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .rounded_tr(corner.top_right)
+                                    .overflow_hidden()
+                                    .bg(header_bg)
+                                    .child(content),
+                            )
+                            .into_any_element(),
+                        None => div()
+                            .rounded_tl(corner.top_left)
+                            .rounded_tr(corner.top_right)
+                            .overflow_hidden()
+                            .bg(header_bg)
+                            .child(content)
+                            .into_any_element(),
+                    }
+                });
+                let body = match (&sidebar, &layout) {
+                    (Some(sidebar), Some(layout)) => div()
+                        .relative()
+                        .flex()
+                        .flex_1()
+                        .min_h_0()
+                        .when(layout.visible > 0., |this| {
+                            this.child(
+                                div()
+                                    .relative()
+                                    .flex_none()
+                                    .w(layout.width * layout.visible)
+                                    .overflow_hidden()
+                                    .rounded_bl(corner.bottom_left)
+                                    .child(div().w(layout.width).h_full().child(sidebar::pane(
+                                        sidebar,
+                                        corner.bottom_left,
+                                        window,
+                                        cx,
+                                    )))
+                                    .child(sidebar::edge(sidebar, &p)),
+                            )
+                        })
+                        .child(div().relative().flex_1().min_w_0().h_full().child(child))
+                        .children(undershoot),
+                    _ => div()
+                        .relative()
+                        .flex()
+                        .flex_1()
+                        .min_h_0()
+                        .child(child)
+                        .children(undershoot),
+                };
+                let header = header.map(|header| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .child(header)
+                        .children(header_line)
+                        .into_any_element()
+                });
+                (header, body.into_any_element())
+            }
         };
-
         let default_window = window_id;
         let toggle = NativeSidebar::get(window, cx);
+        let back = toggle.clone().filter(|_| pushed);
         let content = div()
             .id(self.id.clone())
             .key_context("NativeRoot")
@@ -434,6 +555,15 @@ impl ComposedElement for NativeRoot {
                     }
                     return;
                 }
+                let alt_only = mods.alt && !mods.control && !mods.shift && !mods.platform;
+                if keystroke.key == "left" && alt_only {
+                    if let Some(sidebar) = &back {
+                        cx.stop_propagation();
+                        sidebar::show_page(sidebar, false);
+                        window.refresh();
+                    }
+                    return;
+                }
                 if keystroke.key != "enter" || mods.modified() {
                     return;
                 }
@@ -449,7 +579,6 @@ impl ComposedElement for NativeRoot {
                 })
             })
             .children(header)
-            .children(header_line)
             .child(body)
             .children(menu_panel)
             .child(toast_layer())
@@ -460,6 +589,55 @@ impl ComposedElement for NativeRoot {
 }
 
 composed_element!(NativeRoot);
+
+/// `AdwNavigationView`'s dimming of the page underneath a push.
+const DIMMING: f32 = 0.12;
+
+/// One page of a collapsed split view: its header bar over its pane.
+fn page_column(
+    header: Option<gpui::Div>,
+    line: Option<gpui::Div>,
+    body: AnyElement,
+    undershoot: Option<AnyElement>,
+) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .size_full()
+        .children(header)
+        .children(line)
+        .child(
+            div()
+                .relative()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .child(body)
+                .children(undershoot),
+        )
+}
+
+/// Where the app's content goes: the inspector is an inset as elsewhere, and the window frame,
+/// the header bar and a sidebar beside the content are [`SidebarMetrics::chrome`].
+fn publish_metrics(
+    sidebar: Option<&NativeSidebar>,
+    chrome: gpui::Size<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let metrics = SidebarMetrics {
+        chrome,
+        ..sidebar.map(NativeSidebar::metrics).unwrap_or_default()
+    };
+    if cx.try_global::<SidebarMetrics>() == Some(&metrics) {
+        return;
+    }
+    let handle = window.window_handle();
+    cx.defer(move |cx| {
+        cx.set_global(metrics);
+        let _ = handle.update(cx, |_, window, _| window.refresh());
+    });
+}
 
 fn primary_menu_button(
     state: &gpui::Entity<RootState>,

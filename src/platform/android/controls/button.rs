@@ -31,7 +31,7 @@ pub(crate) fn face(button: &NativeButton) -> Face<'_> {
         ),
         title: shown,
         symbol,
-        trailing: !button.symbol_only,
+        trailing: !button.symbol_only && !button.symbol_leads,
     }
 }
 

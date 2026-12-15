@@ -15,7 +15,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, Pixels, Point, Size, Style, Window, px, relative,
+    InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Point, Size, Style, Styled,
+    Window, div, px, relative,
 };
 
 use crate::controls::form::{Disclosure, FormRow, FormSection, NativeForm, RowKind};
@@ -34,11 +35,20 @@ const SWIPE: u64 = 4;
 
 impl ComposedElement for NativeForm {
     fn render(&mut self, _: &mut Window, _: &mut App) -> AnyElement {
-        FormList {
+        let list = FormList {
             id: self.id.clone(),
             sections: std::mem::take(&mut self.sections),
+        };
+        match self.header.take() {
+            Some(header) => div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(div().flex_none().child(header))
+                .child(list)
+                .into_any_element(),
+            None => list.into_any_element(),
         }
-        .into_any_element()
     }
 }
 

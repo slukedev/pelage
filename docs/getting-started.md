@@ -136,7 +136,9 @@ cargo run
 Android starts the app from its activity, so the launch code is a function that
 `android_main!` names. The macro expands to nothing elsewhere, and `main` stays for the desktop.
 `native_root` gives the window its platform chrome: a header bar on Linux, the title bar
-everywhere else. `.title` is shown in the Linux header bar; the others take the window title.
+everywhere else. `.title` and `.subtitle` are shown in the Linux header bar, as `AdwWindowTitle`
+draws them; with a sidebar, `.sidebar_title` heads the sidebar's own bar. The others take the
+window title.
 
 ### 3. The app's identity
 
@@ -379,7 +381,7 @@ draws only the visible rows.
 The content pane starts below a phone's bars and beside a sidebar:
 
 ```rust
-let inset = cx.try_global::<SidebarMetrics>().copied().unwrap_or_default();
+let inset = SidebarMetrics::current(cx);
 div().size_full().pl(inset.left).pt(inset.top).pr(inset.right).pb(inset.bottom)
 ```
 
@@ -387,7 +389,13 @@ and redraws when they change: `cx.observe_global::<SidebarMetrics>(|_, cx| cx.no
 
 On a wide window show the list and the selected item side by side; on a narrow one show one at
 a time with a back button. Decide by the content's width, not the platform, so a resized desktop
-window behaves like a phone.
+window behaves like a phone. `inset.content_size(window)` is that width and height: the window
+less the insets and whatever the root already lays the content beside (on Linux the window frame,
+the header bar and the sidebar).
+
+Rows the app marks `.draggable(true)` drag onto rows marked `.accepts_drops(true)` and arrive at
+`on_drop_row` (set `draggable_rows` in `SidebarOptions`); a `reorderable` sidebar's rows move
+within their parent and arrive at `on_reorder`. Both work on macOS and Linux.
 
 ### Menus and shortcuts
 

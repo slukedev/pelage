@@ -206,6 +206,11 @@ impl NativePopup {
         } else {
             UIButtonConfiguration::plainButtonConfiguration(mtm)
         };
+        // A face that is only a symbol is a plain image button showing its menu, as UIKit's are.
+        if let Some(name) = self.symbol_face() {
+            configuration.setImage(symbol_image(name, TextStyle::Body).as_deref());
+            return configuration;
+        }
         configuration.setTitle(Some(&NSString::from_str(self.face_title())));
         configuration.setIndicator(UIButtonConfigurationIndicator::Popup);
         let in_row = crate::platform::ios::feedback::in_form_row();
@@ -240,6 +245,7 @@ impl NativeElement for NativePopup {
     fn layout(&self, _: &mut Window, _: &mut App) -> Style {
         let inputs = (
             self.face_title(),
+            self.symbol_face(),
             self.tinted,
             self.pull_down,
             self.control_size,
