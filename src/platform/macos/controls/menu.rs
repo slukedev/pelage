@@ -15,11 +15,11 @@ use objc2::runtime::{AnyObject, Bool, Sel};
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityElement, NSAccessibilityRadioButtonRole, NSApplication,
-    NSAutoresizingMaskOptions, NSBezelStyle, NSBezierPath, NSBox, NSBoxType, NSButton, NSColor,
-    NSColorSystemEffect, NSControl, NSControlStateValueOn, NSEvent, NSEventModifierFlags, NSFont,
-    NSFontAttributeName, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration,
-    NSImageSymbolScale, NSImageView, NSMenu, NSMenuItem, NSPopUpButton, NSResponder,
-    NSStringDrawing, NSTextAlignment, NSTintProminence, NSTitlePosition, NSView,
+    NSAutoresizingMaskOptions, NSBezelStyle, NSBezierPath, NSBox, NSBoxType, NSButton,
+    NSCellImagePosition, NSColor, NSColorSystemEffect, NSControl, NSControlStateValueOn, NSEvent,
+    NSEventModifierFlags, NSFont, NSFontAttributeName, NSFontWeightSemibold, NSImage,
+    NSImageSymbolConfiguration, NSImageSymbolScale, NSImageView, NSMenu, NSMenuItem, NSPopUpButton,
+    NSResponder, NSStringDrawing, NSTextAlignment, NSTintProminence, NSTitlePosition, NSView,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSAttributedStringKey, NSCopying, NSDictionary, NSNumber, NSObject,
@@ -715,6 +715,13 @@ impl NativePopup {
         }
     }
 
+    /// A face that is only a symbol draws its image alone, as an action menu's gear does.
+    fn sync_image_position(&self, popup: &NSPopUpButton) {
+        if self.symbol_face().is_some() && popup.imagePosition() != NSCellImagePosition::ImageOnly {
+            popup.setImagePosition(NSCellImagePosition::ImageOnly);
+        }
+    }
+
     fn sync_face(&self, popup: &NSPopUpButton, active: bool) {
         let found = popup
             .subviews()
@@ -779,6 +786,7 @@ impl NativeElement for NativePopup {
             if let Some(menu) = probe.menu() {
                 sync_menu(mtm, &menu, &self.entries, None);
             }
+            self.sync_image_position(&probe);
             probe.fittingSize()
         });
         with_width(fitted, self.width)
@@ -805,6 +813,7 @@ impl NativeElement for NativePopup {
         if let Some(menu) = popup.menu() {
             sync_menu(popup.mtm(), &menu, &self.entries, None);
         }
+        self.sync_image_position(&popup);
 
         let wanted = self.selected as isize;
         let selectable = self

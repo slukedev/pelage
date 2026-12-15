@@ -156,6 +156,7 @@ pub fn native_button(id: impl Into<ElementId>, title: impl Into<String>) -> Nati
         title: title.into(),
         symbol: None,
         symbol_only: true,
+        symbol_leads: false,
         bezel: ButtonBezel::Automatic,
         control_size: ControlSize::default(),
         font_size: None,
@@ -176,6 +177,8 @@ pub struct NativeButton {
     pub(crate) title: String,
     pub(crate) symbol: Option<String>,
     pub(crate) symbol_only: bool,
+    /// With a title kept, the symbol comes before it rather than after.
+    pub(crate) symbol_leads: bool,
     pub(crate) bezel: ButtonBezel,
     pub(crate) control_size: ControlSize,
     pub(crate) font_size: Option<Pixels>,
@@ -202,12 +205,24 @@ impl NativeButton {
     pub fn symbol(mut self, name: impl Into<String>) -> Self {
         self.symbol = Some(name.into());
         self.symbol_only = true;
+        self.symbol_leads = false;
         self
     }
 
+    /// SF Symbol before the title, both drawn: `AdwButtonContent` on Linux, an icon and label
+    /// on Windows, `imagePosition` leading on macOS and the configuration's image on iOS.
+    pub fn leading_symbol(mut self, name: impl Into<String>) -> Self {
+        self.symbol = Some(name.into());
+        self.symbol_only = false;
+        self.symbol_leads = true;
+        self
+    }
+
+    /// SF Symbol after the title, both drawn.
     pub fn trailing_symbol(mut self, name: impl Into<String>) -> Self {
         self.symbol = Some(name.into());
         self.symbol_only = false;
+        self.symbol_leads = false;
         self
     }
 

@@ -50,8 +50,8 @@ pub use image::{NativeImage, native_image, native_raster, native_symbol};
 pub use label::{LabelAlign, NativeLabel, native_label};
 pub use link::{NativeLink, native_link};
 pub use menu::{
-    MenuEntry, MenuOrigin, MenuView, NativeContextMenu, NativePopup, native_context_menu,
-    native_popup,
+    MenuEntry, MenuOrigin, MenuView, NativeContextMenu, NativeMenuButton, NativePopup,
+    native_context_menu, native_menu_button, native_popup,
 };
 pub use navigation::{
     BarItem, NativePage, NativePages, PageRef, Tab, TabAccessory, bar_button, bar_group, bar_menu,

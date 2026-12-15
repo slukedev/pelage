@@ -217,10 +217,16 @@ impl ComposedElement for NativeButton {
         let title = (shape != Shape::Image && shape != Shape::Circular)
             .then(|| self.title.clone())
             .filter(|t| !t.is_empty());
-        let trailing = (shape == Shape::ImageText)
+        // `AdwButtonContent` leads with its icon; a trailing symbol follows the label.
+        let beside = (shape == Shape::ImageText)
             .then_some(self.symbol.as_deref())
             .flatten()
             .map(|name| symbol(name, icon_side, fill.text, cx));
+        let (leading, trailing) = if self.symbol_leads {
+            (beside, None)
+        } else {
+            (None, beside)
+        };
 
         let focus = focus.read(cx);
         let ring_offset = if look == Look::Suggested {
@@ -284,6 +290,7 @@ impl ComposedElement for NativeButton {
                 this.opacity(p.alpha.strong_disabled)
             })
             .children(face)
+            .children(leading)
             .when_some(title, |this, title| {
                 this.child(
                     div()

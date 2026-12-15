@@ -12,7 +12,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
-use super::{BOLD, Disabled, Focus, control_height, font_scale, keyed, shape, text_base};
+use super::{BOLD, Disabled, Focus, control_height, font_scale, keyed, shape, symbol, text_base};
 use crate::controls::{NativeContextMenu, NativePopup};
 use crate::core::a11y::accessible_name;
 use crate::core::element::{ComposedElement, composed_element};
@@ -528,6 +528,7 @@ impl ComposedElement for NativePopup {
             bounds: Bounds::default(),
             open: None,
         });
+        let icon = self.symbol_face().map(str::to_owned);
         let first = usize::from(self.pull_down);
         let face_index = if self.pull_down { 0 } else { self.selected };
         let face = match self.entries.get(face_index) {
@@ -594,7 +595,11 @@ impl ComposedElement for NativePopup {
 
         text_base(div(), &p)
             .id(self.id.clone())
-            .role(Role::ComboBox)
+            .role(if icon.is_some() {
+                Role::Button
+            } else {
+                Role::ComboBox
+            })
             .aria_expanded(is_open)
             .map(|this| match &name {
                 Some(name) => this.aria_label(name.clone()).aria_value(face.clone()),
@@ -628,15 +633,25 @@ impl ComposedElement for NativePopup {
                     })
             })
             .disabled_look(enabled, &p)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .px(px(m::IMAGE_TEXT_LABEL_PAD_X))
-                    .child(face),
-            )
-            .child(shape(Glyph::PanDown, px(m::DROPDOWN_ARROW), fill.text))
+            .map(|this| match &icon {
+                // `GtkMenuButton` with an icon: the icon alone, square, no arrow.
+                Some(name) => this.w(height).px_0().justify_center().child(symbol(
+                    name,
+                    px(m::ICON_SIZE * scale),
+                    fill.text,
+                    cx,
+                )),
+                None => this
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .px(px(m::IMAGE_TEXT_LABEL_PAD_X))
+                            .child(face.clone()),
+                    )
+                    .child(shape(Glyph::PanDown, px(m::DROPDOWN_ARROW), fill.text)),
+            })
             .child(popover::track_bounds(move |bounds, _, cx| {
                 store.update(cx, |state, _| state.bounds = bounds);
             }))

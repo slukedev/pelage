@@ -27,7 +27,18 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 - `pelage::window_state`: `restore`, `save` and `remember` keep a window's size, position, display and maximized or full screen state between launches, clamped to the displays there are now.
 - Reduce Motion as a crossfade: `Animation::new` and `Animated` land at once and fade over `CROSSFADE` (150 ms) while the system asks for reduced motion, following the setting live; `Animation::jump_when_reduced` keeps the old jump, `Animation::crossfade`, `animate_frame` and `Animated::crossfade` give the fade.
 
+- `SidebarMetrics::content_size` and `SidebarMetrics::chrome`: the room the app's content really has. Linux publishes the window frame, the header bar and the sidebar beside the content as `chrome`, and Windows its title and menu bars, so layouts that switch at a width do so at the right one.
+- Linux: a window too narrow for the sidebar and the content collapses as `AdwNavigationSplitView` does. The sidebar becomes a page of its own, and a selection pushes the content over it on `AdwNavigationView`'s spring, with a back button, Alt+Left and the mouse's back button. `content_min_thickness` sets the content's narrowest width (360 px unless set).
+- `SidebarItem::draggable` and `NativeSidebar::on_drop_row`: a row dragged onto a row that accepts drops, on macOS (with `SidebarOptions::draggable_rows`) and Linux. Linux rows also reorder within their parent (`on_reorder`) and take file drops (`on_drop_paths`).
+- `NativeRoot::sidebar_title` heads the Linux sidebar's own header bar.
+- `NativeForm::header`: content above the first section at the form's own width, so it lines up with the rows under it.
+- `native_menu_button(id, symbol)`: a button showing only a symbol that opens a menu, as each platform draws one (`NSPopUpButton` pulling down with an image, `UIButton` showing its menu, `GtkMenuButton`, `DropDownButton`, Material's `IconButton` and `DropdownMenu`). A pull-down `native_popup` whose entry 0 is a symbol without a title draws the same face.
+- `NativeButton::leading_symbol`: a symbol before a title that stays drawn, as `AdwButtonContent` on Linux, an icon and label on Windows, `ImageLeading` on macOS, the configuration's leading image on iOS and a leading icon on Android.
+- `NativeTextField::text_align`, `font_weight`, `font_design` and `monospaced_digits`, for an amount typed large and centered. `FontDesign::Rounded` is SF Pro Rounded on macOS and iOS; the other platforms have no rounded system face and keep theirs. Windows aligns only a plain field's text, and Segoe UI's digits are already of one width.
+
 ### Changed
+
+- Linux: `native_root`'s `.title` is always the content's title, with `.subtitle` under it as `AdwWindowTitle` draws them; with a sidebar it no longer moves to the sidebar's bar, which takes `.sidebar_title`. The overlay sidebar below 400 px is gone, replaced by the collapsed navigation above.
 
 - macOS: the AppKit window sheet is `present_appkit_sheet`, so `present_sheet` is the cross-platform one.
 - `rust-toolchain.toml` pins Rust 1.97, and every crate declares `rust-version = "1.97"`.
@@ -35,6 +46,7 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 
 ### Fixed
 
+- Linux: a header bar's title no longer runs under the controls beside it. It stays centered while there is room, moves away from the wider side when there is not, and ellipsizes last, as `GtkCenterBox` does.
 - Linux: `native_context_menu` takes its child's size instead of filling its parent, as on the other platforms, so a row keeps its height in a list.
 - Android: a render thread panic aborts instead of freezing the window, the startup renderer never touches a destroyed surface, and a swapchain that keeps refusing frames is redrawn only four times.
 - Android: a frame painted before an edit's handler runs no longer undoes the edit, and hidden controls stay composed, so a scroll never rebuilds them.

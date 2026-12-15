@@ -181,6 +181,7 @@ impl NativeButton {
         );
         face.symbol.clone_from(&self.symbol);
         face.symbol_only = self.symbol_only;
+        face.trailing = !self.symbol_leads;
         face.font_size = self.font_size.map(|size| f32::from(size).to_bits());
         face.weight = self.weight.map(|weight| weight.0.to_bits());
         face.flush =

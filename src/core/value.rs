@@ -17,6 +17,16 @@ pub enum Layer {
     Below,
 }
 
+/// A system font's design. `Rounded` is SF Pro Rounded on macOS and iOS, through the font
+/// descriptor's rounded design. Windows, Linux and Android ship no rounded system face, so there
+/// the system font stays.
+#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, Default)]
+pub enum FontDesign {
+    #[default]
+    Default,
+    Rounded,
+}
+
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, Default)]
 pub enum ControlSize {
     Mini,

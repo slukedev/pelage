@@ -25,12 +25,13 @@ pub use crate::core::motion::{
     animate_frame, system_reduces_motion,
 };
 pub use crate::core::sidebar::{
-    SidebarDiff, SidebarDrop, SidebarExpand, SidebarIcon, SidebarItem, SidebarMove, sidebar_group,
-    sidebar_item,
+    SidebarDiff, SidebarDrop, SidebarExpand, SidebarIcon, SidebarItem, SidebarMove, SidebarRowDrop,
+    sidebar_group, sidebar_item,
 };
 pub use crate::core::theme::Theme;
 pub use crate::core::value::{
-    ControlSize, Layer, NativeDispatch, NativeHandler, NativeValue, ValueKind, element_key,
+    ControlSize, FontDesign, Layer, NativeDispatch, NativeHandler, NativeValue, ValueKind,
+    element_key,
 };
 pub use controls::*;
 

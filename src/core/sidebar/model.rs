@@ -36,6 +36,7 @@ pub(crate) struct Node {
     pub(crate) badge: Option<i64>,
     pub(crate) eject: bool,
     pub(crate) drops: bool,
+    pub(crate) drag: bool,
     pub(crate) muted: bool,
     pub(crate) group: bool,
     pub(crate) parent: Option<usize>,
@@ -50,6 +51,7 @@ impl Node {
         self.badge.hash(&mut hasher);
         self.eject.hash(&mut hasher);
         self.drops.hash(&mut hasher);
+        self.drag.hash(&mut hasher);
         self.muted.hash(&mut hasher);
         self.group.hash(&mut hasher);
         self.children.is_empty().hash(&mut hasher);
@@ -90,6 +92,7 @@ impl Model {
                 badge: item.badge,
                 eject: item.eject,
                 drops: item.drops,
+                drag: item.drag,
                 muted: item.muted,
                 group: item.group,
                 parent,
@@ -125,7 +128,7 @@ impl Model {
         self.node(key)?.parent.map(|p| self.nodes[p].key)
     }
 
-    #[cfg_attr(any(target_os = "linux", target_os = "windows"), allow(dead_code))]
+    #[cfg_attr(target_os = "windows", allow(dead_code))]
     pub(crate) fn move_child(&mut self, parent: Option<u64>, from: usize, to: usize) -> bool {
         let list = match parent {
             None => &mut self.roots,

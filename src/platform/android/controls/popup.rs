@@ -92,6 +92,11 @@ mod element {
 
         fn layout(&self, window: &mut Window, _: &mut App) -> Style {
             let pull_down = if self.pull_down { "1" } else { "0" };
+            let icon = if self.symbol_face().is_some() {
+                "1"
+            } else {
+                "0"
+            };
             let size = control_size(self.control_size).to_string();
             let font = self
                 .font_size
@@ -107,7 +112,7 @@ mod element {
             let style = measured(
                 window,
                 Kind::Popup,
-                &fields(&[pull_down, &titles, &size, &font]),
+                &fields(&[pull_down, &titles, &size, &font, icon]),
                 (200., 56.),
             );
             with_width(style, self.width)

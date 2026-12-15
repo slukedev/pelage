@@ -66,6 +66,7 @@ impl ComposedElement for NativeForm {
     fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
         let p = palette();
         let sections = mem::take(&mut self.sections);
+        let header = self.header.take();
         let measured = window.use_keyed_state(child_id(&self.id, "clamp"), cx, |_, _| px(0.));
         let available = f32::from(*measured.read(cx));
         let store = measured.clone();
@@ -83,6 +84,7 @@ impl ComposedElement for NativeForm {
                     this.w_full().max_w(px(CLAMP_MAX))
                 }
             })
+            .children(header)
             .children(
                 sections
                     .into_iter()
