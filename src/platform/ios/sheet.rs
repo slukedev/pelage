@@ -13,7 +13,8 @@
 //! UIKit pushes, so the back button, its long-press menu and the edge swipe are UIKit's; the
 //! controller's delegate hears what UIKit popped and closes those windows.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
@@ -50,14 +51,33 @@ thread_local! {
 /// Pushes and pops a sheet's navigation controller for [`SheetHandle`].
 pub(crate) trait PageNavigator {
     fn push(&self, page: AnyWindowHandle, cx: &mut App);
-    /// Pops `count` pages, animated as UIKit pops.
-    fn pop(&self, count: usize, cx: &mut App);
+    /// Pops `count` pages, animated as UIKit pops. Answers how many of them were still waiting
+    /// to be pushed, which UIKit never showed, so the caller closes them itself.
+    fn pop(&self, count: usize, cx: &mut App) -> usize;
     /// Enables or disables the action of the page at `depth` (1 is the first pushed page).
     fn page_primary_enabled(&self, depth: usize, enabled: bool);
 }
 
+/// Pages pushed while another push is still animating. UIKit defers such a push until the first
+/// one lands, and its `didShow` for the first then counts one page too few, so a page pushed right
+/// after another had its window closed under it. They wait here, and `didShow` pushes the next.
+#[derive(Default)]
+struct Pushes {
+    waiting: RefCell<VecDeque<Retained<UIViewController>>>,
+    /// A push of ours is animating: set when it starts, cleared when UIKit shows the page.
+    animating: Cell<bool>,
+}
+
+impl Pushes {
+    fn push_now(&self, navigation: &UINavigationController, controller: &UIViewController) {
+        self.animating.set(true);
+        navigation.pushViewController_animated(controller, true);
+    }
+}
+
 struct Navigator {
     navigation: Weak<UINavigationController>,
+    pushes: Rc<Pushes>,
 }
 
 impl PageNavigator for Navigator {
@@ -68,17 +88,35 @@ impl PageNavigator for Navigator {
         let Ok(controller) = page.update(cx, |_, window, _| gpui_controller(window)) else {
             return;
         };
-        navigation.pushViewController_animated(&controller, true);
+        let mut waiting = self.pushes.waiting.borrow_mut();
+        if self.pushes.animating.get() || !waiting.is_empty() {
+            waiting.push_back(controller);
+            log::info!(
+                "sheet: a page push waits for the one animating ({} waiting)",
+                waiting.len()
+            );
+            return;
+        }
+        drop(waiting);
+        self.pushes.push_now(&navigation, &controller);
     }
 
-    fn pop(&self, count: usize, _: &mut App) {
+    fn pop(&self, count: usize, _: &mut App) -> usize {
+        let dropped = {
+            let mut waiting = self.pushes.waiting.borrow_mut();
+            let dropped = count.min(waiting.len());
+            let keep = waiting.len() - dropped;
+            waiting.truncate(keep);
+            dropped
+        };
+        let count = count - dropped;
         let Some(navigation) = self.navigation.load() else {
-            return;
+            return dropped;
         };
         let controllers = navigation.viewControllers();
         let len = controllers.len();
         if count == 0 || len < 2 {
-            return;
+            return dropped;
         }
         if count >= len - 1 {
             let _ = navigation.popToRootViewControllerAnimated(true);
@@ -86,6 +124,7 @@ impl PageNavigator for Navigator {
             let to = controllers.objectAtIndex(len - 1 - count);
             let _ = navigation.popToViewController_animated(&to, true);
         }
+        dropped
     }
 
     fn page_primary_enabled(&self, depth: usize, enabled: bool) {
@@ -254,7 +293,14 @@ pub(crate) fn present(
     );
     // A root page without chrome has no bar; a pushed page always has one.
     navigation.setNavigationBarHidden_animated(!chrome, false);
-    let pages = PagesDelegate::new(mtm, handle.clone(), !chrome, async_cx.clone());
+    let pushes = Rc::new(Pushes::default());
+    let pages = PagesDelegate::new(
+        mtm,
+        handle.clone(),
+        !chrome,
+        pushes.clone(),
+        async_cx.clone(),
+    );
     // SAFETY: the delegate is weak in UIKit and kept in `NAV_DELEGATES` until the sheet is gone.
     unsafe { navigation.setDelegate(Some(ProtocolObject::from_ref(&*pages))) };
     NAV_DELEGATES.with_borrow_mut(|delegates| {
@@ -263,6 +309,7 @@ pub(crate) fn present(
     });
     handle.set_navigator(Rc::new(Navigator {
         navigation: Weak::from_retained(&navigation),
+        pushes,
     }));
     let presented: Retained<UIViewController> = Retained::into_super(navigation);
     let weak = Weak::from_retained(&presented);
@@ -495,6 +542,7 @@ impl Bar {
 struct PagesIvars {
     handle: SheetHandle,
     bare_root: bool,
+    pushes: Rc<Pushes>,
     cx: AsyncWindowContext,
 }
 
@@ -535,8 +583,18 @@ define_class!(
             _animated: bool,
         ) {
             guard(|| {
-                let depth = navigation.viewControllers().len().saturating_sub(1);
-                let popped = self.ivars().handle.truncate_pages(depth);
+                let pushes = &self.ivars().pushes;
+                pushes.animating.set(false);
+                // Pages still waiting to be pushed are not popped.
+                let shown = navigation.viewControllers().len().saturating_sub(1);
+                let waiting = pushes.waiting.borrow().len();
+                let pages = self.ivars().handle.depth();
+                log::info!("sheet: UIKit shows page {shown} of {pages}, {waiting} waiting");
+                let popped = self.ivars().handle.truncate_pages(shown + waiting);
+                let next = pushes.waiting.borrow_mut().pop_front();
+                if let Some(next) = next {
+                    pushes.push_now(navigation, &next);
+                }
                 let windows: Vec<AnyWindowHandle> = popped
                     .into_iter()
                     .filter_map(|entry| entry.window)
@@ -559,11 +617,13 @@ impl PagesDelegate {
         mtm: MainThreadMarker,
         handle: SheetHandle,
         bare_root: bool,
+        pushes: Rc<Pushes>,
         cx: AsyncWindowContext,
     ) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(PagesIvars {
             handle,
             bare_root,
+            pushes,
             cx,
         });
         // SAFETY: NSObject's `init`.

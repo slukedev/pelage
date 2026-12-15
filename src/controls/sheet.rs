@@ -626,7 +626,8 @@ impl SheetHandle {
         {
             let navigator = self.0.navigator.borrow().clone();
             if let Some(navigator) = navigator {
-                navigator.pop(1, cx);
+                let dropped = navigator.pop(1, cx);
+                self.close_unshown(dropped, cx);
             }
         }
         #[cfg(not(target_os = "ios"))]
@@ -647,7 +648,8 @@ impl SheetHandle {
         {
             let navigator = self.0.navigator.borrow().clone();
             if let Some(navigator) = navigator {
-                navigator.pop(depth, cx);
+                let dropped = navigator.pop(depth, cx);
+                self.close_unshown(dropped, cx);
             }
         }
         #[cfg(not(target_os = "ios"))]
@@ -775,6 +777,22 @@ impl SheetHandle {
             return Vec::new();
         }
         pages.split_off(depth)
+    }
+
+    /// iOS: closes the top `count` pages, which were popped before UIKit ever showed them.
+    #[cfg(target_os = "ios")]
+    fn close_unshown(&self, count: usize, cx: &mut App) {
+        if count == 0 {
+            return;
+        }
+        let keep = self.depth().saturating_sub(count);
+        for window in self
+            .truncate_pages(keep)
+            .into_iter()
+            .filter_map(|entry| entry.window)
+        {
+            crate::platform::ios::sheet::mark_window_closed(window, cx);
+        }
     }
 
     #[cfg(target_os = "ios")]
