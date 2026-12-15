@@ -63,6 +63,7 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 
 ### Fixed
 
+- `FormRow::subtitle` with blank text is no subtitle, so the row keeps one centered line at its standard height instead of an empty second line.
 - Linux: a submenu's title keeps clear of its back arrow, as `GtkPopoverMenu` lays it out.
 - Linux: content under a fixed `Sheet::height` gets that height, shrunk to fit a shorter window, and clips to it.
 - iOS: a page's `native_form` runs under its bar and the tab bar and scrolls its rows under them, folding the large title, as a UIKit page's list does, with the bars' scroll edge effect over the rows. `NativeForm::scroll_to` lands once UIKit has sized the rows, so none is drawn squashed.

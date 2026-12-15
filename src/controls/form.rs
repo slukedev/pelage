@@ -243,8 +243,10 @@ pub(crate) enum RowKind {
 }
 
 impl FormRow {
+    /// A second line under the title. Blank text is no subtitle, so the row keeps one line.
     pub fn subtitle(mut self, text: impl Into<SharedString>) -> Self {
-        self.subtitle = Some(text.into());
+        let text = text.into();
+        self.subtitle = (!text.trim().is_empty()).then_some(text);
         self
     }
 
@@ -423,5 +425,20 @@ impl Disclosure {
             state.0 = !state.0;
             state.0
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_blank_subtitle_is_no_subtitle() {
+        assert_eq!(form_row("a", "A").subtitle("").subtitle, None);
+        assert_eq!(form_row("a", "A").subtitle("  ").subtitle, None);
+        assert_eq!(
+            form_row("a", "A").subtitle("Never").subtitle.as_deref(),
+            Some("Never")
+        );
     }
 }

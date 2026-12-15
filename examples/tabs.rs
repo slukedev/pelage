@@ -503,11 +503,9 @@ impl Render for RepeatPage {
         });
         let item = self.item.clone();
         let sheet = self.sheet.clone();
-        let mut custom = form_row("custom", "Custom")
+        let custom = form_row("custom", "Custom")
+            .subtitle(if CUSTOM.contains(&chosen) { chosen } else { "" })
             .on_activate(move |_, window, cx| open_custom(&sheet, item.clone(), window, cx));
-        if CUSTOM.contains(&chosen) {
-            custom = custom.subtitle(chosen);
-        }
         div().w_full().child(
             native_form("repeat")
                 .section(form_section().rows(rows))
