@@ -82,6 +82,9 @@ struct Shown {
     drag: Option<Drag>,
     /// The back gesture's progress, 0 to 1.
     back: f32,
+    /// Whether the sheet is on its way out. A sheet that has not risen yet also sits at 0,
+    /// so the position alone cannot tell.
+    exiting: bool,
 }
 
 impl Shown {
@@ -104,10 +107,11 @@ impl Shown {
         self.to = to;
         self.motion = Some(Animation::new(easing, false));
         self.back = 0.;
+        self.exiting = to == 0.;
     }
 
     fn closing(&self) -> bool {
-        self.to == 0.
+        self.exiting
     }
 }
 
@@ -140,6 +144,7 @@ impl WindowSheet {
                 motion: None,
                 drag: None,
                 back: 0.,
+                exiting: false,
             });
         }
     }
@@ -361,7 +366,12 @@ impl ComposedElement for SheetLayer {
             let Some(shown) = sheet.shown.as_mut() else {
                 return div().into_any_element();
             };
-            if laid_out && shown.motion.is_none() && shown.to == 0. && shown.drag.is_none() {
+            if laid_out
+                && shown.motion.is_none()
+                && shown.to == 0.
+                && !shown.exiting
+                && shown.drag.is_none()
+            {
                 shown.move_to(first, 0., reduced);
             }
             if !laid_out {

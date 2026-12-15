@@ -1,11 +1,13 @@
 //! `NG_SMOKE_PAGE=sheet`: a page that opens a sheet at launch, its header holding Cancel, a
 //! title and Save over content GPUI draws. `NG_SMOKE_SHEET=dialog` presents it as the
-//! full-screen dialog instead. Save closes it.
+//! full-screen dialog instead. The page keeps to the system bars. Save closes the sheet, and
+//! only Save logs `smoke: sheet saved`, so a sheet that closes by itself fails the step.
 
 use gpui::{
     App, AppContext, Context, InteractiveElement, IntoElement, ParentElement, Render,
     StatefulInteractiveElement, Styled, Window, WindowOptions, div, px,
 };
+use pelage::core::sidebar::SidebarMetrics;
 use pelage::tokens::{SystemColor, accent, system_color};
 use pelage::{Detent, SheetHandle, dialog, native_root, present_sheet, sheet};
 
@@ -16,8 +18,34 @@ const DAYS: [&str; 7] = ["S", "M", "T", "W", "T", "F", "S"];
 struct Page;
 
 impl Render for Page {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        native_root(div().size_full().p(px(24.)).child("A page under a sheet"))
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let metrics = cx
+            .try_global::<SidebarMetrics>()
+            .cloned()
+            .unwrap_or_default();
+        native_root(
+            div()
+                .size_full()
+                .bg(system_color(SystemColor::WindowBackground))
+                .text_color(system_color(SystemColor::Label))
+                .pt(metrics.top)
+                .pl(metrics.left + px(16.))
+                .pr(metrics.right + px(16.))
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .child(
+                    div()
+                        .text_size(px(16.))
+                        .text_color(system_color(SystemColor::SecondaryLabel))
+                        .child(
+                            "A sheet holds a task that belongs to this page. Save keeps its \
+                             choices; Cancel, Back or a tap outside it closes it.",
+                        ),
+                )
+                .child("A page under a sheet"),
+        )
+        .title("Sheets")
     }
 }
 
@@ -73,7 +101,7 @@ impl Render for Days {
 }
 
 pub fn open(cx: &mut App) {
-    steps::text(1, "Save", "smoke: sheet closed");
+    steps::text(1, "Save", "smoke: sheet saved");
     let window = cx
         .open_window(WindowOptions::default(), |_, cx| cx.new(|_| Page))
         .expect("open the sheet page");
