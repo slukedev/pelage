@@ -519,6 +519,8 @@ impl ComposedElement for NativeForm {
     fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
         let ink = Rc::new(ink(cx));
         let sections = std::mem::take(&mut self.sections);
+        // In a dialog the cards keep to its content margins rather than a page's.
+        let sheet = super::sheet::in_sheet();
         div()
             .w_full()
             .flex()
@@ -527,9 +529,7 @@ impl ComposedElement for NativeForm {
                 div()
                     .w_full()
                     .max_w(px(1000.))
-                    .px(px(36.))
-                    .pt(px(24.))
-                    .pb(px(36.))
+                    .when(!sheet, |this| this.px(px(36.)).pt(px(24.)).pb(px(36.)))
                     .flex()
                     .flex_col()
                     .children(sections.into_iter().enumerate().map(|(index, section)| {
@@ -658,9 +658,12 @@ fn parts(kind: RowKind, enabled: bool) -> Parts {
             } else {
                 native_text_field("field", &text)
             };
+            // As wide as Settings makes it, narrowing before the label does in a small card.
             parts.trailing = Some(
                 div()
-                    .w(px(240.))
+                    .flex_1()
+                    .min_w(px(96.))
+                    .max_w(px(240.))
                     .child(
                         field
                             .stretch()

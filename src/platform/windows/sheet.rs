@@ -4,6 +4,17 @@
 //! the page's controls under it are hidden while the rest dim with the smoke.
 
 use std::cell::Cell;
+
+thread_local! {
+    /// Whether the sheets' content is being laid out, so a form in one drops the page margins
+    /// it would keep on a page.
+    static LAYING_OUT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether what is laid out now is a sheet's content.
+pub(crate) fn in_sheet() -> bool {
+    LAYING_OUT.get()
+}
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -240,6 +251,8 @@ fn surface(shown: &Shown, appearance: Appearance, viewport: gpui::Size<Pixels>) 
         .rounded(px(RADIUS))
         .overflow_hidden()
         .bg(pick(0xFFFF_FFFF, 0xFF2B_2B2B))
+        // TextFillColorPrimary, for the title and whatever text the content leaves to inherit.
+        .text_color(pick(0xE400_0000, 0xFFFF_FFFF))
         .border_1()
         .border_color(argb(0x6675_7575))
         .shadow(vec![shadow(0x37, 32., 64.), shadow(0x22, 2., 21.)])
@@ -292,7 +305,10 @@ impl Element for Unoccluded {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        (self.0.request_layout(window, cx), ())
+        let outer = LAYING_OUT.replace(true);
+        let layout = self.0.request_layout(window, cx);
+        LAYING_OUT.set(outer);
+        (layout, ())
     }
 
     fn prepaint(
