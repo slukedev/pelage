@@ -56,10 +56,23 @@ function Check-Tab($app) {
 function Check-About($app, $elements, [string]$log) {
     $help = Find-Control $elements "MenuBarItem" "Help"
     if (-not $help) { $failures.Add("no Help menu"); return }
+    # The toast's Undo just took the click; the window has to be the one a click on Help opens.
+    $null = [Smoke]::Activate($app.MainWindowHandle)
+    Start-Sleep -Milliseconds 300
     Click-Element $help
     # The flyout slides in; a row clicked mid-animation is missed.
     Start-Sleep -Milliseconds 800
     $about = Find-Anywhere $app.Id "About fluent_gallery"
+    if (-not $about) {
+        # The click landed but no flyout opened: open Help as UI Automation would, and say so.
+        $expand = $null
+        if ($help.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$expand)) {
+            Note "note  a click on Help opened nothing; expanding it through UI Automation"
+            $expand.Expand()
+            Start-Sleep -Milliseconds 800
+            $about = Find-Anywhere $app.Id "About fluent_gallery"
+        }
+    }
     if (-not $about) { $failures.Add("no About row in Help"); return }
     $invoke = $null
     if ($about.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {

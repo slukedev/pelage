@@ -72,7 +72,9 @@ simulator. Pass options to `bundle.sh` after `--`, for example `-- --release`. V
 gallery on a page.
 
 `scripts/ios/smoke.sh <example> <udid> <out-dir> [seconds]` launches an example, screenshots it
-and fails if it died or panicked; CI runs it on a fresh simulator.
+once it has drawn and held still (`scripts/ios/screen.py` reads each shot), and fails if it died,
+panicked, drew nothing or never settled within the seconds given; CI runs it on a fresh simulator. `SMOKE_NAME` names a second
+capture of one example, and `SIMCTL_CHILD_<NAME>` variables reach the app as `<NAME>`.
 
 ## Running on a device
 
@@ -169,7 +171,13 @@ not cover the bundle ID. Nothing in the repository names a team.
   `on_select_tab` hears the person pick a tab. Content starts below the page's bar (the expanded
   large title) and ends above the tab bar, published as `SidebarMetrics`. The outermost
   `native_scroll` or `native_form` on a page is the page's content scroll view, which collapses
-  the large title and minimizes the tab bar as it scrolls. The search tab's root page carries a
+  the large title and minimizes the tab bar as it scrolls. A `native_form` that starts at the
+  content's top (or ends at its bottom) runs under the bar (or the tab bar) as a UIKit page's
+  list does: its content insets keep the rows clear of the bars at rest, it scrolls them under
+  the bars' edge effect, and `NativeForm::scroll_to` opens it partway down, once UIKit has sized
+  its rows. That list is hosted in the page's own view, since UIKit gives the bars' scroll edge
+  effect only to a content scroll view inside its page. A `native_scroll`
+  still stops at the bars. The search tab's root page carries a
   `UISearchController`, its text sent to `on_search`. Elsewhere the tabs are the window's
   `NativeSidebar` and only the top page is drawn; bar items, the accessory and minimizing are
   ignored there, so put those actions in the platform's toolbar.
@@ -249,5 +257,5 @@ and `request_attention` does nothing. See [system.md](system.md).
 
 `scripts/check.sh` on a Mac with both rustup targets also builds the simulator examples and the
 device library and runs clippy for the simulator. CI's `ios` job adds the docs, then boots a fresh
-iPhone simulator, runs `scripts/ios/smoke.sh gallery` and uploads the screenshot and log as
-`ios-smoke`.
+iPhone simulator, runs `scripts/ios/smoke.sh` for the gallery and for the tabs (plain, scrolled
+partway and with the New Item sheet) and uploads the screenshots and logs as `ios-smoke`.
