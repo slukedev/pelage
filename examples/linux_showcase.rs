@@ -16,10 +16,10 @@ use pelage::{
     CheckState, DateElements, FontDesign, LabelAlign, MenuCommand, MenuEntry, MenuSection,
     TrackingMode, add_menu, extend_menu, install_menus, native_button, native_checkbox,
     native_color_well, native_combo_box, native_context_menu, native_date_picker, native_label,
-    native_level, native_path_control, native_popup, native_progress, native_radio, native_root,
-    native_rule, native_scroll_bars, native_search_field, native_secure_field, native_segmented,
-    native_slider, native_spinner, native_stepper, native_switch, native_text_field,
-    replace_about_row, tokens, window_options,
+    native_level, native_menu_button, native_path_control, native_popup, native_progress,
+    native_radio, native_root, native_rule, native_scroll_bars, native_search_field,
+    native_secure_field, native_segmented, native_slider, native_spinner, native_stepper,
+    native_switch, native_text_field, replace_about_row, tokens, window_options,
 };
 
 actions!(showcase, [About, Refresh, ToggleSidebar]);
@@ -86,7 +86,18 @@ impl Showcase {
                     .child(
                         native_button("b-import", "Import").leading_symbol("square.and.arrow.down"),
                     )
-                    .child(native_button("b-on", "Bold").on(true)),
+                    .child(native_button("b-on", "Bold").on(true))
+                    .child(
+                        native_menu_button("b-more", "ellipsis.circle")
+                            .accessible_label("More")
+                            .entries([
+                                MenuEntry::item("Rename").symbol("pencil"),
+                                MenuEntry::item("Duplicate"),
+                                MenuEntry::Separator,
+                                MenuEntry::item("Delete").symbol("trash"),
+                            ])
+                            .on_select(|index, _, _| eprintln!("menu button picked {index}")),
+                    ),
             )
             .child(
                 row("Toggles")

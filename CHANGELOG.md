@@ -28,6 +28,7 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 - `SidebarItem::draggable` and `NativeSidebar::on_drop_row`: a row dragged onto a row that accepts drops, on macOS (with `SidebarOptions::draggable_rows`) and Linux. Linux rows also reorder within their parent (`on_reorder`) and take file drops (`on_drop_paths`).
 - `NativeRoot::sidebar_title` heads the Linux sidebar's own header bar.
 - `NativeForm::header`: content above the first section at the form's own width, so it lines up with the rows under it.
+- `native_menu_button(id, symbol)`: a button showing only a symbol that opens a menu, as each platform draws one (`NSPopUpButton` pulling down with an image, `UIButton` showing its menu, `GtkMenuButton`, `DropDownButton`, Material's `IconButton` and `DropdownMenu`). A pull-down `native_popup` whose entry 0 is a symbol without a title draws the same face.
 - `NativeButton::leading_symbol`: a symbol before a title that stays drawn, as `AdwButtonContent` on Linux, an icon and label on Windows, `ImageLeading` on macOS, the configuration's leading image on iOS and a leading icon on Android.
 - `NativeTextField::text_align`, `font_weight`, `font_design` and `monospaced_digits`, for an amount typed large and centered. `FontDesign::Rounded` is SF Pro Rounded on macOS and iOS; the other platforms have no rounded system face and keep theirs. Windows aligns only a plain field's text, and Segoe UI's digits are already of one width.
 

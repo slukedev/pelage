@@ -42,6 +42,16 @@ pub struct NativePopup {
 }
 
 impl NativePopup {
+    /// A pull-down whose entry 0 has a symbol and no title shows only that symbol.
+    pub(crate) fn symbol_face(&self) -> Option<&str> {
+        match self.entries.first() {
+            Some(MenuEntry::Item { title, symbol, .. }) if self.pull_down && title.is_empty() => {
+                symbol.as_deref()
+            }
+            _ => None,
+        }
+    }
+
     /// The name assistive technology reads for this control. A form row gives its title to a
     /// control without one; an icon-only control needs one.
     pub fn accessible_label(mut self, label: impl Into<SharedString>) -> Self {
@@ -117,6 +127,87 @@ impl NativePopup {
     }
 }
 
+/// A button showing only `symbol` whose click opens a menu of its entries: a pull-down
+/// `NSPopUpButton` with an image face on macOS, a `UIButton` showing its menu on iOS,
+/// `GtkMenuButton` with an icon on Linux, a `DropDownButton` with a `FontIcon` on Windows and
+/// an `IconButton` opening a `DropdownMenu` on Android.
+pub fn native_menu_button(id: impl Into<ElementId>, symbol: impl Into<String>) -> NativeMenuButton {
+    NativeMenuButton {
+        id: id.into(),
+        symbol: symbol.into(),
+        accessible_label: None,
+        entries: Vec::new(),
+        control_size: ControlSize::default(),
+        enabled: true,
+        on_select: None,
+    }
+}
+
+pub struct NativeMenuButton {
+    id: ElementId,
+    symbol: String,
+    accessible_label: Option<SharedString>,
+    entries: Vec<MenuEntry>,
+    control_size: ControlSize,
+    enabled: bool,
+    on_select: Option<SelectHandler>,
+}
+
+impl NativeMenuButton {
+    /// The button's name for assistive technology; a symbol alone names nothing.
+    pub fn accessible_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessible_label = Some(label.into());
+        self
+    }
+
+    pub fn items(mut self, items: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.entries = items.into_iter().map(MenuEntry::item).collect();
+        self
+    }
+
+    /// Items and separators; a submenu is not offered here, so use `native_context_menu` for one.
+    pub fn entries(mut self, entries: impl IntoIterator<Item = MenuEntry>) -> Self {
+        self.entries = entries.into_iter().collect();
+        self
+    }
+
+    pub fn control_size(mut self, control_size: ControlSize) -> Self {
+        self.control_size = control_size;
+        self
+    }
+
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// The chosen entry's index into the entries, separators counted.
+    pub fn on_select(mut self, handler: impl Fn(&usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_select = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl IntoElement for NativeMenuButton {
+    type Element = NativePopup;
+
+    fn into_element(self) -> NativePopup {
+        let on_select = self.on_select;
+        let mut popup = native_popup(self.id, 0)
+            .pull_down(true)
+            .entries(std::iter::once(MenuEntry::item("").symbol(self.symbol)).chain(self.entries))
+            .control_size(self.control_size)
+            .enabled(self.enabled)
+            .on_change(move |index, window, cx| {
+                if let (Some(handler), Some(index)) = (&on_select, index.checked_sub(1)) {
+                    handler(&index, window, cx);
+                }
+            });
+        popup.accessible_label = self.accessible_label;
+        popup
+    }
+}
+
 /// A real `NSMenu` on a GPUI-drawn region, shown on right-click or control-click.
 pub fn native_context_menu(id: impl Into<ElementId>, child: impl IntoElement) -> NativeContextMenu {
     NativeContextMenu {
@@ -186,5 +277,29 @@ impl NativeContextMenu {
     pub fn on_select(mut self, handler: impl Fn(&usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_select = Some(Rc::new(handler));
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_menu_button_is_a_pull_down_with_a_symbol_face() {
+        let popup = native_menu_button("more", "ellipsis.circle")
+            .items(["Rename", "Delete"])
+            .into_element();
+        assert!(popup.pull_down);
+        assert_eq!(popup.symbol_face(), Some("ellipsis.circle"));
+        assert_eq!(popup.entries.len(), 3);
+    }
+
+    #[test]
+    fn a_titled_pull_down_keeps_its_title() {
+        let popup = native_popup("p", 0).pull_down(true).entries([
+            MenuEntry::item("Add").symbol("plus"),
+            MenuEntry::item("One"),
+        ]);
+        assert_eq!(popup.symbol_face(), None);
     }
 }
