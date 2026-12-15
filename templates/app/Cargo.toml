@@ -25,6 +25,7 @@ pelage-app = { git = "https://github.com/slukedev/pelage" }
 [patch."https://github.com/zed-industries/zed"]
 gpui_macos = { git = "https://github.com/slukedev/pelage" }
 gpui_windows = { git = "https://github.com/slukedev/pelage" }
+gpui_linux = { git = "https://github.com/slukedev/pelage" }
 gpui_platform = { git = "https://github.com/slukedev/pelage" }
 
 # Icons are resized in the build script; this keeps a rebuild after an icon change to seconds.

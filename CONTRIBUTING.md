@@ -89,9 +89,9 @@ Commit the regenerated sources with the change that needed them. Never edit gene
 
 ## Vendored GPUI crates
 
-One zed revision for everything: `gpui`, the vendored `crates/gpui-platform`, `crates/gpui-macos` and `crates/gpui-windows`, and `crates/gpui-ios`'s and `crates/gpui-android`'s zed dependencies all track the same commit. Never gpui from crates.io, never two revisions; `cargo tree -i gpui` must show one.
+One zed revision for everything: `gpui`, the vendored `crates/gpui-platform`, `crates/gpui-macos`, `crates/gpui-windows` and `crates/gpui-linux`, and `crates/gpui-ios`'s and `crates/gpui-android`'s zed dependencies all track the same commit. Never gpui from crates.io, never two revisions; `cargo tree -i gpui` must show one.
 
-Each vendored crate is zed's code at that revision plus a small patch series in its `patches/`. To move to a newer gpui, move both crates in the same change, following [crates/gpui-macos/UPSTREAM.md](crates/gpui-macos/UPSTREAM.md) and [crates/gpui-windows/UPSTREAM.md](crates/gpui-windows/UPSTREAM.md).
+Each vendored crate is zed's code at that revision plus a small patch series in its `patches/`. To move to a newer gpui, move all three crates in the same change, following [crates/gpui-macos/UPSTREAM.md](crates/gpui-macos/UPSTREAM.md), [crates/gpui-windows/UPSTREAM.md](crates/gpui-windows/UPSTREAM.md) and [crates/gpui-linux/UPSTREAM.md](crates/gpui-linux/UPSTREAM.md).
 
 ## Dependencies
 
@@ -125,4 +125,4 @@ Anyone can check a file against its provenance with `gh attestation verify <file
 
 ## License
 
-By contributing, you agree that your contributions are licensed under the MIT license in [LICENSE](LICENSE). Changes under `crates/gpui-macos`, `crates/gpui-windows`, `crates/gpui-platform`, `crates/gpui-ios` and `crates/gpui-android` are Apache-2.0, like the rest of those crates.
+By contributing, you agree that your contributions are licensed under the MIT license in [LICENSE](LICENSE). Changes under `crates/gpui-macos`, `crates/gpui-windows`, `crates/gpui-linux`, `crates/gpui-platform`, `crates/gpui-ios` and `crates/gpui-android` are Apache-2.0, like the rest of those crates.

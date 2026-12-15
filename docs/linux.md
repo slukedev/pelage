@@ -95,6 +95,17 @@ autostart entry, or asks the Background portal in Flatpak and Snap. `SecureStore
 Secret Service over an encrypted session and refuses one that offers only plain sessions. See
 [system.md](system.md).
 
+## Graphics
+
+GPUI draws through wgpu: Vulkan first, then OpenGL through EGL. Lavapipe, Mesa's software
+Vulkan, is enough for CI and machines without a GPU. The oldest Mesa it is checked on is 22.3, stock Debian 12, with
+lavapipe under Xvfb in a Debian 12 container.
+
+On an X server without DRI3 (Xvfb, Xvnc, xrdp, `ssh -X`), windows use an opaque visual and the
+server's decorations. Mesa's software Vulkan before 24.1 presents there at a fixed depth of 24,
+which a 32-bit window rejects, so a transparent visual would leave the window black
+(`crates/gpui-linux/patches/0001`). A run with `RUST_LOG=info` says which visual it took.
+
 ## Known limits
 
 - Tested only on X11 under Xvfb with lavapipe and a fake Settings portal (CI and

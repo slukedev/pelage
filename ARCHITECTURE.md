@@ -38,7 +38,7 @@ One public API. Three realizers behind it.
 - Platform-only options (for example `bezel_style`) compile everywhere and are ignored where they do not apply. Their docs say so. App code stays `cfg`-free.
 - macOS-only modules (glass, Quick Look, Services, AirDrop, window tabs) stay macOS-only and are documented as such.
 - Windows apps ship the Windows App SDK runtime (see Deployment).
-- Two vendored GPUI platform crates (`crates/gpui-macos`, `crates/gpui-windows`) must move to a new zed rev together.
+- Three vendored GPUI platform crates (`crates/gpui-macos`, `crates/gpui-windows`, `crates/gpui-linux`) must move to a new zed rev together.
 
 ## ADR-002: iOS as a fourth realizer, hosted like macOS
 
@@ -241,6 +241,7 @@ crates/gpui-android  GPUI's Android platform: JNI entry, ALooper dispatcher, Sur
                       fonts; hooks for the realizer
 crates/gpui-platform  vendored zed gpui_platform with iOS and Android branches
 crates/gpui-windows   vendored zed gpui_windows + patches (island z-order, message filter)
+crates/gpui-linux     vendored zed gpui_linux + patches (opaque X11 visual without DRI3)
 android/              the Gradle project: pelage (the Kotlin library: PelageActivity, the
                       ComposeView control layer, Material 3 Expressive composables, navigation/,
                       menus/, dialogs/, links/, the InputConnection, theme feed, services/:

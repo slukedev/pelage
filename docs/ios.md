@@ -24,6 +24,7 @@ Take `gpui_platform` from this repository as well as the vendored platform crate
 [patch."https://github.com/zed-industries/zed"]
 gpui_macos = { git = "https://github.com/slukedev/pelage" }
 gpui_windows = { git = "https://github.com/slukedev/pelage" }
+gpui_linux = { git = "https://github.com/slukedev/pelage" }
 gpui_platform = { git = "https://github.com/slukedev/pelage" }
 ```
 

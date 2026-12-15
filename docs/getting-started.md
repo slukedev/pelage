@@ -62,6 +62,7 @@ gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "90d85140
 [patch."https://github.com/zed-industries/zed"]
 gpui_macos = { git = "https://github.com/slukedev/pelage" }
 gpui_windows = { git = "https://github.com/slukedev/pelage" }
+gpui_linux = { git = "https://github.com/slukedev/pelage" }
 gpui_platform = { git = "https://github.com/slukedev/pelage" }
 ```
 

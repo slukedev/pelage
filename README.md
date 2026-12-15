@@ -191,4 +191,4 @@ Platform-only options compile everywhere and are ignored where they do not apply
 
 ## License
 
-MIT; see [LICENSE](LICENSE). `crates/gpui-macos` and `crates/gpui-windows` are zed's platform crates plus small patch series, `crates/gpui-platform` is zed's with iOS and Android branches, and `crates/gpui-ios` and `crates/gpui-android` are this project's own iOS and Android platforms for GPUI. All of them are under Apache-2.0. Not affiliated with or endorsed by Apple, Microsoft, GNOME or Google.
+MIT; see [LICENSE](LICENSE). `crates/gpui-macos`, `crates/gpui-windows` and `crates/gpui-linux` are zed's platform crates plus small patch series, `crates/gpui-platform` is zed's with iOS and Android branches, and `crates/gpui-ios` and `crates/gpui-android` are this project's own iOS and Android platforms for GPUI. All of them are under Apache-2.0. Not affiliated with or endorsed by Apple, Microsoft, GNOME or Google.

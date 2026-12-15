@@ -426,6 +426,7 @@ fn main() {
         .ok()
         .and_then(|width| width.parse::<f32>().ok())
         .unwrap_or(980.);
+    init_log();
     gpui_platform::application().run(move |cx: &mut App| {
         tokens::init(cx);
         install_menus(cx);
@@ -528,4 +529,31 @@ fn main() {
         .ok();
         cx.activate(true);
     });
+}
+
+/// Records at `RUST_LOG`'s level (`warn` by default) to stderr, so a renderer failure is visible.
+struct Stderr(log::LevelFilter);
+
+impl log::Log for Stderr {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.level() <= self.0
+    }
+
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            eprintln!("{} {}: {}", record.level(), record.target(), record.args());
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+fn init_log() {
+    let level = std::env::var("RUST_LOG")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(log::LevelFilter::Warn);
+    if log::set_boxed_logger(Box::new(Stderr(level))).is_ok() {
+        log::set_max_level(level);
+    }
 }

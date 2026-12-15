@@ -21,7 +21,7 @@ use x11rb::{
     errors::ConnectionError,
     properties::{WmHints, WmSizeHints},
     protocol::{
-        sync,
+        dri3, sync,
         xinput::{self, ConnectionExt as _},
         xproto::{self, ClientMessageEvent, ConnectionExt, TranslateCoordinatesReply},
     },
@@ -486,13 +486,26 @@ impl X11WindowState {
 
         let visual_set = find_visuals(xcb, x_screen_index);
 
-        let visual = match visual_set.transparent {
-            Some(visual) => visual,
+        // Without DRI3, Mesa's software Vulkan driver before 24.1 presents with PutImage at a
+        // fixed depth of 24, which a 32-bit window rejects: every frame is lost, unreported.
+        let has_dri3 = xcb
+            .extension_information(dri3::X11_EXTENSION_NAME)
+            .ok()
+            .flatten()
+            .is_some();
+        let (visual, has_alpha) = match visual_set.transparent {
+            Some(visual) if has_dri3 => (visual, true),
+            Some(_) => {
+                log::info!("x11: the X server has no DRI3, using an opaque visual");
+                (visual_set.inherit, false)
+            }
             None => {
                 log::warn!("Unable to find a transparent visual",);
-                visual_set.inherit
+                (visual_set.inherit, false)
             }
         };
+        // Client-side decorations draw their shadow in alpha, which an opaque visual lacks.
+        let client_side_decorations_supported = client_side_decorations_supported && has_alpha;
         log::info!("Using {:?}", visual);
 
         let colormap = if visual.colormap != 0 {
