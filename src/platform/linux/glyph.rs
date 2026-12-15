@@ -30,6 +30,11 @@ pub(crate) enum Glyph {
     Calendar,
     Edit,
     ExpanderArrow,
+    More,
+    Sun,
+    Flag,
+    Tag,
+    Inbox,
 }
 
 macro_rules! svg {
@@ -153,6 +158,34 @@ impl Glyph {
                 "ng-glyph:expander-arrow",
                 svg!(
                     r#"<path fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 10l5-5 5 5"/>"#
+                ),
+            ),
+            Glyph::More => (
+                "ng-glyph:more",
+                svg!(
+                    r#"<circle cx="8" cy="3" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="8" cy="13" r="1.5"/>"#
+                ),
+            ),
+            Glyph::Sun => (
+                "ng-glyph:sun",
+                svg!(
+                    r#"<circle cx="8" cy="8" r="3"/><path fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" d="M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3.05 3.05l1.06 1.06M11.89 11.89l1.06 1.06M3.05 12.95l1.06-1.06M11.89 4.11l1.06-1.06"/>"#
+                ),
+            ),
+            Glyph::Flag => (
+                "ng-glyph:flag",
+                svg!(r#"<path d="M3 1h2v14H3zm3 1h8l-2 3.5L14 9H6z"/>"#),
+            ),
+            Glyph::Tag => (
+                "ng-glyph:tag",
+                svg!(
+                    r#"<path fill="none" stroke="black" stroke-width="2" stroke-linejoin="round" d="M8.6 2H14v5.4L7.5 14 2 8.5z"/><circle cx="11" cy="5" r="1.25"/>"#
+                ),
+            ),
+            Glyph::Inbox => (
+                "ng-glyph:inbox",
+                svg!(
+                    r#"<path fill="none" stroke="black" stroke-width="2" stroke-linejoin="round" d="M2 8.5 3.7 3h8.6L14 8.5V13H2zm0 0h3.5a2.5 2.5 0 0 0 5 0H14"/>"#
                 ),
             ),
         }
@@ -312,6 +345,11 @@ mod tests {
             Glyph::Calendar,
             Glyph::Edit,
             Glyph::ExpanderArrow,
+            Glyph::More,
+            Glyph::Sun,
+            Glyph::Flag,
+            Glyph::Tag,
+            Glyph::Inbox,
         ];
         let mut keys: Vec<_> = all.iter().map(|g| g.source().0).collect();
         keys.sort_unstable();

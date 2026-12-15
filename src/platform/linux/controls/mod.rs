@@ -169,8 +169,13 @@ pub(crate) fn symbol(name: &str, side: Pixels, color: Hsla, cx: &mut App) -> Any
         return glyph::glyph(builtin, side, color).into_any_element();
     }
     match icons::lookup(name, cx) {
-        Some((path, data)) => glyph::themed(path, data, side, color).into_any_element(),
-        None => div().size(side).flex_none().into_any_element(),
+        icons::Icon::Found(path, data) => glyph::themed(path, data, side, color).into_any_element(),
+        icons::Icon::Missing if let Some(fallback) = icons::fallback(name) => {
+            glyph::glyph(fallback, side, color).into_any_element()
+        }
+        icons::Icon::Missing | icons::Icon::Loading => {
+            div().size(side).flex_none().into_any_element()
+        }
     }
 }
 

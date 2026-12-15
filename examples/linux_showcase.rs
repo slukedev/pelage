@@ -480,6 +480,13 @@ fn main() {
                         .symbol("trash")
                         .accepts_drops(true),
                 ]),
+                // Symbols older icon themes lack, drawn from Pelage's own glyphs there.
+                sidebar_group("g-mail", "Mail").children([
+                    sidebar_item("inbox", "Inbox").symbol("tray.full").badge(3),
+                    sidebar_item("flagged", "Flagged").symbol("flag"),
+                    sidebar_item("tags", "Tags").symbol("tag"),
+                    sidebar_item("weather", "Weather").symbol("weather-clear"),
+                ]),
             ]);
             sidebar.on_reorder(|moved, _, _| eprintln!("reorder {moved:?}"));
             sidebar.on_drop_row(|dropped, _, _| eprintln!("drop row {dropped:?}"));

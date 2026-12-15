@@ -4,7 +4,8 @@
 //! already looks like a freedesktop one (`folder-symbolic`, `edit-copy`) is used as is. Directories
 //! are indexed and files read on the background executor; until an icon is in memory it draws as
 //! blank space of its size, then the window refreshes. Icons the app registered
-//! ([`crate::icons::register`]) win over the theme's.
+//! ([`crate::icons::register`]) win over the theme's. A mapped name an older theme lacks (Adwaita
+//! 43 on Debian 12 has no `flag`, `tag` or `mail-inbox`) tries the older names, then a glyph.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -114,9 +115,38 @@ pub(crate) fn builtin(symbol: &str) -> Option<Glyph> {
             "view-reveal" => Glyph::Reveal,
             "view-conceal" => Glyph::Conceal,
             "x-office-calendar" => Glyph::Calendar,
+            "view-more" => Glyph::More,
+            "weather-clear" => Glyph::Sun,
             _ => return None,
         },
     )
+}
+
+/// Older names for the same picture, tried after the mapped one, for themes that predate it.
+fn older_names(name: &str) -> &'static [&'static str] {
+    match name {
+        "flag" => &["emoji-flags"],
+        _ => &[],
+    }
+}
+
+/// Drawn when the theme has none of a mapped symbol's names.
+pub(crate) fn fallback(symbol: &str) -> Option<Glyph> {
+    Some(
+        match freedesktop_name(symbol).trim_end_matches("-symbolic") {
+            "flag" => Glyph::Flag,
+            "tag" => Glyph::Tag,
+            "mail-inbox" => Glyph::Inbox,
+            _ => return None,
+        },
+    )
+}
+
+/// An icon as far as the theme has answered.
+pub(crate) enum Icon {
+    Found(SharedString, Arc<[u8]>),
+    Loading,
+    Missing,
 }
 
 /// The theme's index and the icons read so far. Lives on the UI thread; the I/O does not.
@@ -133,24 +163,26 @@ struct Icons {
 
 impl Global for Icons {}
 
-/// The SVG for `name` when it is in memory; otherwise starts loading it and answers `None`.
-pub(crate) fn lookup(name: &str, cx: &mut App) -> Option<(SharedString, Arc<[u8]>)> {
+/// The SVG for `name` when it is in memory; otherwise starts loading it.
+pub(crate) fn lookup(name: &str, cx: &mut App) -> Icon {
     let icons = cx.default_global::<Icons>();
-    if let Some(found) = registered(&icons.registered, name) {
-        return Some(found.clone());
+    if let Some((path, data)) = registered(&icons.registered, name) {
+        return Icon::Found(path.clone(), data.clone());
     }
     let name = freedesktop_name(name);
-    if let Some(found) = icons.loaded.get(name) {
-        return found.clone();
+    match icons.loaded.get(name) {
+        Some(Some((path, data))) => return Icon::Found(path.clone(), data.clone()),
+        Some(None) => return Icon::Missing,
+        None => {}
     }
     if icons.index.is_none() {
         start_index(cx);
-        return None;
+        return Icon::Loading;
     }
     if !cx.global::<Icons>().pending.contains(name) {
         start_read(name.to_owned(), cx);
     }
-    None
+    Icon::Loading
 }
 
 /// Re-index when the user picks another icon theme.
@@ -215,12 +247,10 @@ fn start_index(cx: &mut App) {
 
 fn start_read(name: String, cx: &mut App) {
     let icons = cx.global_mut::<Icons>();
-    let path = icons.index.as_ref().and_then(|index| {
-        index
-            .get(&format!("{name}-symbolic"))
-            .or_else(|| index.get(&name))
-            .cloned()
-    });
+    let path = icons
+        .index
+        .as_ref()
+        .and_then(|index| find(index, &name).cloned());
     let Some(path) = path else {
         icons.loaded.insert(name, None);
         return;
@@ -246,6 +276,17 @@ fn start_read(name: String, cx: &mut App) {
         });
     });
     cx.global_mut::<Icons>().tasks.push(task);
+}
+
+/// The theme's file for `name` or one of its older names, symbolic first.
+fn find<'a, T>(index: &'a HashMap<String, T>, name: &str) -> Option<&'a T> {
+    std::iter::once(name)
+        .chain(older_names(name).iter().copied())
+        .find_map(|name| {
+            index
+                .get(&format!("{name}-symbolic"))
+                .or_else(|| index.get(name))
+        })
 }
 
 const MAX_SVG_BYTES: u64 = 256 * 1024;
@@ -347,6 +388,145 @@ mod tests {
         assert_eq!(registered(&icons, "trash.fill"), None);
         assert_eq!(registered(&icons, "trash"), Some(&2));
         assert_eq!(registered(&icons, "briefcase"), None);
+    }
+
+    /// Every SF Symbol name the map knows, each of which must draw on Debian 12's Adwaita 43.
+    const MUST_RESOLVE: &[&str] = &[
+        "plus",
+        "minus",
+        "trash",
+        "folder",
+        "folder.badge.plus",
+        "doc",
+        "doc.text",
+        "doc.on.doc",
+        "doc.on.clipboard",
+        "scissors",
+        "pencil",
+        "square.and.pencil",
+        "magnifyingglass",
+        "xmark",
+        "xmark.circle",
+        "checkmark",
+        "chevron.right",
+        "chevron.left",
+        "chevron.up",
+        "chevron.down",
+        "arrow.clockwise",
+        "arrow.uturn.backward",
+        "arrow.uturn.forward",
+        "square.and.arrow.up",
+        "square.and.arrow.down",
+        "gear",
+        "gearshape",
+        "info.circle",
+        "exclamationmark.triangle",
+        "questionmark.circle",
+        "house",
+        "star",
+        "heart",
+        "bell",
+        "sun.max",
+        "person",
+        "person.crop.circle",
+        "photo",
+        "music.note",
+        "film",
+        "play",
+        "pause",
+        "stop",
+        "backward",
+        "forward",
+        "speaker.wave.2",
+        "speaker.slash",
+        "wifi",
+        "lock",
+        "lock.open",
+        "eye",
+        "eye.slash",
+        "calendar",
+        "clock",
+        "list.bullet",
+        "square.grid.2x2",
+        "sidebar.left",
+        "sidebar.leading",
+        "ellipsis",
+        "ellipsis.circle",
+        "line.3.horizontal",
+        "printer",
+        "envelope",
+        "paperplane",
+        "tray",
+        "tray.full",
+        "externaldrive",
+        "desktopcomputer",
+        "globe",
+        "link",
+        "tag",
+        "eject",
+        "flag",
+        "bookmark",
+        "cloud",
+        "network",
+        "square.and.arrow.up.on.square",
+        "bold",
+        "italic",
+        "underline",
+        "text.alignleft",
+        "text.aligncenter",
+        "text.alignright",
+        "star.fill",
+        "flag.fill",
+    ];
+
+    #[test]
+    fn every_mapped_symbol_draws_on_adwaita_43() {
+        let index: HashMap<String, ()> = include_str!("fixtures/adwaita-43.txt")
+            .lines()
+            .map(|name| (format!("{name}-symbolic"), ()))
+            .collect();
+        let blank: Vec<_> = MUST_RESOLVE
+            .iter()
+            .filter(|symbol| {
+                builtin(symbol).is_none()
+                    && fallback(symbol).is_none()
+                    && find(&index, freedesktop_name(symbol)).is_none()
+            })
+            .collect();
+        assert!(blank.is_empty(), "no icon on Adwaita 43: {blank:?}");
+    }
+
+    #[test]
+    fn some_symbols_draw_without_any_theme() {
+        let without_theme: HashMap<String, ()> = HashMap::new();
+        for symbol in [
+            "ellipsis",
+            "view-more-symbolic",
+            "weather-clear",
+            "flag",
+            "tag",
+            "tray",
+        ] {
+            assert!(
+                builtin(symbol).is_some()
+                    || (find(&without_theme, freedesktop_name(symbol)).is_none()
+                        && fallback(symbol).is_some()),
+                "{symbol} is blank without a theme"
+            );
+        }
+    }
+
+    #[test]
+    fn an_older_theme_name_stands_in_before_the_glyph() {
+        let mut index = HashMap::new();
+        index.insert("emoji-flags-symbolic".to_owned(), 1);
+        assert_eq!(find(&index, "flag"), Some(&1));
+        index.insert("flag-symbolic".to_owned(), 2);
+        assert_eq!(find(&index, "flag"), Some(&2));
+        assert_eq!(find(&index, "tag"), None);
+        assert_eq!(fallback("tag"), Some(Glyph::Tag));
+        assert_eq!(fallback("tray.full"), Some(Glyph::Inbox));
+        assert_eq!(fallback("trash"), None);
     }
 
     #[test]
