@@ -75,6 +75,7 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 - An inverted stepper, level or slider range no longer crashes a TalkBack adjust.
 - Windows: notifications are withdrawn by tag and group, and a share Windows never asks for still settles.
 - Linux: notification posts and secure storage calls run one at a time, and reveal goes through the portal with an `O_PATH` handle.
+- `NativeApp.toml`'s `[app] long_description`: paragraphs for AppStream's `<description>`, apart from the one-line `description` its summary and the desktop entry use.
 - `pelage-app` follows `version.workspace = true` to the workspace's `[workspace.package] version`, and takes `--version` for an app whose version lives elsewhere.
 - Linux: `flag`, `tag` and `tray` symbols draw on icon themes that lack them, such as Adwaita 43 on Debian 12: an older theme name first, then a glyph of Pelage's own. `view-more` and `weather-clear` are drawn in code, so they show without any theme. A test checks every mapped symbol against Adwaita 43's names.
 - Linux: windows draw on an X server without DRI3 (Xvfb, Xvnc, xrdp, `ssh -X`) with Mesa's software Vulkan before 24.1, as on stock Debian 12, instead of staying black. GPUI's `gpui_linux` is now vendored in `crates/gpui-linux`, whose patch 0001 takes an opaque visual there; apps add `gpui_linux` to their `[patch]` list. The `linux_showcase` example logs at `RUST_LOG`'s level.

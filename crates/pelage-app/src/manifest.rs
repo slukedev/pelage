@@ -139,6 +139,9 @@ pub struct App {
     pub publisher: Option<String>,
     /// One line describing the app.
     pub description: Option<String>,
+    /// `[app] long_description`: paragraphs describing the app in full, for AppStream and store
+    /// listings. Empty when absent.
+    pub long_description: Vec<String>,
     /// Store and launcher category.
     pub category: Option<Category>,
     /// Copyright line.
@@ -377,6 +380,7 @@ struct RawApp {
     build: Option<i64>,
     publisher: Option<String>,
     description: Option<String>,
+    long_description: Option<String>,
     category: Option<Category>,
     copyright: Option<String>,
     accent: Option<String>,
@@ -678,6 +682,11 @@ impl RawApp {
 
         optional_line("[app] publisher", &self.publisher)?;
         optional_line("[app] description", &self.description)?;
+        let long_description = match &self.long_description {
+            Some(text) => validate::paragraphs(text, validate::MAX_LONG_TEXT_LEN)
+                .map_err(|m| Error::invalid("[app] long_description", m))?,
+            None => Vec::new(),
+        };
         optional_line("[app] copyright", &self.copyright)?;
         let accent = self
             .accent
@@ -721,6 +730,7 @@ impl RawApp {
             build,
             publisher: self.publisher,
             description: self.description,
+            long_description,
             category: self.category,
             copyright: self.copyright,
             accent,

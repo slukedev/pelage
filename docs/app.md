@@ -26,7 +26,9 @@ source = "icon.png"
 Cargo, in a build script). A crate with `version.workspace = true` takes the workspace's
 `[workspace.package] version`, from its `package.workspace` path or the nearest directory above
 with a `[workspace]`; `--version 1.4.2` on the command line sets it outright. `description` is optional, but AppStream needs a summary, so it falls
-back to the name without it.
+back to the name without it. `long_description` is the full text for AppStream's `<description>`
+and store listings: paragraphs separated by blank lines, lines inside one joined with a space,
+at most 4000 bytes. Without it, AppStream's description is the one line.
 
 ## Full example
 
@@ -38,6 +40,11 @@ version = "1.4.2"                   # Default: the crate's version. 1 to 3 numbe
 build = 42                          # CFBundleVersion and versionCode. 1 to 2100000000. Default 1.
 publisher = "Example Ltd"           # CompanyName, MSIX publisher, AppStream developer.
 description = "Notes that sync across your devices."  # One line.
+long_description = """
+Field Notes keeps your notes on every device you use.
+
+Search finds any note in an instant.
+"""                                 # Paragraphs split at blank lines. AppStream <description>.
 category = "productivity"           # See the category table.
 copyright = "Copyright 2026 Example Ltd"
 accent = "#1E6FD9"                  # iOS AccentColor, AppStream branding colour.
@@ -113,6 +120,7 @@ unknown field `colour`, expected one of `name`, `id`, `version`, ...
 | Field | Rule |
 |---|---|
 | Text (`name`, `publisher`, `description`, `copyright`, document names, permission strings) | One line, no leading or trailing space, at most 512 bytes. No control characters, no bidirectional overrides or isolates (U+202A to U+202E, U+2066 to U+2069, U+061C), which can make a name read differently from what it is. Quotes, `<`, `&`, emoji and every other character are fine and escaped per format |
+| `long_description` | Paragraphs at blank lines, each under the one-line rules above, at most 4000 bytes in all |
 | `id` | The runtime's rule: ASCII letters, digits, `-` and `.`, at least two non-empty segments, at most 155 bytes |
 | Android `applicationId` | Each segment starts with a letter; letters, digits and `_`. The generator replaces `-` with `_` (`com.example.field-notes` becomes `com.example.field_notes`). A segment starting with a digit cannot be fixed that way: set `[platforms.android] application_id` |
 | MSIX identity | The id, 3 to 50 bytes. The publisher is `msix_publisher`, else `CN=<publisher>` when the publisher has no characters a distinguished name must escape |

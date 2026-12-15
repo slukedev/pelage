@@ -40,6 +40,39 @@ pub fn single_line(text: &str, max: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// Longest long description, in bytes: Google Play's limit for a full description.
+pub const MAX_LONG_TEXT_LEN: usize = 4000;
+
+/// Splits text into paragraphs at blank lines, joining the lines inside one with a space, so a
+/// TOML multi-line string can wrap. Each paragraph follows [`single_line`]'s rules.
+pub fn paragraphs(text: &str, max: usize) -> Result<Vec<String>, String> {
+    if text.len() > max {
+        return Err(format!("is {} bytes; the limit is {max}", text.len()));
+    }
+    let mut paragraphs = Vec::new();
+    let mut current: Vec<&str> = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() {
+            if !current.is_empty() {
+                paragraphs.push(current.join(" "));
+                current.clear();
+            }
+        } else {
+            current.push(line);
+        }
+    }
+    if !current.is_empty() {
+        paragraphs.push(current.join(" "));
+    }
+    if paragraphs.is_empty() {
+        return Err("must not be empty".into());
+    }
+    for (number, paragraph) in paragraphs.iter().enumerate() {
+        single_line(paragraph, max).map_err(|m| format!("paragraph {} {m}", number + 1))?;
+    }
+    Ok(paragraphs)
+}
+
 fn is_bidi_control(c: char) -> bool {
     matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{061C}')
 }

@@ -8,6 +8,12 @@ version = "1.4.2"
 build = 42
 publisher = "Example Ltd"
 description = "Notes that sync across your devices."
+long_description = """
+Field Notes keeps your notes on every device you use, offline first,
+and syncs them in the background.
+
+Search finds any note in an instant, even with years of them.
+"""
 category = "productivity"
 copyright = "Copyright 2026 Example Ltd"
 accent = "#1E6FD9"

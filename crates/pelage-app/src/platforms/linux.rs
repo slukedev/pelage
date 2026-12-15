@@ -110,11 +110,16 @@ pub(crate) fn metainfo(manifest: &Manifest) -> String {
     let summary = app.description.as_deref().unwrap_or(&app.name);
     let summary = summary.strip_suffix('.').unwrap_or(summary);
     out.push_str(&format!("  <summary>{}</summary>\n", xml(summary)));
-    if let Some(description) = &app.description {
-        out.push_str(&format!(
-            "  <description>\n    <p>{}</p>\n  </description>\n",
-            xml(description)
-        ));
+    let paragraphs = match (&app.long_description[..], &app.description) {
+        ([], Some(description)) => std::slice::from_ref(description),
+        (paragraphs, _) => paragraphs,
+    };
+    if !paragraphs.is_empty() {
+        out.push_str("  <description>\n");
+        for paragraph in paragraphs {
+            out.push_str(&format!("    <p>{}</p>\n", xml(paragraph)));
+        }
+        out.push_str("  </description>\n");
     }
     if let Some(publisher) = &app.publisher {
         let developer_id = app

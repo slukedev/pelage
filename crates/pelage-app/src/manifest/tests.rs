@@ -543,6 +543,43 @@ fn defaults_without_a_workspace_version_leave_it_missing() {
 }
 
 #[test]
+fn long_description_becomes_paragraphs() {
+    let text = MINIMAL.replace(
+        "version = \"1.0.0\"",
+        "version = \"1.0.0\"\nlong_description = \"\"\"\nFirst line\n  wraps here.\n\n\nSecond.\n\"\"\"",
+    );
+    let manifest = parse(&text).unwrap();
+    assert_eq!(
+        manifest.app.long_description,
+        ["First line wraps here.", "Second."]
+    );
+    assert!(parse(MINIMAL).unwrap().app.long_description.is_empty());
+}
+
+#[test]
+fn long_description_rejects_blank_long_and_hidden_text() {
+    for (value, expect) in [
+        ("'''  \n  '''", "must not be empty"),
+        ("'''a\u{202E}b'''", "paragraph 1"),
+        ("'''ok\n\nbad\tx'''", "paragraph 2"),
+    ] {
+        let text = MINIMAL.replace(
+            "version = \"1.0.0\"",
+            &format!("version = \"1.0.0\"\nlong_description = {value}"),
+        );
+        let message = parse(&text).unwrap_err().to_string();
+        assert!(message.contains("[app] long_description"), "{message}");
+        assert!(message.contains(expect), "{value}: {message}");
+    }
+    let long = "x".repeat(4001);
+    let text = MINIMAL.replace(
+        "version = \"1.0.0\"",
+        &format!("version = \"1.0.0\"\nlong_description = \"{long}\""),
+    );
+    assert!(parse(&text).unwrap_err().to_string().contains("4000"));
+}
+
+#[test]
 fn load_reports_a_missing_file() {
     let message = Manifest::load(
         Path::new("/nonexistent/NativeApp.toml"),
