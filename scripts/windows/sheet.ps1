@@ -25,11 +25,11 @@ foreach ($appearance in "light", "dark") {
     $app = Start-App $name
     if (-not $app) { continue }
     Save-Shots $app "$name-sheet"
-    $cancel = Find-Anywhere $app.Id $Cancel
-    if (-not $cancel) {
+    $button = Find-Anywhere $app.Id $Cancel
+    if (-not $button) {
         $failures.Add("$name shows no $Cancel in its sheet")
     } else {
-        Click-Element $cancel
+        Click-Element $button
         Start-Sleep -Seconds 1
         if (Find-Anywhere $app.Id "New Item") { Note "$name still names New Item after $Cancel" }
         else { Note "ok    $name closed its sheet from $Cancel" }
