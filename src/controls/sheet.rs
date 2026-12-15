@@ -14,6 +14,20 @@ use gpui::{
     AnyWindowHandle, App, AppContext, Context, Entity, Pixels, Render, SharedString, Task, Window,
 };
 
+#[cfg(target_os = "ios")]
+thread_local! {
+    /// The windows that are sheets, which leave the app's safe area to the window under them.
+    static SHEET_WINDOWS: RefCell<std::collections::HashSet<gpui::WindowId>> =
+        RefCell::default();
+}
+
+/// Whether `window` is a sheet's own window rather than a page's.
+#[cfg(target_os = "ios")]
+pub(crate) fn is_sheet_window(window: &Window) -> bool {
+    let id = window.window_handle().window_id();
+    SHEET_WINDOWS.with_borrow(|windows| windows.contains(&id))
+}
+
 /// A height a sheet rests at; on iOS and Android the person drags between them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Detent {
@@ -520,10 +534,26 @@ fn present_window<V: Render + 'static>(
     };
     let held = handle.clone();
     let framed = sheet.clone();
+    // Attached to the window that asked, which need not be the app's main window.
+    #[cfg(target_os = "macos")]
+    let parent = crate::platform::macos::appkit::gpui_window(window);
+    #[cfg(target_os = "macos")]
+    gpui_macos::set_next_sheet_parent(objc2::rc::Retained::as_ptr(&parent) as *mut _);
     let opened = cx.open_window(options, move |window, cx| {
+        // Known before the first frame, which publishes the safe area.
+        #[cfg(target_os = "ios")]
+        SHEET_WINDOWS.with_borrow_mut(|windows| {
+            windows.insert(window.window_handle().window_id());
+        });
         let content = cx.new(|cx| build(&held, window, cx));
         cx.new(|cx| crate::platform::apple::sheet_frame::SheetRoot::new(framed, held, content, cx))
     });
+    #[cfg(target_os = "macos")]
+    {
+        // Cleared in case the window failed before taking it.
+        gpui_macos::set_next_sheet_parent(std::ptr::null_mut());
+        drop(parent);
+    }
     let opened = match opened {
         Ok(opened) => opened,
         Err(_) => return Task::ready(Err(SheetError::Failed)),
@@ -536,8 +566,6 @@ fn present_window<V: Render + 'static>(
     });
     #[cfg(target_os = "ios")]
     crate::platform::ios::sheet::present(window, sheet_window, &sheet, &handle, cx);
-    #[cfg(target_os = "macos")]
-    let _ = window;
 
     let (sender, receiver) = oneshot::channel::<()>();
     let sender = Rc::new(RefCell::new(Some(sender)));
@@ -548,6 +576,10 @@ fn present_window<V: Render + 'static>(
         if closed != id {
             return;
         }
+        #[cfg(target_os = "ios")]
+        SHEET_WINDOWS.with_borrow_mut(|windows| {
+            windows.remove(&closed);
+        });
         handle.closed();
         sheet.fire_dismissed(cx);
         if let Some(sender) = sender.borrow_mut().take() {

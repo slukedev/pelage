@@ -42,8 +42,14 @@ for appearance in light dark; do
   if ! kill -0 "$pid" 2>/dev/null; then
     printf 'smoke: %s (%s) exited within %s seconds\n' "$example" "$appearance" "$seconds" >&2
     fail=1
-  elif window=$("$tmp/window_id" "$pid"); then
-    screencapture -x -o -l "$window" "$shot"
+  elif found=$("$tmp/window_id" "$pid"); then
+    read -r window count around <<<"$found"
+    if (( count > 1 )); then
+      # A sheet is a window of its own, so the shot is the screen around the app's windows.
+      screencapture -x -R "$around" "$shot"
+    else
+      screencapture -x -o -l "$window" "$shot"
+    fi
   else
     # No window on screen to name, so the whole screen shows what there is.
     printf 'smoke: %s (%s) has no window on screen\n' "$example" "$appearance" >&2
