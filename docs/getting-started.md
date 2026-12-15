@@ -437,7 +437,20 @@ let page = sheet_page("Priorities")
     .primary_enabled(false);
 ```
 
-`set_page_primary_enabled` enables the top page's action as its step becomes ready. iOS pushes a `UINavigationController` page; elsewhere the sheet
+Linux heads a pushed page as `AdwNavigationView` does: back alone at the start, the page's
+action and its Close (a close button, or Done with `SheetPage::done`) at the end.
+`SheetPage::done_trailing` puts a page's Done on iOS's trailing side too, as the root's.
+
+`set_page_primary_enabled` enables the top page's action as its step becomes ready, and
+`replace_top_page` swaps the top page's bar in place, keeping its content, so a last step can
+become its result without pushing a page that brings a back button. `SheetPage::can_pop(false)`,
+as `AdwNavigationPage`'s `can-pop`, hides the back button and stops the back key popping it:
+
+```rust
+sheet.replace_top_page(sheet_page("Day Closed").done_trailing("Done").can_pop(false), cx);
+```
+
+iOS pushes a `UINavigationController` page; elsewhere the sheet
 keeps its own stack with the platform's push motion, which follows Reduce Motion.
 
 ### Menus and shortcuts

@@ -49,6 +49,7 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 - `Sheet::done_trailing`: iOS's Done on the bar's trailing side, as Settings puts it.
 - `NativeTextField::focus_ring(false)`: no Adwaita focus ring around a large borderless entry.
 - CI screenshots a page pushed in the `tabs` sheet (`NG_TABS_SHEET_PAGE=1`) on macOS, iOS, Windows and Linux and in Android's sheet smoke (`NG_SMOKE_SHEET=page`), and on Linux a header bar menu button's submenu and a collapsed sidebar shown on its content page (`linux_showcase` with `SHOWCASE_SHOW_CONTENT`). `scripts/linux/shot.sh` takes `SHOT_CLICKS`.
+- `SheetHandle::replace_top_page` changes the top pushed page's bar in place, `SheetPage::done_trailing` puts a page's Done on iOS's trailing side as `Sheet::done_trailing` does the root's, and `SheetPage::can_pop(false)` takes a page's back button and back key away, so a flow's last step can turn into its result. The `tabs` example shows it with `NG_TABS_SHEET_PAGE=closed`.
 
 ### Changed
 
@@ -63,6 +64,7 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 
 ### Fixed
 
+- Linux: a page pushed in a sheet shows back alone at the start, as `AdwNavigationView` does, with its Close at the end of the header bar (a close button, or Done with `SheetPage::done`) instead of beside the back button.
 - `FormRow::subtitle` with blank text is no subtitle, so the row keeps one centered line at its standard height instead of an empty second line.
 - Linux: a submenu's title keeps clear of its back arrow, as `GtkPopoverMenu` lays it out.
 - Linux: content under a fixed `Sheet::height` gets that height, shrunk to fit a shorter window, and clips to it.

@@ -172,14 +172,29 @@ pub(crate) fn open_page<V: gpui::Render + 'static>(
         })
         .ok()?;
     let window: AnyWindowHandle = opened.into();
+    apply_page(handle, window, &page, cx);
+    Some(window)
+}
+
+/// Sets a pushed page's bar from `page`: when it opens, and again from
+/// [`SheetHandle::replace_top_page`].
+pub(crate) fn apply_page(
+    handle: &SheetHandle,
+    window: AnyWindowHandle,
+    page: &SheetPage,
+    cx: &mut App,
+) {
     let _ = window.update(cx, |_, window, cx| {
         let controller = gpui_controller(window);
         let item = controller.navigationItem();
         item.setTitle(Some(&NSString::from_str(&page.title)));
         set_subtitle(&item, page.subtitle.as_deref());
-        page_buttons(&item, &page, handle, &window.to_async(cx));
+        // UIKit also turns the edge swipe off while the back button is hidden.
+        item.setHidesBackButton_animated(!page.can_pop, true);
+        item.setLeftBarButtonItem(None);
+        item.setRightBarButtonItem(None);
+        page_buttons(&item, page, handle, &window.to_async(cx));
     });
-    Some(window)
 }
 
 /// A page's own Close beside its back button and its action as the confirm button.
@@ -219,8 +234,12 @@ fn page_buttons(
             label,
             Rc::new(|handle, window, cx| handle.request_dismiss(true, window, cx)),
         );
-        item.setLeftItemsSupplementBackButton(true);
-        item.setLeftBarButtonItem(Some(&close));
+        if page.cancel_done && page.done_trailing && page.primary.is_none() {
+            item.setRightBarButtonItem(Some(&close));
+        } else {
+            item.setLeftItemsSupplementBackButton(true);
+            item.setLeftBarButtonItem(Some(&close));
+        }
     }
     if let Some(label) = &page.primary {
         let next = button(

@@ -210,10 +210,11 @@ fn surface(
             .into_any_element()
     });
     let header = match &page {
-        // A pushed page, as `AdwNavigationView` heads it: back at the start, its own title, and
-        // its own Close and action when it has them.
+        // A pushed page, as `AdwNavigationView` heads it: back alone at the start, its own
+        // title, and at the end its action, then Done, or the close button a dialog's header bar
+        // ends with.
         Some(entry) => {
-            let back = {
+            let back = entry.page.can_pop.then(|| {
                 let handle = handle.clone();
                 native_button("ng-sheet-back", "")
                     .symbol("chevron.left")
@@ -223,10 +224,17 @@ fn surface(
                         handle.pop_page(cx);
                     })
                     .into_any_element()
-            };
+            });
             let cancel = entry.page.cancel.clone().map(|label| {
                 let handle = handle.clone();
-                native_button("ng-sheet-cancel", label.to_string())
+                let button = if entry.page.cancel_done {
+                    native_button("ng-sheet-cancel", label.to_string())
+                } else {
+                    native_button("ng-sheet-cancel", "")
+                        .symbol("xmark")
+                        .accessible_label(label)
+                };
+                button
                     .bezel_style(ButtonBezel::Toolbar)
                     .on_click(move |_, window, cx| handle.request_dismiss(true, window, cx))
                     .into_any_element()
@@ -239,11 +247,11 @@ fn surface(
                     .on_click(move |_, window, cx| handle.activate_primary(window, cx))
                     .into_any_element()
             });
-            let close = close.filter(|_| cancel.is_none());
+            let close = cancel.or(close);
             header(
                 Some(entry.page.title.clone()),
                 entry.page.subtitle.clone(),
-                std::iter::once(back).chain(cancel).collect(),
+                back.into_iter().collect(),
                 primary.into_iter().chain(close).collect(),
                 bottom.then(|| drag_of(shown)),
                 p,
@@ -265,11 +273,18 @@ fn surface(
                     .on_click(move |_, window, cx| handle.activate_primary(window, cx))
                     .into_any_element()
             });
+            // A lone Done goes where `Sheet::done_trailing` asks, at the end.
+            let trailing = chrome.cancel_done && chrome.done_trailing && primary.is_none();
+            let (start, end) = if trailing {
+                (None, cancel.or(close))
+            } else {
+                (cancel, close)
+            };
             header(
                 chrome.title.clone(),
                 chrome.subtitle.clone(),
-                cancel.into_iter().collect(),
-                primary.into_iter().chain(close).collect(),
+                start.into_iter().collect(),
+                primary.into_iter().chain(end).collect(),
                 bottom.then(|| drag_of(shown)),
                 p,
             )

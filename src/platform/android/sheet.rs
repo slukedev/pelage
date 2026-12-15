@@ -617,7 +617,7 @@ fn sheet_header(
             .flex()
             .items_center()
             .gap(px(4.))
-            .child(back_button(handle))
+            .when(entry.page.can_pop, |this| this.child(back_button(handle)))
             .child(div().flex_1().min_w_0().child(titles(
                 Some(entry.page.title),
                 entry.page.subtitle,
@@ -698,7 +698,10 @@ fn app_bar(
             .bezel_style(ButtonBezel::Toolbar)
             .on_click(move |_, window, cx| handle.request_dismiss(true, window, cx))
     });
-    let back = page.is_some().then(|| back_button(handle));
+    let back = page
+        .as_ref()
+        .is_some_and(|entry| entry.page.can_pop)
+        .then(|| back_button(handle));
     let (primary_label, primary_enabled) = match &page {
         Some(entry) => (entry.page.primary.clone(), entry.page.primary_enabled),
         None => (chrome.primary.clone(), chrome.primary_enabled),
@@ -909,7 +912,7 @@ fn wire(host: &NativeHost, key: u64, state: &Rc<RefCell<WindowSheet>>) {
         let Some(shown) = sheet.shown.as_mut().filter(|shown| !shown.closing()) else {
             return;
         };
-        let paged = shown.handle.depth() > 0;
+        let paged = shown.handle.can_go_back();
         if !paged && !shown.handle.hears_dismissal() {
             return;
         }

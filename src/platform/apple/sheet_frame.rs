@@ -144,14 +144,17 @@ mod mac {
                 None => (chrome.title.clone(), chrome.subtitle.clone()),
             };
             // A pushed page leads with a back button on the title's margin.
-            let back = page.is_some().then(|| {
-                let handle = self.handle.clone();
-                native_button("ng-sheet-back", "")
-                    .symbol("chevron.left")
-                    .accessible_label("Back")
-                    .bezel_style(ButtonBezel::Toolbar)
-                    .on_click(move |_, _, cx| handle.pop_page(cx))
-            });
+            let back = page
+                .as_ref()
+                .is_some_and(|entry| entry.page.can_pop)
+                .then(|| {
+                    let handle = self.handle.clone();
+                    native_button("ng-sheet-back", "")
+                        .symbol("chevron.left")
+                        .accessible_label("Back")
+                        .bezel_style(ButtonBezel::Toolbar)
+                        .on_click(move |_, _, cx| handle.pop_page(cx))
+                });
             // With no primary action there is nothing to balance, so the title centers.
             let centered = chrome.primary.is_none() && page.is_none();
             let title = (title_text.is_some() || back.is_some()).then(|| {

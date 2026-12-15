@@ -332,8 +332,11 @@ impl NewItem {
             let sheet = sheet.clone();
             window.on_next_frame(move |window, cx| {
                 open_repeat(&sheet, item.clone(), window, cx);
-                if page == "custom" {
+                if page == "custom" || page == "closed" {
                     open_custom(&sheet, item, window, cx);
+                }
+                if page == "closed" {
+                    close_custom(&sheet, cx);
                 }
             });
         }
@@ -514,7 +517,7 @@ impl Render for RepeatPage {
     }
 }
 
-/// A step of its own: Close beside the back button, and Done once a choice is made.
+/// A step of its own: its Close, and Done once a choice is made.
 fn open_custom(sheet: &SheetHandle, item: WeakEntity<NewItem>, window: &mut Window, cx: &mut App) {
     let picked = Rc::new(Cell::new(None::<&'static str>));
     let page = {
@@ -537,6 +540,17 @@ fn open_custom(sheet: &SheetHandle, item: WeakEntity<NewItem>, window: &mut Wind
         sheet: sheet.clone(),
         picked,
     });
+}
+
+/// The Custom step turned into its result in place: no way back, and Done at the end.
+fn close_custom(sheet: &SheetHandle, cx: &mut App) {
+    sheet.replace_top_page(
+        sheet_page("Repeat Set")
+            .subtitle("Every 2 Weeks")
+            .done_trailing("Done")
+            .can_pop(false),
+        cx,
+    );
 }
 
 struct CustomPage {

@@ -186,7 +186,8 @@ impl Sheet {
     }
 
     /// As [`Self::done`], with iOS's Done in the bar's trailing place, where Settings puts it,
-    /// for a sheet with no [`Self::primary`]. The same button as [`Self::done`] elsewhere.
+    /// for a sheet with no [`Self::primary`], and at the end of Linux's header bar. The same
+    /// button as [`Self::done`] elsewhere.
     pub fn done_trailing(mut self, label: impl Into<SharedString>) -> Self {
         self.cancel = Some(label.into());
         self.cancel_done = true;
@@ -287,6 +288,8 @@ pub struct SheetPage {
     pub(crate) subtitle: Option<SharedString>,
     pub(crate) cancel: Option<SharedString>,
     pub(crate) cancel_done: bool,
+    pub(crate) done_trailing: bool,
+    pub(crate) can_pop: bool,
     pub(crate) primary: Option<SharedString>,
     pub(crate) primary_enabled: bool,
     pub(crate) on_primary: Option<Callback>,
@@ -298,6 +301,8 @@ impl std::fmt::Debug for SheetPage {
             .field("title", &self.title)
             .field("subtitle", &self.subtitle)
             .field("cancel", &self.cancel)
+            .field("done_trailing", &self.done_trailing)
+            .field("can_pop", &self.can_pop)
             .field("primary", &self.primary)
             .field("primary_enabled", &self.primary_enabled)
             .finish_non_exhaustive()
@@ -311,6 +316,8 @@ pub fn sheet_page(title: impl Into<SharedString>) -> SheetPage {
         subtitle: None,
         cancel: None,
         cancel_done: false,
+        done_trailing: false,
+        can_pop: true,
         primary: None,
         primary_enabled: true,
         on_primary: None,
@@ -336,6 +343,27 @@ impl SheetPage {
     pub fn done(mut self, label: impl Into<SharedString>) -> Self {
         self.cancel = Some(label.into());
         self.cancel_done = true;
+        self.done_trailing = false;
+        self
+    }
+
+    /// As [`Self::done`], with iOS's Done in the bar's trailing place, as [`Sheet::done_trailing`]
+    /// puts the root's, for a page with no [`Self::primary`]. Linux puts a page's Done at the
+    /// end of its header bar either way, and the other platforms draw it as [`Self::done`].
+    pub fn done_trailing(mut self, label: impl Into<SharedString>) -> Self {
+        self.cancel = Some(label.into());
+        self.cancel_done = true;
+        self.done_trailing = true;
+        self
+    }
+
+    /// Whether the person can go back from this page, as `AdwNavigationPage`'s `can-pop`:
+    /// `false` hides the back button and stops Alt+Left, Command-[, the mouse's back button,
+    /// Android's back gesture and iOS's edge swipe popping it, for a step that cannot be
+    /// undone, such as a finished flow. [`SheetHandle::pop_page`] still pops it, and Escape and
+    /// the page's own close still close the sheet.
+    pub fn can_pop(mut self, can_pop: bool) -> Self {
+        self.can_pop = can_pop;
         self
     }
 
@@ -617,6 +645,35 @@ impl SheetHandle {
         }
     }
 
+    /// Changes the top pushed page's bar in place, keeping its content: its title, subtitle,
+    /// buttons and whether it can go back, as a step that finishes becomes its result without
+    /// pushing another page. Does nothing on the root page; use [`Self::set_title`] and the
+    /// other setters there.
+    pub fn replace_top_page(&self, page: SheetPage, cx: &mut App) {
+        let replaced = {
+            let mut pages = self.0.pages.borrow_mut();
+            match pages.last_mut() {
+                Some(entry) => {
+                    entry.page = page;
+                    Some(entry.clone())
+                }
+                None => None,
+            }
+        };
+        let Some(entry) = replaced else {
+            return;
+        };
+        #[cfg(target_os = "ios")]
+        if let Some(window) = entry.window {
+            crate::platform::ios::sheet::apply_page(self, window, &entry.page, cx);
+        }
+        #[cfg(not(target_os = "ios"))]
+        {
+            let _ = entry;
+            self.refresh(cx);
+        }
+    }
+
     /// Pops the top page, as its back button does. Does nothing on the root page.
     pub fn pop_page(&self, cx: &mut App) {
         if self.depth() == 0 {
@@ -703,6 +760,16 @@ impl SheetHandle {
 
     pub(crate) fn pages(&self) -> Vec<PageEntry> {
         self.0.pages.borrow().clone()
+    }
+
+    /// Whether a person can pop the top page: there is one, and it allows it
+    /// ([`SheetPage::can_pop`]).
+    pub(crate) fn can_go_back(&self) -> bool {
+        self.0
+            .pages
+            .borrow()
+            .last()
+            .is_some_and(|entry| entry.page.can_pop)
     }
 
     /// The top pushed page, or `None` on the root.
@@ -805,7 +872,7 @@ impl SheetHandle {
 
     /// Back on a pushed page (Escape, Alt+Left, a back gesture): pops it. `false` on the root.
     pub(crate) fn back(&self, cx: &mut App) -> bool {
-        if self.depth() == 0 || self.0.closing.get() {
+        if !self.can_go_back() || self.0.closing.get() {
             return false;
         }
         self.pop_page(cx);
@@ -1125,6 +1192,34 @@ mod tests {
         assert_eq!(page.primary.as_deref(), Some("Next"));
         assert!(page.on_primary.is_some() && !page.primary_enabled);
         assert!(sheet_page("Plain").primary_enabled);
+    }
+
+    #[test]
+    fn a_page_can_put_done_last_and_refuse_to_pop() {
+        let page = sheet_page("Day Closed")
+            .done_trailing("Done")
+            .can_pop(false);
+        assert!(page.cancel_done && page.done_trailing && !page.can_pop);
+        let page = sheet_page("Review").done_trailing("Done").done("Done");
+        assert!(page.cancel_done && !page.done_trailing && page.can_pop);
+    }
+
+    #[test]
+    fn back_only_pops_a_page_that_allows_it() {
+        let handle = SheetHandle::new(&sheet());
+        assert!(!handle.can_go_back(), "nothing pushed");
+        let push = |page: SheetPage| {
+            handle.0.pages.borrow_mut().push(PageEntry {
+                page,
+                view: None,
+                #[cfg(target_os = "ios")]
+                window: None,
+            })
+        };
+        push(sheet_page("Review"));
+        assert!(handle.can_go_back());
+        push(sheet_page("Day Closed").can_pop(false));
+        assert!(!handle.can_go_back());
     }
 
     #[test]

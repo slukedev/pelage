@@ -240,14 +240,17 @@ fn surface(
         Some(entry) => (Some(entry.page.title.clone()), entry.page.subtitle.clone()),
         None => (chrome.title.clone(), chrome.subtitle.clone()),
     };
-    let back = page.is_some().then(|| {
-        let handle = handle.clone();
-        native_button("ng-sheet-back", "")
-            .symbol("arrow.left")
-            .accessible_label("Back")
-            .bezel_style(ButtonBezel::Toolbar)
-            .on_click(move |_, _, cx| handle.pop_page(cx))
-    });
+    let back = page
+        .as_ref()
+        .is_some_and(|entry| entry.page.can_pop)
+        .then(|| {
+            let handle = handle.clone();
+            native_button("ng-sheet-back", "")
+                .symbol("arrow.left")
+                .accessible_label("Back")
+                .bezel_style(ButtonBezel::Toolbar)
+                .on_click(move |_, _, cx| handle.pop_page(cx))
+        });
     let title = (title.is_some() || back.is_some()).then(|| {
         div()
             .flex_none()
