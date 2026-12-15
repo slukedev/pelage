@@ -201,7 +201,6 @@ mod mac {
 #[cfg(target_os = "ios")]
 mod ios {
     use super::*;
-    use crate::platform::ios::system::tokens;
 
     impl<V: Render + 'static> Render for SheetRoot<V> {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -224,7 +223,7 @@ mod ios {
                     .size_full()
                     .flex()
                     .flex_col()
-                    .bg(tokens::window_background())
+                    .bg(crate::platform::ios::sheet::surface(window))
                     .pt(top)
                     .pb(bottom)
                     .child(

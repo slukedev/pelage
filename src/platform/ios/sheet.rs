@@ -36,6 +36,17 @@ thread_local! {
         const { RefCell::new(Vec::new()) };
 }
 
+/// The sheet's one surface: the grouped background a form sheet's list shows, resolved under the
+/// sheet's own traits, which UIKit gives a presented sheet and not the page under it.
+pub(crate) fn surface(window: &Window) -> gpui::Hsla {
+    use objc2_ui_kit::UITraitEnvironment;
+    let traits = crate::platform::ios::uikit::gpui_view(window).traitCollection();
+    let color = objc2_ui_kit::UIColor::systemGroupedBackgroundColor()
+        .resolvedColorWithTraitCollection(&traits);
+    crate::platform::ios::system::color::from_uicolor(&color)
+        .unwrap_or_else(crate::platform::ios::system::tokens::window_background)
+}
+
 pub(crate) fn present(
     parent: &Window,
     sheet_window: AnyWindowHandle,

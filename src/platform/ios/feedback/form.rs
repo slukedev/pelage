@@ -739,8 +739,11 @@ impl Element for FormList {
 
         let drawn_before = model.borrow().drawn.clone();
         let colors = (!drawn_before.is_empty()).then(|| list.fills());
-        list.set_clear(colors.is_some());
-        if let Some((page, _)) = colors {
+        // In a sheet the list shows the sheet's one surface, which its root paints, so the
+        // header and anything GPUI draws above the list match the page behind the cards.
+        let in_sheet = crate::controls::sheet::is_sheet_window(window);
+        list.set_clear(colors.is_some() || in_sheet);
+        if let Some((page, _)) = colors.filter(|_| !in_sheet) {
             window.paint_quad(fill(frame, page));
         }
 
