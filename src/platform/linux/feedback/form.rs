@@ -264,6 +264,7 @@ impl Reveal {
             easing,
             started: since,
             reduced,
+            when_reduced: crate::core::motion::WhenReduced::Jump,
         };
         let t = animate(window, &animation);
         self.from + (to - self.from) * t
@@ -970,6 +971,7 @@ impl Floating {
             easing: Easing::Curve(Curve::new(c.0, c.1, c.2, c.3), ENTRY_EMPTY),
             started: since,
             reduced,
+            when_reduced: crate::core::motion::WhenReduced::Jump,
         };
         self.from + (to - self.from) * animate(window, &animation)
     }

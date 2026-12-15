@@ -13,8 +13,10 @@ use futures_util::StreamExt;
 use gpui::{App, Global, Hsla, Pixels, SharedString, Task, px};
 
 use super::desktop::Desktop;
+use super::locale::LocaleTime;
 use super::style;
 use super::tokens::{adwaita, breeze};
+use crate::core::locale::ClockFormat;
 use crate::core::theme::{self, Appearance, Theme};
 
 const APPEARANCE: &str = "org.freedesktop.appearance";
@@ -127,6 +129,11 @@ impl Portal {
 
     /// The theme these settings describe on `desktop`, over the desktop's defaults.
     pub fn theme(&self, desktop: Desktop) -> Theme {
+        self.theme_in(desktop, super::locale::current())
+    }
+
+    /// The same, with the clock and first weekday GNOME leaves unset taken from `locale`.
+    fn theme_in(&self, desktop: Desktop, locale: LocaleTime) -> Theme {
         let base = style::linux_default_theme();
         let kde = desktop.is_kde();
         let (default_family, default_points) = if kde {
@@ -159,6 +166,12 @@ impl Portal {
             reduced_transparency: false,
             font_family: SharedString::from(family.to_owned()),
             font_size: font_px(points, scaling),
+            clock: match self.clock_12h {
+                Some(true) => ClockFormat::TwelveHour,
+                Some(false) => ClockFormat::TwentyFourHour,
+                None => locale.clock,
+            },
+            first_weekday: locale.first_weekday,
         }
     }
 }
@@ -251,11 +264,10 @@ pub(crate) fn qt_font(value: &str) -> Option<(String, f32)> {
         .then(|| (family.to_owned(), size))
 }
 
-/// Desktop settings that are not part of [`Theme`]: where the window controls go and the clock.
+/// Desktop settings that are not part of [`Theme`]: where the window controls go.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct DesktopSettings {
     pub button_layout: Option<String>,
-    pub clock_12h: bool,
 }
 
 impl Global for DesktopSettings {}
@@ -343,7 +355,6 @@ fn apply(batch: Vec<(String, String, Value)>, cx: &mut App) {
     let theme = portal.theme(Desktop::current());
     let settings = DesktopSettings {
         button_layout: portal.button_layout.clone(),
-        clock_12h: portal.clock_12h == Some(true),
     };
     if cx.try_global::<DesktopSettings>() != Some(&settings) {
         cx.set_global(settings);
@@ -379,6 +390,7 @@ fn installed_family(wanted: &SharedString, cx: &App) -> SharedString {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::locale::Weekday;
 
     fn read(settings: &[(&str, &str, Value)]) -> Portal {
         let mut portal = Portal::default();
@@ -410,6 +422,21 @@ mod tests {
         assert_eq!(set(f64::INFINITY, 0., 0.), None);
         let fallback = read(&[]).theme(Desktop::Gnome).accent;
         assert_eq!(fallback, style::hsla(adwaita::accent::DEFAULT.bg));
+    }
+
+    #[test]
+    fn gnomes_clock_format_wins_over_the_locales() {
+        let locale = LocaleTime {
+            clock: ClockFormat::TwelveHour,
+            first_weekday: Weekday::Sunday,
+        };
+        let theme = |pairs: &[(&str, &str, Value)]| read(pairs).theme_in(Desktop::Gnome, locale);
+        let set = |format: &str| theme(&[(INTERFACE, "clock-format", Value::Str(format.into()))]);
+        assert_eq!(set("24h").clock, ClockFormat::TwentyFourHour);
+        assert_eq!(set("12h").clock, ClockFormat::TwelveHour);
+        assert_eq!(set("36h").clock, ClockFormat::TwelveHour);
+        assert_eq!(theme(&[]).clock, ClockFormat::TwelveHour);
+        assert_eq!(set("24h").first_weekday, Weekday::Sunday);
     }
 
     #[test]

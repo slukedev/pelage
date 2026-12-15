@@ -1,7 +1,8 @@
 //! The system around the app: notifications, the app badge, sharing, the file manager, launch at
 //! login, keeping the display awake, asking for attention, secure storage, the app's folders,
 //! the clipboard and drag and drop, the status item and taskbar progress, the device's power,
-//! network and thermal state, and who the app is and what it runs on. One set of calls on every
+//! network and thermal state, the user's clock and first weekday, and who the app is and what it
+//! runs on. One set of calls on every
 //! platform.
 //!
 //! Every input is checked before anything reaches the OS; a bad one is
@@ -81,6 +82,9 @@ pub use clipboard::{
 };
 pub use phase::{app_phase, observe_app_phase};
 pub use state::{observe_network, observe_system_state, system_state};
+pub use time::{TimeConventions, observe_time_conventions, time_conventions};
+
+pub use crate::core::locale::{ClockFormat, Weekday};
 pub use tray::{TrayItem, set_taskbar_progress, show_tray};
 
 mod background;
@@ -89,6 +93,7 @@ mod clipboard;
 pub(crate) mod desktop_phase;
 mod phase;
 mod state;
+mod time;
 mod tray;
 
 #[cfg_attr(target_os = "android", allow(unused_imports))]

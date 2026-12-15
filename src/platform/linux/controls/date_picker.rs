@@ -2,8 +2,7 @@
 //! or the calendar inline for the graphical style; time rows are spin buttons.
 //!
 //! Arrows move by day and week, Page Up and Down by month, Home and End to the month's ends,
-//! Enter picks. The week starts on the locale's first weekday (Sunday for the territories that
-//! use it, else Monday). Month and day names are English.
+//! Enter picks. The week starts on the theme's first weekday. Month and day names are English.
 
 use gpui::{
     AnyElement, App, Bounds, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels,
@@ -19,10 +18,10 @@ use super::{BOLD, Disabled, Focus, control_height, keyed, shape, text_base};
 use crate::controls::{DateElements, DatePickerStyle, NativeDatePicker, native_stepper};
 use crate::core::a11y::accessible_name;
 use crate::core::element::{ComposedElement, composed_element};
+use crate::core::theme::Theme;
 use crate::platform::linux::controls::FocusStop;
 use crate::platform::linux::glyph::Glyph;
 use crate::platform::linux::popover::{self, Anchor};
-use crate::platform::linux::settings::DesktopSettings;
 use crate::platform::linux::style::{Palette, palette};
 
 const MONTHS: [&str; 12] = [
@@ -40,36 +39,9 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
-/// The week's first day for a POSIX locale name such as `en_US.UTF-8`.
-pub(crate) fn first_weekday(locale: &str) -> Weekday {
-    let territory = locale
-        .split(['.', '@'])
-        .next()
-        .and_then(|name| name.split_once('_'))
-        .map(|(_, territory)| territory);
-    const SUNDAY: [&str; 21] = [
-        "US", "CA", "MX", "BR", "JP", "KR", "TW", "HK", "IL", "PH", "IN", "ZA", "AU", "SA", "PE",
-        "CO", "VE", "GT", "HN", "PR", "DO",
-    ];
-    const SATURDAY: [&str; 8] = ["AE", "AF", "BH", "DZ", "EG", "IQ", "IR", "KW"];
-    match territory {
-        Some(t) if SUNDAY.contains(&t) => Weekday::Sunday,
-        Some(t) if SATURDAY.contains(&t) => Weekday::Saturday,
-        _ => Weekday::Monday,
-    }
-}
-
-/// The week's first day for this process's locale, read from the environment once.
-fn locale_first_weekday() -> Weekday {
-    static FIRST: std::sync::OnceLock<Weekday> = std::sync::OnceLock::new();
-    *FIRST.get_or_init(|| {
-        let locale = ["LC_ALL", "LC_TIME", "LANG"]
-            .iter()
-            .filter_map(|key| std::env::var(key).ok())
-            .find(|value| !value.is_empty())
-            .unwrap_or_default();
-        first_weekday(&locale)
-    })
+/// The week's first day as `jiff` counts it, from the theme.
+fn jiff_weekday(day: crate::core::locale::Weekday) -> Weekday {
+    Weekday::from_monday_zero_offset(day.days_from_monday() as i8).unwrap_or(Weekday::Monday)
 }
 
 /// The six weeks shown for `month`, starting on `first`.
@@ -210,6 +182,7 @@ struct Month {
     shown: Date,
     selected: Date,
     highlight: Date,
+    first: Weekday,
 }
 
 /// The same day `months` away, clamped to the end of a shorter month.
@@ -277,6 +250,7 @@ fn calendar(
         shown,
         selected,
         highlight,
+        first,
     } = month;
     let mut body = div().flex().flex_col().gap(px(6.)).child(
         div()
@@ -300,7 +274,6 @@ fn calendar(
             )),
     );
     if show_days {
-        let first = locale_first_weekday();
         let mut names = div().flex();
         for i in 0..7 {
             let day = first.to_monday_zero_offset() + i;
@@ -458,9 +431,8 @@ impl ComposedElement for NativeDatePicker {
     fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
         let name = accessible_name(self.accessible_label.as_ref());
         let p = palette();
-        let twelve = cx
-            .try_global::<DesktopSettings>()
-            .is_some_and(|settings| settings.clock_12h);
+        let theme = Theme::global(cx);
+        let (twelve, first) = (!theme.clock.is_24_hour(), jiff_weekday(theme.first_weekday));
         let now = today();
         let state = keyed(window, cx, |cx| PickerState {
             focus: Focus::new(cx),
@@ -490,6 +462,7 @@ impl ComposedElement for NativeDatePicker {
             shown: read.shown_month,
             selected: read.date.date(),
             highlight: read.highlight,
+            first,
         };
 
         if self.style == DatePickerStyle::Graphical {
@@ -629,13 +602,11 @@ mod tests {
     }
 
     #[test]
-    fn the_week_starts_where_the_locale_starts_it() {
-        assert_eq!(first_weekday("en_US.UTF-8"), Weekday::Sunday);
-        assert_eq!(first_weekday("de_DE.UTF-8"), Weekday::Monday);
-        assert_eq!(first_weekday("en_GB"), Weekday::Monday);
-        assert_eq!(first_weekday("ar_EG.UTF-8@latin"), Weekday::Saturday);
-        assert_eq!(first_weekday("C"), Weekday::Monday);
-        assert_eq!(first_weekday(""), Weekday::Monday);
+    fn the_themes_first_weekday_maps_to_jiffs() {
+        use crate::core::locale::Weekday as Day;
+        assert_eq!(jiff_weekday(Day::Sunday), Weekday::Sunday);
+        assert_eq!(jiff_weekday(Day::Monday), Weekday::Monday);
+        assert_eq!(jiff_weekday(Day::Saturday), Weekday::Saturday);
     }
 
     #[test]

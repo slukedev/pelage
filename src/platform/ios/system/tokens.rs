@@ -10,7 +10,7 @@ use gpui::{App, AsyncApp, FontWeight, Hsla, Pixels, px};
 use objc2::msg_send;
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol, ProtocolObject};
-use objc2_foundation::{MainThreadMarker, NSArray, NSNotification, NSNotificationCenter};
+use objc2_foundation::{MainThreadMarker, NSArray, NSNotification, NSNotificationCenter, NSString};
 use objc2_ui_kit::{
     UIAccessibilityContrast, UIAccessibilityDarkerSystemColorsStatusDidChangeNotification,
     UIAccessibilityIsReduceMotionEnabled, UIAccessibilityIsReduceTransparencyEnabled,
@@ -256,6 +256,7 @@ fn feed_theme(cx: &mut App) {
     let high_contrast = unsafe { traits.accessibilityContrast() } == UIAccessibilityContrast::High;
     let accent = accent();
     let font_size = system_font_size();
+    let (clock, first_weekday) = crate::platform::apple::locale::read();
     theme::feed(cx, |theme| {
         theme.appearance = appearance;
         theme.accent = accent;
@@ -264,6 +265,8 @@ fn feed_theme(cx: &mut App) {
         theme.reduced_transparency = UIAccessibilityIsReduceTransparencyEnabled();
         theme.font_family = system_font_family().into();
         theme.font_size = font_size;
+        theme.clock = clock;
+        theme.first_weekday = first_weekday;
     });
 }
 
@@ -301,6 +304,8 @@ pub fn init(cx: &mut App) {
             UIContentSizeCategoryDidChangeNotification,
         ]
     };
+    let locale = NSString::from_str(crate::platform::apple::locale::CHANGED);
+    let names = names.into_iter().chain([&*locale]);
     let tokens = names.map(|name| {
         let cx = cx.to_async();
         let block = StackBlock::new(move |_: NonNull<NSNotification>| {

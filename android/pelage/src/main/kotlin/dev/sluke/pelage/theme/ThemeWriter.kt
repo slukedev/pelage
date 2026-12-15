@@ -19,6 +19,9 @@ data class SystemLook(
     val contentTimeoutMs: Int,
     /** [ThemeFeed.textKey]: changes whenever text measures differently. */
     val textKey: Int = 0,
+    val clock24Hour: Boolean = false,
+    /** Sunday as 1 to Saturday as 7, as `java.util.Calendar` counts them; 0 when unknown. */
+    val firstWeekday: Int = 0,
 )
 
 /**
@@ -39,6 +42,8 @@ class ThemeWriter {
         if (look.highContrast) flags = flags or HIGH_CONTRAST
         if (look.noAnimations) flags = flags or NO_ANIMATIONS
         if (look.dynamic) flags = flags or DYNAMIC
+        if (look.clock24Hour) flags = flags or CLOCK_24_HOUR
+        flags = flags or ((look.firstWeekday and 7) shl FIRST_WEEKDAY_SHIFT)
         buffer.putInt(flags)
         buffer.putFloat(look.contrast)
         buffer.putFloat(look.durationScale)
@@ -107,12 +112,14 @@ class ThemeWriter {
 
     companion object {
         const val MAGIC = 0x3154474e // "NGT1", little endian
-        const val VERSION = 2
+        const val VERSION = 3
         const val HEADER_WORDS = 11
         const val ROLES = 48
         const val DARK = 1
         const val HIGH_CONTRAST = 2
         const val NO_ANIMATIONS = 4
         const val DYNAMIC = 8
+        const val CLOCK_24_HOUR = 16
+        const val FIRST_WEEKDAY_SHIFT = 8
     }
 }

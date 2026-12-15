@@ -14,6 +14,7 @@ mod events;
 mod keyboard;
 mod message_filter;
 mod platform;
+mod setting_changes;
 mod system_notifications;
 mod system_settings;
 mod util;
@@ -42,5 +43,6 @@ pub(crate) use wrapper::*;
 
 pub use message_filter::{clear_message_filter, set_message_filter};
 pub use platform::WindowsPlatform;
+pub use setting_changes::set_setting_change_hook;
 
 pub(crate) use windows::Win32::Foundation::HWND;

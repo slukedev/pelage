@@ -47,7 +47,7 @@ backends without naming them.
 | Status pages | `AdwStatusPage`: a dimmed 128 px symbolic icon, the title in Title 1, the description and a suggested pill button, in an `AdwClamp` that scrolls when the view is short; `compact` is the `.compact` page (96 px icon, Title 2) |
 | Split buttons | `AdwSplitButton`: the face and a 16 px arrow linked into one button, raised or suggested; the arrow opens a popover menu below it. Each half is a Tab stop, and Up or Down on the arrow opens the menu |
 | Forms | `AdwPreferencesPage` of `AdwPreferencesGroup` boxed lists in an `AdwClamp` (600, easing from 400), with `.header(..)` above the groups at the clamp's width: action, switch, combo (popover with a check), entry and password entry (floating title), expander (revealer and turning arrow) and button rows. Rows are 50 px plus `list > row` padding, separated by `card_shade`; Up and Down move between a list's rows, Space and Enter activate |
-| Icons | Symbolic icons from the user's icon theme by freedesktop name; SF Symbol names used by the API are mapped. The controls' own glyphs (check, arrows, window controls, search, clear) are drawn in code |
+| Icons | Symbolic icons from the user's icon theme by freedesktop name; SF Symbol names used by the API are mapped. The controls' own glyphs (check, arrows, window controls, search, clear) are drawn in code. An app's own icons work before they are installed with `pelage::icons::register(name, svg, cx)`, and a registered name wins over the theme; `pelage-app` installs `[icon] symbols` into hicolor for packages |
 
 ## Desktop detection
 
@@ -80,7 +80,7 @@ spring (the page underneath dims) and crossfade over 150 ms under reduced motion
 (damping 0.62, stiffness 500) from 80% scale and close on it clamped; toasts rise over 300 ms
 (500 ms when replacing one) and leave over 300 ms, fading and shrinking to 95%; expander rows
 reveal over 250 ms and turn their arrow over 200 ms; entry row titles float over 150 ms. With reduced motion every
-transition lands at once; the spinner keeps turning, as `AdwSpinner` does. The pulsing bar and
+other transition lands at once; the spinner keeps turning, as `AdwSpinner` does. The pulsing bar and
 spinner ask for frames only while on screen.
 
 ## App services
@@ -100,8 +100,9 @@ Secret Service over an encrypted session and refuses one that offers only plain 
 - Tested only on X11 under Xvfb with lavapipe and a fake Settings portal (CI and
   `scripts/linux/`). Not yet run on a real GNOME or KDE session, nor under Wayland.
 - Wayland dialogs open unparented: GPUI does not expose an xdg-foreign handle. X11 passes the XID.
-- Month and weekday names are English; the week starts on Sunday for the territories that use
-  it (from `LC_ALL`, `LC_TIME`, `LANG`), Monday otherwise.
+- Month and weekday names are English. The date picker's weeks start on `Theme::first_weekday`
+  (the `LC_TIME` locale through glibc, else CLDR's table for the region) and its times follow
+  `Theme::clock` (GNOME's `clock-format`, else the locale).
 - Dragging a row shows its title beside the pointer rather than a picture of the row.
 - Hover and press colours change at once rather than over libadwaita's 200 ms.
 - The scale knob stays round when marks show (libadwaita turns it into a pointer).

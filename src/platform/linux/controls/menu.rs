@@ -695,8 +695,19 @@ fn context_open(state: &mut ContextState) -> &mut Option<OpenMenu> {
     &mut state.open
 }
 
-impl ComposedElement for NativeContextMenu {
-    fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
+/// The wrapper takes its child's layout, as the other platforms' do: a row keeps its own height
+/// in a list and a `flex_1` child still grows. The open menu floats above it all.
+pub struct ContextLayout {
+    child: AnyElement,
+    menu: Option<AnyElement>,
+    state: Entity<ContextState>,
+    open: Opener,
+}
+
+type Opener = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
+
+impl NativeContextMenu {
+    fn compose(&mut self, window: &mut Window, cx: &mut App) -> ContextLayout {
         let p = palette();
         let state = keyed(window, cx, |_| ContextState {
             open: None,
@@ -730,9 +741,8 @@ impl ComposedElement for NativeContextMenu {
         let entries = self.entries.clone();
         let build = self.build.clone();
         let origin = self.origin;
-        let on_click = self.on_click;
         let open_state = state.clone();
-        let open = move |position: Point<Pixels>, window: &mut Window, cx: &mut App| {
+        let open: Opener = Rc::new(move |position, window, cx| {
             let bounds = open_state.read(cx).bounds;
             let local = position - bounds.origin;
             let entries = match &build {
@@ -753,39 +763,101 @@ impl ComposedElement for NativeContextMenu {
                 state.open = Some(menu);
                 cx.notify();
             });
-        };
-        let store = state.clone();
-
-        div()
-            .id(self.id.clone())
-            .relative()
-            .size_full()
-            .on_mouse_down(MouseButton::Right, {
-                let open = open.clone();
-                move |event: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    open(event.position, window, cx)
-                }
-            })
-            .when(on_click, |this| {
-                this.on_mouse_down(
-                    MouseButton::Left,
-                    move |event: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        open(event.position, window, cx)
-                    },
-                )
-            })
-            .child(child)
-            .child(popover::track_bounds(move |bounds, _, cx| {
-                store.update(cx, |state, _| state.bounds = bounds);
-            }))
-            .children(menu)
-            .into_any_element()
+        });
+        ContextLayout {
+            child,
+            menu,
+            state,
+            open,
+        }
     }
 }
 
-composed_element!(NativeContextMenu);
+impl gpui::Element for NativeContextMenu {
+    type RequestLayoutState = ContextLayout;
+    type PrepaintState = gpui::Hitbox;
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (gpui::LayoutId, ContextLayout) {
+        let mut layout = self.compose(window, cx);
+        (layout.child.request_layout(window, cx), layout)
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        layout: &mut ContextLayout,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> gpui::Hitbox {
+        layout.state.update(cx, |state, _| state.bounds = bounds);
+        // Before the child's, so the child's own handlers hear a press first.
+        let hitbox = window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal);
+        layout.child.prepaint(window, cx);
+        if let Some(menu) = &mut layout.menu {
+            menu.prepaint_as_root(
+                bounds.origin,
+                gpui::size(
+                    gpui::AvailableSpace::MinContent,
+                    gpui::AvailableSpace::MinContent,
+                ),
+                window,
+                cx,
+            );
+        }
+        hitbox
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: Bounds<Pixels>,
+        layout: &mut ContextLayout,
+        hitbox: &mut gpui::Hitbox,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let on_click = self.on_click;
+        let (open, hitbox_for_press) = (layout.open.clone(), hitbox.clone());
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+            let opens = event.button == MouseButton::Right
+                || (on_click && event.button == MouseButton::Left);
+            if phase == gpui::DispatchPhase::Bubble && opens && hitbox_for_press.is_hovered(window)
+            {
+                cx.stop_propagation();
+                open(event.position, window, cx);
+            }
+        });
+        layout.child.paint(window, cx);
+        if let Some(menu) = &mut layout.menu {
+            menu.paint(window, cx);
+        }
+    }
+}
+
+impl IntoElement for NativeContextMenu {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
 
 #[cfg(test)]
 mod tests {

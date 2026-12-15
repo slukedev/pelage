@@ -1,5 +1,6 @@
 use gpui::{Hsla, Rgba, px};
 
+use crate::core::locale::{ClockFormat, Weekday};
 use crate::core::theme::{Appearance, SystemColor, Theme};
 
 pub(crate) type Rgb8 = [u8; 4];
@@ -15,6 +16,8 @@ pub(crate) struct SystemValues {
     pub(crate) animations: bool,
     pub(crate) transparency: bool,
     pub(crate) text_scale: f64,
+    pub(crate) clock: ClockFormat,
+    pub(crate) first_weekday: Weekday,
 }
 
 /// `UISettings` dark mode is a light foreground, the test Microsoft documents.
@@ -72,6 +75,8 @@ pub(crate) fn apply(values: &SystemValues, theme: &mut Theme) {
     theme.reduced_transparency = !values.transparency || values.high_contrast;
     theme.font_family = "Segoe UI".into();
     theme.font_size = px(body_size(values.text_scale));
+    theme.clock = values.clock;
+    theme.first_weekday = values.first_weekday;
 }
 
 /// `#AARRGGBB` in Light, then Dark: WinUI's Fluent theme resources.
@@ -178,7 +183,17 @@ mod tests {
             animations: true,
             transparency: true,
             text_scale: 1.,
+            clock: ClockFormat::TwelveHour,
+            first_weekday: Weekday::Sunday,
         }
+    }
+
+    #[test]
+    fn the_regions_clock_and_first_day_reach_the_theme() {
+        let mut theme = Theme::default();
+        apply(&values([0, 0, 0, 255]), &mut theme);
+        assert_eq!(theme.clock, ClockFormat::TwelveHour);
+        assert_eq!(theme.first_weekday, Weekday::Sunday);
     }
 
     #[test]

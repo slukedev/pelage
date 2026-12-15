@@ -18,6 +18,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.text.util.LocalePreferences
 import java.nio.ByteBuffer
 import java.util.concurrent.Executor
 
@@ -28,8 +29,8 @@ internal object CurrentScheme {
 
 /**
  * Follows the system's look: light or dark, the wallpaper's dynamic colours, contrast (API 34),
- * the animator duration scale ("Remove animations" sets it to 0), the font scale and the
- * accessibility timeouts. [push] sends a record through [send] whenever any of it changed; the
+ * the animator duration scale ("Remove animations" sets it to 0), the font scale, the
+ * accessibility timeouts, the 12 or 24 hour clock and the first day of the week. [push] sends a record through [send] whenever any of it changed; the
  * activity calls it on configuration changes (night mode, wallpaper colours and font scale all
  * arrive as one) and on resume, and the listeners here cover the rest.
  */
@@ -123,6 +124,8 @@ class ThemeFeed(
                 0,
                 AccessibilityManager.FLAG_CONTENT_TEXT,
             ) ?: 0,
+            clock24Hour = DateFormat.is24HourFormat(activity),
+            firstWeekday = firstWeekday(LocalePreferences.getFirstDayOfWeek()),
             textKey = activity.resources.configuration.let { config ->
                 textKey(config.locales.toLanguageTags(), DateFormat.is24HourFormat(activity), config.fontWeightAdjustment)
             },
@@ -142,6 +145,13 @@ class ThemeFeed(
          */
         fun textKey(languageTags: String, is24Hour: Boolean, fontWeightAdjustment: Int): Int =
             listOf(languageTags, is24Hour, fontWeightAdjustment).hashCode()
+
+        /**
+         * `LocalePreferences`' day ("sun" to "sat"), the user's regional preference or else the
+         * locale's, as `java.util.Calendar` numbers it; 0 when unknown.
+         */
+        fun firstWeekday(day: String): Int =
+            listOf("sun", "mon", "tue", "wed", "thu", "fri", "sat").indexOf(day) + 1
 
         fun isNight(configuration: Configuration): Boolean =
             configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
