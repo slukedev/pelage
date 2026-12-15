@@ -151,11 +151,12 @@ pub(crate) fn app_info(text: &str) -> Option<AppInfo> {
     info.validate().is_ok().then_some(info)
 }
 
-/// `systemInfo`: `Build.VERSION.RELEASE`, the default locale's BCP 47 tag, and `1` on a tablet
-/// (smallest width 600 dp or more). Anything unreadable stays unknown.
+/// `systemInfo`: `Build.VERSION.RELEASE`, the default locale's BCP 47 tag, `1` on a tablet
+/// (smallest width 600 dp or more), and the device's name (`Settings.Global.DEVICE_NAME`, else
+/// `Build.MODEL`). Anything unreadable stays unknown.
 pub(crate) fn system_info(text: Option<&str>) -> SystemInfo {
     let mut info = SystemInfo::unknown();
-    if let Some([release, locale, tablet]) = text.and_then(fields) {
+    if let Some([release, locale, tablet, name]) = text.and_then(fields) {
         info.os_version = release.to_owned();
         info.locale = locale.to_owned();
         info.device = if tablet == "1" {
@@ -163,6 +164,7 @@ pub(crate) fn system_info(text: Option<&str>) -> SystemInfo {
         } else {
             DeviceKind::Phone
         };
+        info.device_name = Some(name.to_owned());
     }
     info
 }
@@ -520,13 +522,21 @@ mod tests {
 
     #[test]
     fn system_info_reads_release_locale_and_tablets() {
-        let info = system_info(Some("16\u{1f}en-GB\u{1f}1"));
+        let info = system_info(Some("16\u{1f}en-GB\u{1f}1\u{1f}Luke\u{2019}s Pixel Tablet"));
         assert_eq!(info.os_version, "16");
         assert_eq!(info.locale, "en-GB");
         assert_eq!(info.device, DeviceKind::Tablet);
         assert_eq!(
-            system_info(Some("16\u{1f}en-GB\u{1f}0")).device,
+            info.device_name.as_deref(),
+            Some("Luke\u{2019}s Pixel Tablet")
+        );
+        assert_eq!(
+            system_info(Some("16\u{1f}en-GB\u{1f}0\u{1f}Pixel 9")).device,
             DeviceKind::Phone
+        );
+        assert_eq!(
+            system_info(Some("16\u{1f}en-GB\u{1f}0")),
+            SystemInfo::unknown()
         );
         assert_eq!(system_info(None), SystemInfo::unknown());
         assert_eq!(system_info(Some("16")), SystemInfo::unknown());

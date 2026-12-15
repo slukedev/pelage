@@ -33,21 +33,21 @@ use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{MainThreadMarker, NSArray, NSIndexPath, NSObject, NSString};
 use objc2_ui_kit::{
     NSDiffableDataSourceSnapshot, NSDirectionalEdgeInsets, NSIndexPathUIKitAdditions,
-    NSObjectUIAccessibility, UIAccessibilityExpandedStatus, UICellAccessory,
-    UICellAccessoryCustomView, UICellAccessoryDisclosureIndicator,
-    UICellAccessoryOutlineDisclosure, UICellAccessoryOutlineDisclosureStyle,
-    UICellAccessoryPlacement, UICellConfigurationState, UICollectionElementKindSectionFooter,
-    UICollectionElementKindSectionHeader, UICollectionLayoutListAppearance,
-    UICollectionLayoutListConfiguration, UICollectionLayoutListFooterMode,
-    UICollectionLayoutListHeaderMode, UICollectionReusableView, UICollectionView,
-    UICollectionViewCell, UICollectionViewCompositionalLayout, UICollectionViewDelegate,
-    UICollectionViewDiffableDataSource, UICollectionViewLayoutAttributes, UICollectionViewListCell,
-    UICollectionViewScrollPosition, UIColor, UIContentSizeCategoryIsAccessibilityCategory,
-    UIContextualAction, UIContextualActionStyle, UIGestureRecognizer, UIGestureRecognizerDelegate,
-    UIImage, UIListContentConfiguration, UIResponder, UIScrollView,
-    UIScrollViewContentInsetAdjustmentBehavior, UIScrollViewDelegate, UISwipeActionsConfiguration,
-    UITapGestureRecognizer, UITextField, UITraitCollection, UITraitEnvironment,
-    UIUserInterfaceLayoutDirection, UIView,
+    NSObjectUIAccessibility, UIAccessibilityExpandedStatus, UIAccessibilityTraitSelected,
+    UICellAccessory, UICellAccessoryCheckmark, UICellAccessoryCustomView,
+    UICellAccessoryDisclosureIndicator, UICellAccessoryOutlineDisclosure,
+    UICellAccessoryOutlineDisclosureStyle, UICellAccessoryPlacement, UICellConfigurationState,
+    UICollectionElementKindSectionFooter, UICollectionElementKindSectionHeader,
+    UICollectionLayoutListAppearance, UICollectionLayoutListConfiguration,
+    UICollectionLayoutListFooterMode, UICollectionLayoutListHeaderMode, UICollectionReusableView,
+    UICollectionView, UICollectionViewCell, UICollectionViewCompositionalLayout,
+    UICollectionViewDelegate, UICollectionViewDiffableDataSource, UICollectionViewLayoutAttributes,
+    UICollectionViewListCell, UICollectionViewScrollPosition, UIColor,
+    UIContentSizeCategoryIsAccessibilityCategory, UIContextualAction, UIContextualActionStyle,
+    UIGestureRecognizer, UIGestureRecognizerDelegate, UIImage, UIListContentConfiguration,
+    UIResponder, UIScrollView, UIScrollViewContentInsetAdjustmentBehavior, UIScrollViewDelegate,
+    UISwipeActionsConfiguration, UITapGestureRecognizer, UITextField, UITraitCollection,
+    UITraitEnvironment, UIUserInterfaceLayoutDirection, UIView,
 };
 
 use crate::controls::form::{
@@ -102,6 +102,8 @@ struct Row {
     enabled: bool,
     depth: usize,
     disclosure: bool,
+    /// A choice row's state: the chosen one shows UIKit's checkmark.
+    chosen: Option<bool>,
     /// An expander's state, which its outline disclosure shows.
     expanded: Option<bool>,
     activate: Option<Activate>,
@@ -127,6 +129,7 @@ impl Row {
             self.enabled,
             self.depth,
             self.disclosure,
+            self.chosen,
             self.expanded,
             self.activate.is_some(),
             control.map(|laid| {
@@ -326,6 +329,7 @@ fn flatten(
     let mut control: Option<AnyElement> = None;
     let mut activate: Option<Activate> = None;
     let mut disclosure = false;
+    let mut chosen = None;
     let mut outline = None;
     let mut disclosed = Vec::new();
     match kind {
@@ -407,6 +411,13 @@ fn flatten(
             let on_click: RowHandler<()> = on_click;
             activate = Some(Rc::new(move |window, cx| on_click(&(), window, cx)));
         }
+        RowKind::Choice {
+            chosen: state,
+            on_choose,
+        } => {
+            chosen = Some(state);
+            activate = Some(Rc::new(move |window, cx| on_choose(&(), window, cx)));
+        }
     }
     if let Some(element) = control {
         let placement = form_layout::placement(!title.is_empty(), accessibility);
@@ -450,6 +461,7 @@ fn flatten(
             enabled,
             depth,
             disclosure,
+            chosen,
             expanded: outline,
             activate: activate.filter(|_| enabled),
             swipe: if enabled { swipe } else { Swipes::default() },
@@ -1860,6 +1872,24 @@ fn configure_row(cell: &FormCell, model: &Model, id: &str, metrics: &Weak<Metric
                 mtm,
             )),
         ));
+    }
+    // Settings' choice lists: a checkmark on the chosen row, read as selected.
+    if row.chosen == Some(true) {
+        accessories.push(Retained::into_super(UICellAccessoryCheckmark::init(
+            UICellAccessoryCheckmark::alloc(mtm),
+        )));
+    }
+    // SAFETY: UIKit's constant trait, set before any code runs.
+    let selected = unsafe { UIAccessibilityTraitSelected };
+    let view: &UIView = cell;
+    let traits = view.accessibilityTraits(mtm);
+    let wanted = if row.chosen == Some(true) {
+        traits | selected
+    } else {
+        traits & !selected
+    };
+    if wanted != traits {
+        view.setAccessibilityTraits(wanted, mtm);
     }
     let was = cell.ivars().expanded.replace(row.expanded);
     if let Some(open) = row.expanded {

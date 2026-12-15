@@ -78,6 +78,7 @@ pub struct Sheet {
     pub(crate) subtitle: Option<SharedString>,
     pub(crate) cancel: Option<SharedString>,
     pub(crate) cancel_done: bool,
+    pub(crate) done_trailing: bool,
     pub(crate) primary: Option<SharedString>,
     pub(crate) primary_enabled: bool,
     pub(crate) on_dismiss: Option<Dismissed>,
@@ -108,6 +109,7 @@ pub fn sheet() -> Sheet {
         subtitle: None,
         cancel: None,
         cancel_done: false,
+        done_trailing: false,
         primary: None,
         primary_enabled: true,
         on_dismiss: None,
@@ -179,6 +181,16 @@ impl Sheet {
     pub fn done(mut self, label: impl Into<SharedString>) -> Self {
         self.cancel = Some(label.into());
         self.cancel_done = true;
+        self.done_trailing = false;
+        self
+    }
+
+    /// As [`Self::done`], with iOS's Done in the bar's trailing place, where Settings puts it,
+    /// for a sheet with no [`Self::primary`]. The same button as [`Self::done`] elsewhere.
+    pub fn done_trailing(mut self, label: impl Into<SharedString>) -> Self {
+        self.cancel = Some(label.into());
+        self.cancel_done = true;
+        self.done_trailing = true;
         self
     }
 
@@ -267,11 +279,29 @@ pub struct SheetMetrics {
     pub max_height: Pixels,
 }
 
-/// A page pushed inside a sheet: its title, and an optional smaller line under it.
-#[derive(Clone, Debug, PartialEq)]
+/// A page pushed inside a sheet: its title, an optional smaller line under it, and, for a step
+/// of a flow, its own close button and action.
+#[derive(Clone)]
 pub struct SheetPage {
     pub(crate) title: SharedString,
     pub(crate) subtitle: Option<SharedString>,
+    pub(crate) cancel: Option<SharedString>,
+    pub(crate) cancel_done: bool,
+    pub(crate) primary: Option<SharedString>,
+    pub(crate) primary_enabled: bool,
+    pub(crate) on_primary: Option<Callback>,
+}
+
+impl std::fmt::Debug for SheetPage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SheetPage")
+            .field("title", &self.title)
+            .field("subtitle", &self.subtitle)
+            .field("cancel", &self.cancel)
+            .field("primary", &self.primary)
+            .field("primary_enabled", &self.primary_enabled)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A page to push with [`SheetHandle::push_page`], titled `title`.
@@ -279,12 +309,54 @@ pub fn sheet_page(title: impl Into<SharedString>) -> SheetPage {
     SheetPage {
         title: title.into(),
         subtitle: None,
+        cancel: None,
+        cancel_done: false,
+        primary: None,
+        primary_enabled: true,
+        on_primary: None,
     }
 }
 
 impl SheetPage {
     pub fn subtitle(mut self, subtitle: impl Into<SharedString>) -> Self {
         self.subtitle = Some(subtitle.into());
+        self
+    }
+
+    /// The page's own button that closes the whole sheet, beside its back button, as each step
+    /// of a flow offers Close: the root's [`Sheet::cancel`], asking first while there are edits.
+    /// Without it a page shows what the platform shows on every page.
+    pub fn cancel(mut self, label: impl Into<SharedString>) -> Self {
+        self.cancel = Some(label.into());
+        self.cancel_done = false;
+        self
+    }
+
+    /// As [`Self::cancel`], drawn as [`Sheet::done`] is: iOS's Done.
+    pub fn done(mut self, label: impl Into<SharedString>) -> Self {
+        self.cancel = Some(label.into());
+        self.cancel_done = true;
+        self
+    }
+
+    /// The page's own action, such as Next, where the root page shows its primary: iOS's
+    /// confirm button, the default button on macOS, the accent button on Windows, the suggested
+    /// action on Linux and the action at the end of Android's bar. `run` runs on a click, or
+    /// Return on the desktop, while it is enabled; the sheet stays up.
+    pub fn primary(
+        mut self,
+        label: impl Into<SharedString>,
+        run: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.primary = Some(label.into());
+        self.on_primary = Some(Rc::new(run));
+        self
+    }
+
+    /// Whether the page's action starts enabled; [`SheetHandle::set_page_primary_enabled`]
+    /// changes it while the page is on top.
+    pub fn primary_enabled(mut self, enabled: bool) -> Self {
+        self.primary_enabled = enabled;
         self
     }
 }
@@ -322,6 +394,7 @@ pub(crate) struct Chrome {
     pub(crate) subtitle: Option<SharedString>,
     pub(crate) cancel: Option<SharedString>,
     pub(crate) cancel_done: bool,
+    pub(crate) done_trailing: bool,
     pub(crate) primary: Option<SharedString>,
     pub(crate) primary_enabled: bool,
     pub(crate) has_edits: bool,
@@ -376,6 +449,7 @@ impl SheetHandle {
                 subtitle: sheet.subtitle.clone(),
                 cancel: sheet.cancel.clone(),
                 cancel_done: sheet.cancel_done,
+                done_trailing: sheet.done_trailing,
                 primary: sheet.primary.clone(),
                 primary_enabled: sheet.primary_enabled,
                 has_edits: false,
@@ -455,6 +529,34 @@ impl SheetHandle {
         });
     }
 
+    /// Enables or disables the top pushed page's own action ([`SheetPage::primary`]), as its
+    /// step becomes ready. Does nothing on the root page; use [`Self::set_primary_enabled`].
+    pub fn set_page_primary_enabled(&self, enabled: bool, cx: &mut App) {
+        let changed = {
+            let mut pages = self.0.pages.borrow_mut();
+            match pages.last_mut() {
+                Some(entry) if entry.page.primary_enabled != enabled => {
+                    entry.page.primary_enabled = enabled;
+                    true
+                }
+                _ => false,
+            }
+        };
+        if !changed {
+            return;
+        }
+        #[cfg(target_os = "ios")]
+        {
+            let _ = cx;
+            let navigator = self.0.navigator.borrow().clone();
+            if let Some(navigator) = navigator {
+                navigator.page_primary_enabled(self.depth(), enabled);
+            }
+        }
+        #[cfg(not(target_os = "ios"))]
+        self.refresh(cx);
+    }
+
     /// The room the sheet gives its content as last laid out: lay the content out in
     /// `content_width` rather than working out each platform's margins. Read it in `render`;
     /// the sheet redraws its content when it changes.
@@ -468,7 +570,8 @@ impl SheetHandle {
     /// Windows, Material's shared axis on Android and a slide on macOS). The back button,
     /// Alt+Left (Linux and Windows), Command-[ (macOS), Android's back gesture and iOS's edge
     /// swipe pop it; Escape still closes the sheet. While a page is pushed the bar shows its
-    /// title and the back button; Cancel and the primary action belong to the root page.
+    /// title and the back button, and the page's own [`SheetPage::cancel`] and
+    /// [`SheetPage::primary`] when it has them; the root's primary action stays on the root.
     pub fn push_page<V: Render + 'static>(
         &self,
         page: SheetPage,
@@ -523,7 +626,8 @@ impl SheetHandle {
         {
             let navigator = self.0.navigator.borrow().clone();
             if let Some(navigator) = navigator {
-                navigator.pop(1, cx);
+                let dropped = navigator.pop(1, cx);
+                self.close_unshown(dropped, cx);
             }
         }
         #[cfg(not(target_os = "ios"))]
@@ -544,7 +648,8 @@ impl SheetHandle {
         {
             let navigator = self.0.navigator.borrow().clone();
             if let Some(navigator) = navigator {
-                navigator.pop(depth, cx);
+                let dropped = navigator.pop(depth, cx);
+                self.close_unshown(dropped, cx);
             }
         }
         #[cfg(not(target_os = "ios"))]
@@ -674,6 +779,22 @@ impl SheetHandle {
         pages.split_off(depth)
     }
 
+    /// iOS: closes the top `count` pages, which were popped before UIKit ever showed them.
+    #[cfg(target_os = "ios")]
+    fn close_unshown(&self, count: usize, cx: &mut App) {
+        if count == 0 {
+            return;
+        }
+        let keep = self.depth().saturating_sub(count);
+        for window in self
+            .truncate_pages(keep)
+            .into_iter()
+            .filter_map(|entry| entry.window)
+        {
+            crate::platform::ios::sheet::mark_window_closed(window, cx);
+        }
+    }
+
     #[cfg(target_os = "ios")]
     pub(crate) fn set_navigator(
         &self,
@@ -763,9 +884,23 @@ impl SheetHandle {
         }
     }
 
-    /// The primary button or Return: runs the content's handler while it is enabled.
+    /// The primary button or Return: runs the content's handler while it is enabled, or the
+    /// top page's own when it has one.
     pub(crate) fn activate_primary(&self, window: &mut Window, cx: &mut App) {
-        if self.0.closing.get() || !self.primary_enabled() {
+        if self.0.closing.get() {
+            return;
+        }
+        if let Some(page) = self
+            .top_page()
+            .map(|entry| entry.page)
+            .filter(|page| page.primary.is_some())
+        {
+            if let Some(run) = page.on_primary.filter(|_| page.primary_enabled) {
+                run(window, cx);
+            }
+            return;
+        }
+        if !self.primary_enabled() {
             return;
         }
         let run = self.0.on_primary.borrow().clone();
@@ -968,6 +1103,28 @@ mod tests {
         assert!(!chrome.has_edits);
         assert!(handle.closes_freely());
         assert!(!super::sheet().has_chrome());
+    }
+
+    #[test]
+    fn done_can_sit_trailing_and_done_alone_leads() {
+        let chrome = SheetHandle::new(&sheet().done_trailing("Done")).chrome();
+        assert_eq!(chrome.cancel.as_deref(), Some("Done"));
+        assert!(chrome.cancel_done && chrome.done_trailing);
+        let chrome = SheetHandle::new(&sheet().done_trailing("Done").done("Done")).chrome();
+        assert!(chrome.cancel_done && !chrome.done_trailing);
+    }
+
+    #[test]
+    fn a_page_keeps_its_own_close_and_action() {
+        let page = sheet_page("Choose")
+            .cancel("Close")
+            .primary("Next", |_, _| {})
+            .primary_enabled(false);
+        assert_eq!(page.cancel.as_deref(), Some("Close"));
+        assert!(!page.cancel_done);
+        assert_eq!(page.primary.as_deref(), Some("Next"));
+        assert!(page.on_primary.is_some() && !page.primary_enabled);
+        assert!(sheet_page("Plain").primary_enabled);
     }
 
     #[test]

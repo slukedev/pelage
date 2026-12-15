@@ -135,7 +135,28 @@ impl NativePopup {
 pub fn native_menu_button(id: impl Into<ElementId>, symbol: impl Into<String>) -> NativeMenuButton {
     NativeMenuButton {
         id: id.into(),
-        symbol: symbol.into(),
+        face: MenuEntry::item("").symbol(symbol),
+        accessible_label: None,
+        entries: Vec::new(),
+        control_size: ControlSize::default(),
+        enabled: true,
+        on_select: None,
+    }
+}
+
+/// A button showing `title` and a disclosure whose click opens a menu of its entries, for a
+/// value picked from a menu, such as a due date's "Tomorrow": a pull-down `NSPopUpButton` with
+/// its title and arrow on macOS, a `UIButton` with its title and pop-up indicator showing its
+/// menu on iOS, a `DropDownButton` on Windows, `GtkMenuButton` with a label and its arrow on
+/// Linux, and an `OutlinedButton` with a dropdown arrow opening a `DropdownMenu` on Android.
+/// The title is the app's: update it when a pick changes what it names.
+pub fn native_titled_menu_button(
+    id: impl Into<ElementId>,
+    title: impl Into<String>,
+) -> NativeMenuButton {
+    NativeMenuButton {
+        id: id.into(),
+        face: MenuEntry::item(title),
         accessible_label: None,
         entries: Vec::new(),
         control_size: ControlSize::default(),
@@ -146,7 +167,8 @@ pub fn native_menu_button(id: impl Into<ElementId>, symbol: impl Into<String>) -
 
 pub struct NativeMenuButton {
     id: ElementId,
-    symbol: String,
+    /// Entry 0 of the pull-down it becomes: a symbol alone, or a title.
+    face: MenuEntry,
     accessible_label: Option<SharedString>,
     entries: Vec<MenuEntry>,
     control_size: ControlSize,
@@ -199,7 +221,7 @@ impl IntoElement for NativeMenuButton {
         let on_select = self.on_select;
         let mut popup = native_popup(self.id, 0)
             .pull_down(true)
-            .entries(std::iter::once(MenuEntry::item("").symbol(self.symbol)).chain(self.entries))
+            .entries(std::iter::once(self.face).chain(self.entries))
             .control_size(self.control_size)
             .enabled(self.enabled)
             .on_change(move |index, window, cx| {
@@ -296,6 +318,22 @@ mod tests {
         assert!(popup.pull_down);
         assert_eq!(popup.symbol_face(), Some("ellipsis.circle"));
         assert_eq!(popup.entries.len(), 3);
+    }
+
+    #[test]
+    fn a_titled_menu_button_is_a_pull_down_with_its_title_on_the_face() {
+        let popup = native_titled_menu_button("due", "Tomorrow")
+            .items(["Today", "Tomorrow", "Next Week"])
+            .on_select(|_, _, _| {})
+            .into_element();
+        assert!(popup.pull_down);
+        assert_eq!(popup.symbol_face(), None);
+        assert!(matches!(
+            popup.entries.first(),
+            Some(MenuEntry::Item { title, symbol: None, .. }) if title == "Tomorrow"
+        ));
+        assert_eq!(popup.entries.len(), 4);
+        assert!(popup.on_change.is_some());
     }
 
     #[test]

@@ -412,7 +412,8 @@ content, so there `show_content` and the content back are no-ops.
 `present_sheet` shows a view as the platform's sheet. `SheetHandle` changes it after it opens:
 `set_title`, `set_subtitle`, `set_primary` (the label), `set_primary_enabled`, and `set_cancel`,
 whose `done` flag makes the cancel button a Done that closes without asking (no edits, nothing to
-lose). On macOS, where a sheet's title leads, a sheet with no primary action centers it; Linux,
+lose). `Sheet::done_trailing` puts iOS's Done on the bar's trailing side, as Settings does,
+for a sheet with no primary action. On macOS, where a sheet's title leads, a sheet with no primary action centers it; Linux,
 iOS and Android's bottom sheet center theirs already, and Windows' `ContentDialog` and Android's
 full-screen dialog keep theirs leading, as those platforms do. `metrics().content_width` is the
 width the content gets inside the sheet's margins, so a layout never copies a platform's formula.
@@ -425,7 +426,17 @@ sheet.push_page(sheet_page("Repeat"), window, cx, |sheet, _, _| RepeatPage::new(
 
 The back button, the platform's back key (Alt+Left, Command-[, Android's back gesture, iOS's
 edge swipe) and `pop_page` pop it; Escape still closes the sheet, and Cancel and the primary
-action belong to the root page. iOS pushes a `UINavigationController` page; elsewhere the sheet
+action belong to the root page. A step of a flow keeps its own Close and action:
+
+```rust
+let next = sheet.clone();
+let page = sheet_page("Priorities")
+    .cancel("Close")
+    .primary("Next", move |window, cx| next.push_page(sheet_page("Schedule"), window, cx, Schedule::new))
+    .primary_enabled(false);
+```
+
+`set_page_primary_enabled` enables the top page's action as its step becomes ready. iOS pushes a `UINavigationController` page; elsewhere the sheet
 keeps its own stack with the platform's push motion, which follows Reduce Motion.
 
 ### Menus and shortcuts
@@ -448,6 +459,14 @@ Settings are a `native_form` of sections and rows. On the desktop open them in t
 window from the app menu's Settings command (`cmd-,`); on a phone make them a page of the root
 list. Build the rows once and use them in both places. Apply a change at once; there is no Save
 button.
+
+A page that picks one of several values lists them as choice rows, each with a checkmark on the
+chosen one and no chevron. A value that opens a menu of a few choices is a titled menu button:
+
+```rust
+form_row(repeat, repeat).choice(repeat == chosen, cx.listener(move |this, _, _, cx| { /* .. */ }));
+native_titled_menu_button("due-day", "Tomorrow").entries(days).on_select(on_due);
+```
 
 Copy: one to three words per label, buttons named for what they do, an empty state that is a
 short title and the one action that fills it, errors in one sentence.

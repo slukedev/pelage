@@ -393,58 +393,17 @@ pub(crate) fn secure_save(
     secret: Secret,
     cx: &App,
 ) -> Task<Result<(), SystemError>> {
-    cx.background_executor().spawn(async move {
-        call_int("secureSave", |env, class| {
-            let service = env.new_string(&service)?;
-            let account = env.new_string(&account)?;
-            let bytes = env.byte_array_from_slice(secret.expose())?;
-            let status = env.call_static_method(
-                class,
-                jni_str!("secureSave"),
-                jni_sig!("(Ljava/lang/String;Ljava/lang/String;[B)I"),
-                &[
-                    JValue::Object(&service),
-                    JValue::Object(&account),
-                    JValue::Object(&bytes),
-                ],
-            );
-            wipe(env, &bytes);
-            status
-        })
-        .and_then(done)
-    })
+    cx.background_executor()
+        .spawn(async move { secure_save_blocking(&service, &account, &secret) })
 }
 
-/// An item whose key was lost or whose file no longer decrypts (a Keystore reset, a damaged or
-/// swapped file) is deleted and reads as missing.
 pub(crate) fn secure_load(
     service: String,
     account: String,
     cx: &App,
 ) -> Task<Result<Option<Secret>, SystemError>> {
-    cx.background_executor().spawn(async move {
-        let answer = call("secureLoad", |env, class| {
-            let service = env.new_string(&service)?;
-            let account = env.new_string(&account)?;
-            let value = env
-                .call_static_method(
-                    class,
-                    jni_str!("secureLoad"),
-                    jni_sig!("(Ljava/lang/String;Ljava/lang/String;)[B"),
-                    &[JValue::Object(&service), JValue::Object(&account)],
-                )?
-                .l()?;
-            if value.is_null() {
-                return Ok(None);
-            }
-            let array = env.cast_local::<JByteArray>(value)?;
-            let bytes = Zeroizing::new(env.convert_byte_array(&array)?);
-            wipe(env, &array);
-            Ok(Some(bytes))
-        })?
-        .ok_or_else(|| error(code::FAILED))?;
-        Ok(loaded(&answer)?.map(|secret| Secret::from(secret.to_vec())))
-    })
+    cx.background_executor()
+        .spawn(async move { secure_load_blocking(&service, &account) })
 }
 
 pub(crate) fn secure_delete(
@@ -452,19 +411,78 @@ pub(crate) fn secure_delete(
     account: String,
     cx: &App,
 ) -> Task<Result<bool, SystemError>> {
-    cx.background_executor().spawn(async move {
-        call_int("secureDelete", |env, class| {
-            let service = env.new_string(&service)?;
-            let account = env.new_string(&account)?;
-            env.call_static_method(
-                class,
-                jni_str!("secureDelete"),
-                jni_sig!("(Ljava/lang/String;Ljava/lang/String;)I"),
-                &[JValue::Object(&service), JValue::Object(&account)],
-            )
-        })
-        .and_then(deleted)
+    cx.background_executor()
+        .spawn(async move { secure_delete_blocking(&service, &account) })
+}
+
+/// Attaches the calling thread to the Java VM for the call, so any thread may block on it; the
+/// Kotlin side refuses the main thread.
+pub(crate) fn secure_save_blocking(
+    service: &str,
+    account: &str,
+    secret: &Secret,
+) -> Result<(), SystemError> {
+    call_int("secureSave", |env, class| {
+        let service = env.new_string(service)?;
+        let account = env.new_string(account)?;
+        let bytes = env.byte_array_from_slice(secret.expose())?;
+        let status = env.call_static_method(
+            class,
+            jni_str!("secureSave"),
+            jni_sig!("(Ljava/lang/String;Ljava/lang/String;[B)I"),
+            &[
+                JValue::Object(&service),
+                JValue::Object(&account),
+                JValue::Object(&bytes),
+            ],
+        );
+        wipe(env, &bytes);
+        status
     })
+    .and_then(done)
+}
+
+/// An item whose key was lost or whose file no longer decrypts (a Keystore reset, a damaged or
+/// swapped file) is deleted and reads as missing.
+pub(crate) fn secure_load_blocking(
+    service: &str,
+    account: &str,
+) -> Result<Option<Secret>, SystemError> {
+    let answer = call("secureLoad", |env, class| {
+        let service = env.new_string(service)?;
+        let account = env.new_string(account)?;
+        let value = env
+            .call_static_method(
+                class,
+                jni_str!("secureLoad"),
+                jni_sig!("(Ljava/lang/String;Ljava/lang/String;)[B"),
+                &[JValue::Object(&service), JValue::Object(&account)],
+            )?
+            .l()?;
+        if value.is_null() {
+            return Ok(None);
+        }
+        let array = env.cast_local::<JByteArray>(value)?;
+        let bytes = Zeroizing::new(env.convert_byte_array(&array)?);
+        wipe(env, &array);
+        Ok(Some(bytes))
+    })?
+    .ok_or_else(|| error(code::FAILED))?;
+    Ok(loaded(&answer)?.map(|secret| Secret::from(secret.to_vec())))
+}
+
+pub(crate) fn secure_delete_blocking(service: &str, account: &str) -> Result<bool, SystemError> {
+    call_int("secureDelete", |env, class| {
+        let service = env.new_string(service)?;
+        let account = env.new_string(account)?;
+        env.call_static_method(
+            class,
+            jni_str!("secureDelete"),
+            jni_sig!("(Ljava/lang/String;Ljava/lang/String;)I"),
+            &[JValue::Object(&service), JValue::Object(&account)],
+        )
+    })
+    .and_then(deleted)
 }
 
 /// Zeroes a Java byte array that held a secret. Best effort: the array is unreachable after

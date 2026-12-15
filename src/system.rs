@@ -513,6 +513,23 @@ pub fn request_attention(attention: Attention, window: &Window, cx: &App) {
 /// application identifier or keychain access group uses the login keychain instead, which stays
 /// on the Mac but sets no accessibility class: its items are readable while that keychain is
 /// unlocked, and saving replaces an item (delete, then add) rather than updating it.
+///
+/// A store is a plain `Send + Sync` value made without an `App`, so it can move to a thread of
+/// the app's own, such as a sync engine's: there, [`save_blocking`](Self::save_blocking),
+/// [`load_blocking`](Self::load_blocking) and [`delete_blocking`](Self::delete_blocking) answer
+/// in place. On the UI thread use [`save`](Self::save), [`load`](Self::load) and
+/// [`delete`](Self::delete), which run on the background executor.
+///
+/// ```no_run
+/// use pelage::system::SecureStore;
+///
+/// let store = SecureStore::for_app();
+/// std::thread::spawn(move || match store.load_blocking("session") {
+///     Ok(Some(token)) => { /* sign requests with token.expose() */ }
+///     Ok(None) => { /* signed out */ }
+///     Err(error) => eprintln!("the secure store failed: {error}"),
+/// });
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SecureStore {
     service: String,
@@ -573,6 +590,28 @@ impl SecureStore {
         }
         imp::secure_delete(self.service.clone(), account.to_owned(), cx)
     }
+
+    /// As [`save`](Self::save), on the calling thread. Never call it on the UI thread: it can
+    /// wait for a keyring the user must unlock (up to 2 minutes on Linux), and Android refuses
+    /// it there with [`SystemError::Failed`].
+    pub fn save_blocking(&self, account: &str, secret: &Secret) -> Result<(), SystemError> {
+        validate_account(account).and_then(|()| validate_secret(secret))?;
+        imp::secure_save_blocking(&self.service, account, secret)
+    }
+
+    /// As [`load`](Self::load), on the calling thread; never the UI thread, as
+    /// [`save_blocking`](Self::save_blocking) says.
+    pub fn load_blocking(&self, account: &str) -> Result<Option<Secret>, SystemError> {
+        validate_account(account)?;
+        imp::secure_load_blocking(&self.service, account)
+    }
+
+    /// As [`delete`](Self::delete), on the calling thread; never the UI thread, as
+    /// [`save_blocking`](Self::save_blocking) says.
+    pub fn delete_blocking(&self, account: &str) -> Result<bool, SystemError> {
+        validate_account(account)?;
+        imp::secure_delete_blocking(&self.service, account)
+    }
 }
 
 #[cfg(test)]
@@ -615,6 +654,27 @@ mod tests {
         );
         assert_ne!(store, SecureStore::for_app());
         assert!(SecureStore::for_app_variant("dev.x").is_err());
+    }
+
+    #[test]
+    fn a_secure_store_moves_to_other_threads() {
+        fn send_sync<T: Send + Sync + 'static>() {}
+        send_sync::<SecureStore>();
+    }
+
+    #[test]
+    fn blocking_calls_check_their_input_first() {
+        let store = SecureStore::new("com.example.notes").expect("a valid service");
+        let invalid = |result: Result<(), SystemError>| {
+            assert!(
+                matches!(result, Err(SystemError::InvalidInput(_))),
+                "{result:?}"
+            );
+        };
+        invalid(store.save_blocking("", &Secret::from(b"token".to_vec())));
+        invalid(store.save_blocking("me", &Secret::from(vec![0; 64 * 1024 + 1])));
+        invalid(store.load_blocking("a\nb").map(drop));
+        invalid(store.delete_blocking(&"a".repeat(257)).map(drop));
     }
 
     #[test]

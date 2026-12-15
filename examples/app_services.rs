@@ -708,7 +708,9 @@ impl Services {
         if self.secret_busy() || !self.begin(Op::LoadSecret, cx) {
             return;
         }
-        let loaded = SecureStore::for_app().load(ACCOUNT, cx);
+        // On a thread of the app's own, as a sync engine calls it; `load` does this for the UI.
+        let store = SecureStore::for_app();
+        let loaded = cx.background_spawn(async move { store.load_blocking(ACCOUNT) });
         self.finish(Op::LoadSecret, loaded, window, cx, |this, secret, _, _| {
             this.secret_status = Some(match secret {
                 None => "Nothing saved".into(),
@@ -800,17 +802,17 @@ impl Services {
         } else {
             host.locale.clone()
         };
+        let device = match &host.device_name {
+            Some(name) => name.clone(),
+            None => device_name(host.os, host.device).to_owned(),
+        };
         form_section().title("About").rows(
             [
                 ("name", "Name", app.name.clone()),
                 ("id", "Identifier", app.id.clone()),
                 ("version", "Version", version),
                 ("system", "System", system),
-                (
-                    "device",
-                    "Device",
-                    device_name(host.os, host.device).to_owned(),
-                ),
+                ("device", "Device", device),
                 ("language", "Language", language),
             ]
             .map(|(id, title, value)| info_row(id, title, value, host.os)),

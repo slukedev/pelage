@@ -210,7 +210,8 @@ fn surface(
             .into_any_element()
     });
     let header = match &page {
-        // A pushed page, as `AdwNavigationView` heads it: back at the start, its own title.
+        // A pushed page, as `AdwNavigationView` heads it: back at the start, its own title, and
+        // its own Close and action when it has them.
         Some(entry) => {
             let back = {
                 let handle = handle.clone();
@@ -223,11 +224,27 @@ fn surface(
                     })
                     .into_any_element()
             };
+            let cancel = entry.page.cancel.clone().map(|label| {
+                let handle = handle.clone();
+                native_button("ng-sheet-cancel", label.to_string())
+                    .bezel_style(ButtonBezel::Toolbar)
+                    .on_click(move |_, window, cx| handle.request_dismiss(true, window, cx))
+                    .into_any_element()
+            });
+            let primary = entry.page.primary.clone().map(|label| {
+                let handle = handle.clone();
+                native_button("ng-sheet-primary", label.to_string())
+                    .default_button(interactive)
+                    .enabled(entry.page.primary_enabled)
+                    .on_click(move |_, window, cx| handle.activate_primary(window, cx))
+                    .into_any_element()
+            });
+            let close = close.filter(|_| cancel.is_none());
             header(
                 Some(entry.page.title.clone()),
                 entry.page.subtitle.clone(),
-                Some(back),
-                close.into_iter().collect(),
+                std::iter::once(back).chain(cancel).collect(),
+                primary.into_iter().chain(close).collect(),
                 bottom.then(|| drag_of(shown)),
                 p,
             )
@@ -251,7 +268,7 @@ fn surface(
             header(
                 chrome.title.clone(),
                 chrome.subtitle.clone(),
-                cancel,
+                cancel.into_iter().collect(),
                 primary.into_iter().chain(close).collect(),
                 bottom.then(|| drag_of(shown)),
                 p,
@@ -283,10 +300,14 @@ fn surface(
         window,
     );
     let body = match shown.sheet.height {
+        // A fixed height gives up what a short window lacks, and clips rather than spills.
         Some(height) => div()
             .flex_none()
-            .h(height)
+            .h(px(f32::from(height)
+                .min(max_height - header_height)
+                .max(0.)))
             .min_h_0()
+            .overflow_hidden()
             .child(content)
             .into_any_element(),
         None => div()
@@ -412,7 +433,7 @@ struct Drag {
 fn header(
     title: Option<gpui::SharedString>,
     subtitle: Option<gpui::SharedString>,
-    start: Option<AnyElement>,
+    start: Vec<AnyElement>,
     end: Vec<AnyElement>,
     drag: Option<Drag>,
     p: &Palette,

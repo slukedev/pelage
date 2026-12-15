@@ -39,9 +39,8 @@ pub(crate) fn secure_save(
     secret: Secret,
     cx: &App,
 ) -> Task<Result<(), SystemError>> {
-    cx.background_executor().spawn(async move {
-        in_keychain(|chain| keychain::save(chain, &service, &account, &secret))
-    })
+    cx.background_executor()
+        .spawn(async move { secure_save_blocking(&service, &account, &secret) })
 }
 
 pub(crate) fn secure_load(
@@ -50,7 +49,7 @@ pub(crate) fn secure_load(
     cx: &App,
 ) -> Task<Result<Option<Secret>, SystemError>> {
     cx.background_executor()
-        .spawn(async move { in_keychain(|chain| keychain::load(chain, &service, &account)) })
+        .spawn(async move { secure_load_blocking(&service, &account) })
 }
 
 pub(crate) fn secure_delete(
@@ -59,5 +58,24 @@ pub(crate) fn secure_delete(
     cx: &App,
 ) -> Task<Result<bool, SystemError>> {
     cx.background_executor()
-        .spawn(async move { in_keychain(|chain| keychain::delete(chain, &service, &account)) })
+        .spawn(async move { secure_delete_blocking(&service, &account) })
+}
+
+pub(crate) fn secure_save_blocking(
+    service: &str,
+    account: &str,
+    secret: &Secret,
+) -> Result<(), SystemError> {
+    in_keychain(|chain| keychain::save(chain, service, account, secret))
+}
+
+pub(crate) fn secure_load_blocking(
+    service: &str,
+    account: &str,
+) -> Result<Option<Secret>, SystemError> {
+    in_keychain(|chain| keychain::load(chain, service, account))
+}
+
+pub(crate) fn secure_delete_blocking(service: &str, account: &str) -> Result<bool, SystemError> {
+    in_keychain(|chain| keychain::delete(chain, service, account))
 }

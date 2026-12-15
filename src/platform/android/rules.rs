@@ -46,6 +46,8 @@ pub(crate) enum RowStyle {
     SecureEntry = 4,
     Expander = 5,
     Button = 6,
+    /// One choice of several: a tap chooses it; the chosen one shows a checkmark, no chevron.
+    Choice = 7,
 }
 
 /// Where a released sheet goes, as a fraction of its tallest detent: `stops` are its detents

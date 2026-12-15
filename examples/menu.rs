@@ -3,7 +3,7 @@ use gpui::{
 };
 use pelage::{
     MenuEntry, MenuOrigin, native_context_menu, native_menu_button, native_popup, native_root,
-    window_options,
+    native_titled_menu_button, window_options,
 };
 
 fn accent_entries() -> [MenuEntry; 5] {
@@ -76,6 +76,9 @@ fn picked(entries: &[MenuEntry], index: Option<usize>) -> String {
         .unwrap_or_else(|| "none".into())
 }
 
+/// The days a due date can move to; the titled menu button shows the one chosen.
+const DUE_DAYS: [&str; 4] = ["Today", "Tomorrow", "This Weekend", "Next Week"];
+
 fn region_entries() -> [MenuEntry; 5] {
     [
         MenuEntry::item("Tag Red").symbol("circle.fill"),
@@ -120,6 +123,7 @@ struct Menus {
     region: Option<usize>,
     pointer_region: Option<usize>,
     view: Option<usize>,
+    due: usize,
 }
 
 impl Render for Menus {
@@ -196,6 +200,18 @@ impl Render for Menus {
                         .child(format!("view: {view_title}")),
                 )
                 .child(
+                    native_titled_menu_button("due", DUE_DAYS[self.due])
+                        .entries(
+                            DUE_DAYS.iter().enumerate().map(|(index, day)| {
+                                MenuEntry::item(*day).checked(index == self.due)
+                            }),
+                        )
+                        .on_select(cx.listener(|this, index: &usize, _, cx| {
+                            this.due = *index;
+                            cx.notify();
+                        })),
+                )
+                .child(
                     native_popup("locked", 0)
                         .items(["Locked pop-up"])
                         .enabled(false),
@@ -240,6 +256,7 @@ fn main() {
                     region: None,
                     pointer_region: None,
                     view: None,
+                    due: 1,
                 })
             },
         )

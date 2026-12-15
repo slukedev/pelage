@@ -1,7 +1,7 @@
 //! `NG_SMOKE_PAGE=sheet`: a page that opens a sheet at launch, its header holding Cancel, a
 //! title and Save over content GPUI draws. `NG_SMOKE_SHEET=dialog` presents it as the
 //! full-screen dialog instead, and `NG_SMOKE_SHEET=page` opens it with a page pushed inside it,
-//! whose back arrow the first step taps. The page keeps to the system bars. Save closes the sheet, and
+//! with its own Close and Save, whose back arrow the first step taps. The page keeps to the system bars. Save closes the sheet, and
 //! only Save logs `smoke: sheet saved`, so a sheet that closes by itself fails the step.
 
 use gpui::{
@@ -66,12 +66,16 @@ impl Days {
         if push {
             let handle = handle.clone();
             window.on_next_frame(move |window, cx| {
-                handle.push_page(
-                    sheet_page("Reminder").subtitle("Every other day"),
-                    window,
-                    cx,
-                    |_, _, _| Reminder,
-                );
+                let saved = handle.clone();
+                // Its own Close and Save, as each step of a flow keeps them.
+                let page = sheet_page("Reminder")
+                    .subtitle("Every other day")
+                    .cancel("Close")
+                    .primary("Save", move |_, cx| {
+                        log::info!("smoke: sheet saved");
+                        saved.dismiss(cx);
+                    });
+                handle.push_page(page, window, cx, |_, _, _| Reminder);
             });
         }
         Self {

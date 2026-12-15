@@ -8,7 +8,13 @@
 //! The New Item sheet opens at launch, so a screenshot shows the sheet, the bar and the tabs;
 //! `NG_TABS_PLAIN=1` leaves it closed. `NG_TABS_SCROLL=1` leaves it closed too and opens Today
 //! scrolled partway down a longer list, its rows under the folded bar. `NG_TABS_SHEET_PAGE=1`
-//! opens the sheet with its Repeat page pushed, the back button in the sheet's bar.
+//! opens the sheet with its Repeat page pushed, the back button in the sheet's bar, its options
+//! choice rows; `NG_TABS_SHEET_PAGE=custom` pushes its Custom page too, a step with its own Close
+//! and Done. The sheet's Due row is a titled menu button. `NG_TABS_SHEET_HEIGHT=<px>` gives the
+//! sheet a fixed height.
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use gpui::{
     App, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, ParentElement,
@@ -21,8 +27,8 @@ use pelage::tokens::{SystemColor, system_color};
 use pelage::{
     Alert, AlertRole, Detent, Haptic, MenuEntry, NativeNavigation, PageRef, SheetHandle, Tab,
     bar_button, bar_group, bar_menu, form_row, form_section, haptic, native_form, native_page,
-    native_pages, native_root, native_symbol, present_alert, present_sheet, sheet, sheet_page,
-    swipe_action, tab, tab_accessory, tokens, window_options,
+    native_pages, native_root, native_titled_menu_button, present_alert, present_sheet, sheet,
+    sheet_page, swipe_action, tab, tab_accessory, tokens, window_options,
 };
 
 const SECTIONS: [(&str, &str, &str); 3] = [
@@ -301,10 +307,15 @@ struct NewItem {
     name: SharedString,
     days: [bool; 7],
     repeat: &'static str,
+    due: &'static str,
     sheet: SheetHandle,
 }
 
 const REPEATS: [&str; 4] = ["Never", "Every Day", "Every Week", "Every Month"];
+/// What the Repeat page's Custom step offers.
+const CUSTOM: [&str; 3] = ["Every 2 Weeks", "Every 3 Weeks", "Every 2 Months"];
+/// The days the Due row's titled menu button offers; it shows the one chosen.
+const DUES: [&str; 4] = ["Today", "Tomorrow", "This Weekend", "Next Week"];
 
 impl NewItem {
     fn new(
@@ -316,10 +327,15 @@ impl NewItem {
     ) -> Self {
         sheet.on_primary(cx, |this, _, cx| this.add(cx));
         sheet.on_attempt_dismiss(cx, |this, window, cx| this.confirm_discard(window, cx));
-        if flag("NG_TABS_SHEET_PAGE") {
+        if let Some(page) = std::env::var_os("NG_TABS_SHEET_PAGE") {
             let item = cx.entity().downgrade();
             let sheet = sheet.clone();
-            window.on_next_frame(move |window, cx| open_repeat(&sheet, item, window, cx));
+            window.on_next_frame(move |window, cx| {
+                open_repeat(&sheet, item.clone(), window, cx);
+                if page == "custom" {
+                    open_custom(&sheet, item, window, cx);
+                }
+            });
         }
         Self {
             app,
@@ -327,13 +343,16 @@ impl NewItem {
             name: SharedString::default(),
             days: [false; 7],
             repeat: REPEATS[0],
+            due: DUES[1],
             sheet: sheet.clone(),
         }
     }
 
     fn edited(&mut self, cx: &mut Context<Self>) {
-        let edits =
-            !self.name.trim().is_empty() || self.days.contains(&true) || self.repeat != REPEATS[0];
+        let edits = !self.name.trim().is_empty()
+            || self.days.contains(&true)
+            || self.repeat != REPEATS[0]
+            || self.due != DUES[1];
         self.sheet.set_has_edits(edits, cx);
         self.sheet
             .set_primary_enabled(!self.name.trim().is_empty(), cx);
@@ -429,6 +448,16 @@ impl Render for NewItem {
                     }),
                 )
                 .row(
+                    form_row("due", "Due").control(
+                        native_titled_menu_button("due-day", self.due)
+                            .entries(DUES.map(|day| MenuEntry::item(day).checked(day == self.due)))
+                            .on_select(cx.listener(|this, index: &usize, _, cx| {
+                                this.due = DUES[*index];
+                                this.edited(cx);
+                            })),
+                    ),
+                )
+                .row(
                     form_row("repeat", "Repeat")
                         .subtitle(self.repeat)
                         .on_activate(move |_, window, cx| {
@@ -464,18 +493,7 @@ impl Render for RepeatPage {
         let rows = REPEATS.iter().map(|&repeat| {
             let item = self.item.clone();
             let sheet = self.sheet.clone();
-            let row = form_row(repeat, repeat);
-            let row = if repeat == chosen {
-                row.control(native_symbol(
-                    "chosen",
-                    "checkmark",
-                    15.,
-                    gpui::FontWeight::SEMIBOLD,
-                ))
-            } else {
-                row
-            };
-            row.on_activate(move |_, _, cx| {
+            form_row(repeat, repeat).choice(repeat == chosen, move |_, _, cx| {
                 let _ = item.update(cx, |item, cx| {
                     item.repeat = repeat;
                     item.edited(cx);
@@ -483,9 +501,65 @@ impl Render for RepeatPage {
                 sheet.pop_page(cx);
             })
         });
+        let item = self.item.clone();
+        let sheet = self.sheet.clone();
+        let custom = form_row("custom", "Custom")
+            .subtitle(if CUSTOM.contains(&chosen) { chosen } else { "" })
+            .on_activate(move |_, window, cx| open_custom(&sheet, item.clone(), window, cx));
+        div().w_full().child(
+            native_form("repeat")
+                .section(form_section().rows(rows))
+                .section(form_section().row(custom)),
+        )
+    }
+}
+
+/// A step of its own: Close beside the back button, and Done once a choice is made.
+fn open_custom(sheet: &SheetHandle, item: WeakEntity<NewItem>, window: &mut Window, cx: &mut App) {
+    let picked = Rc::new(Cell::new(None::<&'static str>));
+    let page = {
+        let (item, sheet, picked) = (item.clone(), sheet.clone(), picked.clone());
+        sheet_page("Custom")
+            .cancel("Close")
+            .primary("Done", move |_, cx| {
+                let Some(repeat) = picked.get() else {
+                    return;
+                };
+                let _ = item.update(cx, |item, cx| {
+                    item.repeat = repeat;
+                    item.edited(cx);
+                });
+                sheet.pop_to_root(cx);
+            })
+            .primary_enabled(false)
+    };
+    sheet.push_page(page, window, cx, move |sheet, _, _| CustomPage {
+        sheet: sheet.clone(),
+        picked,
+    });
+}
+
+struct CustomPage {
+    sheet: SheetHandle,
+    picked: Rc<Cell<Option<&'static str>>>,
+}
+
+impl Render for CustomPage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = CUSTOM.iter().map(|&repeat| {
+            let chosen = self.picked.get() == Some(repeat);
+            form_row(repeat, repeat).choice(
+                chosen,
+                cx.listener(move |this, _, _, cx| {
+                    this.picked.set(Some(repeat));
+                    this.sheet.set_page_primary_enabled(true, cx);
+                    cx.notify();
+                }),
+            )
+        });
         div()
             .w_full()
-            .child(native_form("repeat").section(form_section().rows(rows)))
+            .child(native_form("custom").section(form_section().rows(rows)))
     }
 }
 
@@ -508,18 +582,23 @@ fn sync(app: &Entity<TabsApp>, window: &mut Window, cx: &mut App) {
 
 fn open_sheet(app: &Entity<TabsApp>, tab: SharedString, window: &mut Window, cx: &mut App) {
     let app = app.clone();
-    let task = present_sheet(
-        sheet()
-            .title("New Item")
-            .cancel("Cancel")
-            .primary("Add")
-            .primary_enabled(false)
-            .detents([Detent::Medium, Detent::Large])
-            .width(px(420.)),
-        window,
-        cx,
-        move |sheet, window, cx| NewItem::new(app, tab, sheet, window, cx),
-    );
+    let mut new_item = sheet()
+        .title("New Item")
+        .cancel("Cancel")
+        .primary("Add")
+        .primary_enabled(false)
+        .detents([Detent::Medium, Detent::Large])
+        .width(px(420.));
+    // A fixed height, as a list that fills its sheet would ask for.
+    if let Some(height) = std::env::var("NG_TABS_SHEET_HEIGHT")
+        .ok()
+        .and_then(|height| height.parse::<f32>().ok())
+    {
+        new_item = new_item.height(px(height));
+    }
+    let task = present_sheet(new_item, window, cx, move |sheet, window, cx| {
+        NewItem::new(app, tab, sheet, window, cx)
+    });
     let handle = window.window_handle();
     cx.spawn(async move |cx| {
         let shown = task.await;

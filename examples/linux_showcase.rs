@@ -21,8 +21,12 @@ use pelage::{
     native_level, native_menu_button, native_path_control, native_popup, native_progress,
     native_radio, native_root, native_rule, native_scroll_bars, native_search_field,
     native_secure_field, native_segmented, native_slider, native_spinner, native_stepper,
-    native_switch, native_text_field, replace_about_row, tokens, window_options,
+    native_switch, native_text_field, native_titled_menu_button, replace_about_row, tokens,
+    window_options,
 };
+
+/// Where the titled menu button can move a due date.
+const DUE_DAYS: [&str; 4] = ["Today", "Tomorrow", "This Weekend", "Next Week"];
 
 actions!(showcase, [About, Refresh, ToggleSidebar]);
 
@@ -36,6 +40,7 @@ struct Showcase {
     ticks: f64,
     stepper: f64,
     choice: usize,
+    due: usize,
     color: Hsla,
     date: f64,
     name: String,
@@ -199,6 +204,7 @@ impl Showcase {
                         .font_design(FontDesign::Rounded)
                         .monospaced_digits(true)
                         .borderless()
+                        .focus_ring(false)
                         .on_change(cx.listener(|this, text: &String, _, cx| {
                             this.amount = text.clone();
                             cx.notify();
@@ -231,6 +237,19 @@ impl Showcase {
                             .items(["Automatic", "Always", "Never"])
                             .on_change(cx.listener(|this, i: &usize, _, cx| {
                                 this.choice = *i;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        native_titled_menu_button("due", DUE_DAYS[self.due])
+                            .entries(
+                                DUE_DAYS
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(i, day)| MenuEntry::item(*day).checked(i == self.due)),
+                            )
+                            .on_select(cx.listener(|this, i: &usize, _, cx| {
+                                this.due = *i;
                                 cx.notify();
                             })),
                     )
@@ -481,6 +500,7 @@ fn main() {
                 ticks: 4.,
                 stepper: 12.,
                 choice: 0,
+                due: 1,
                 color: gpui::rgb(0x3584e4).into(),
                 date: 1_796_000_000.,
                 name: "Ada Lovelace".into(),

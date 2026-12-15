@@ -28,7 +28,8 @@ pub(crate) enum PageStyle {
     Axis { distance: f32 },
 }
 
-/// The sheet's pages over `root`, laid out at the top page's height. `surface` fills each page,
+/// The sheet's pages over `root`, laid out at the top page's height, or filling a sheet of fixed
+/// height. `surface` fills each page,
 /// so a page sliding over another hides it. `peek`, 0 to 1, is a back gesture's progress: the
 /// top page shifts toward the edge and dims a little over the page it would uncover, as
 /// Android's predictive back previews an in-app pop.
@@ -51,11 +52,11 @@ pub(crate) fn page_stack(
             let under = under_top(handle).unwrap_or(root);
             return div()
                 .relative()
-                .w_full()
+                .size_full()
                 .overflow_hidden()
                 .child(
                     div()
-                        .w_full()
+                        .size_full()
                         .bg(surface)
                         .child(under)
                         .absolute()
@@ -65,7 +66,7 @@ pub(crate) fn page_stack(
                 .child(
                     div()
                         .relative()
-                        .w_full()
+                        .size_full()
                         .bg(surface)
                         .left(relative(PEEK_SHIFT * peek))
                         .opacity(1. - 0.2 * peek)
@@ -73,7 +74,7 @@ pub(crate) fn page_stack(
                 )
                 .into_any_element();
         }
-        return div().w_full().child(current).into_any_element();
+        return div().size_full().child(current).into_any_element();
     };
     let frame = animate_frame(window, &moving.animation);
     let t = frame.progress.clamp(0., 1.2);
@@ -83,16 +84,16 @@ pub(crate) fn page_stack(
         PageOp::Push => under_top(handle).unwrap_or(root),
         PageOp::Pop => match moving.leaving {
             Some(view) => view,
-            None => return div().w_full().child(current).into_any_element(),
+            None => return div().size_full().child(current).into_any_element(),
         },
     };
-    let layer = |view: AnyView| div().w_full().bg(surface).child(view);
+    let layer = |view: AnyView| div().size_full().bg(surface).child(view);
     let reduced = fade < 1.;
     if reduced {
         // Reduce Motion: the new page fades in where it rests, over the old one.
         return div()
             .relative()
-            .w_full()
+            .size_full()
             .overflow_hidden()
             .child(layer(other).absolute().top_0().left_0().opacity(1. - fade))
             .child(layer(current).relative().opacity(fade))
@@ -102,7 +103,7 @@ pub(crate) fn page_stack(
     let dimmer = |amount: f32| {
         (amount > 0.).then(|| div().absolute().inset_0().bg(gpui::black().opacity(amount)))
     };
-    let stack = div().relative().w_full().overflow_hidden();
+    let stack = div().relative().size_full().overflow_hidden();
     match moving.op {
         // The new page comes in over the old.
         PageOp::Push => stack

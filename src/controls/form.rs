@@ -236,11 +236,17 @@ pub(crate) enum RowKind {
     Button {
         on_click: RowHandler<()>,
     },
+    Choice {
+        chosen: bool,
+        on_choose: RowHandler<()>,
+    },
 }
 
 impl FormRow {
+    /// A second line under the title. Blank text is no subtitle, so the row keeps one line.
     pub fn subtitle(mut self, text: impl Into<SharedString>) -> Self {
-        self.subtitle = Some(text.into());
+        let text = text.into();
+        self.subtitle = (!text.trim().is_empty()).then_some(text);
         self
     }
 
@@ -298,6 +304,21 @@ impl FormRow {
         self.kind = RowKind::Plain {
             control,
             on_activate: Some(Rc::new(handler)),
+        };
+        self
+    }
+
+    /// Makes the row one choice of its section's, as a page of options such as Repeat lists
+    /// them: a click anywhere on it chooses it, the chosen row shows the platform's checkmark,
+    /// and no row shows a chevron, as none leads anywhere. Replaces a trailing control.
+    pub fn choice(
+        mut self,
+        chosen: bool,
+        on_choose: impl Fn(&(), &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.kind = RowKind::Choice {
+            chosen,
+            on_choose: Rc::new(on_choose),
         };
         self
     }
@@ -404,5 +425,20 @@ impl Disclosure {
             state.0 = !state.0;
             state.0
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_blank_subtitle_is_no_subtitle() {
+        assert_eq!(form_row("a", "A").subtitle("").subtitle, None);
+        assert_eq!(form_row("a", "A").subtitle("  ").subtitle, None);
+        assert_eq!(
+            form_row("a", "A").subtitle("Never").subtitle.as_deref(),
+            Some("Never")
+        );
     }
 }

@@ -514,6 +514,7 @@ fn draw_row(
     let mut open_popup = false;
     let mut toggled = None;
     let mut button_row = false;
+    let mut chosen_row = None;
     // A row with no title gives its control the whole width, as a custom `AdwPreferencesRow`.
     let untitled = title.is_empty() && subtitle.is_none();
     match kind {
@@ -631,6 +632,17 @@ fn draw_row(
             button_row = true;
             activate = Some(Rc::new(move |window, cx| on_click(&(), window, cx)));
         }
+        // An `AdwActionRow` with a check suffix, as GNOME Settings lists one choice of several.
+        RowKind::Choice { chosen, on_choose } => {
+            chosen_row = Some(chosen);
+            suffix = chosen.then(|| {
+                div()
+                    .flex_none()
+                    .child(shape(Glyph::Check, px(m::ICON_SIZE), p.fg))
+                    .into_any_element()
+            });
+            activate = Some(Rc::new(move |window, cx| on_choose(&(), window, cx)));
+        }
     }
 
     let activate = activate.filter(|_| enabled);
@@ -672,13 +684,14 @@ fn draw_row(
     row_shell(id, edge, p)
         .aria_label(title)
         .role(match (&expander, toggled, button_row) {
+            _ if chosen_row.is_some() => Role::RadioButton,
             (_, Some(_), _) => Role::Switch,
             (_, _, true) => Role::Button,
             (Some(_), _, _) => Role::Button,
             _ if activate.is_some() => Role::Button,
             _ => Role::ListItem,
         })
-        .when_some(toggled, |this, on| {
+        .when_some(toggled.or(chosen_row), |this, on| {
             this.aria_toggled(if on {
                 gpui::Toggled::True
             } else {

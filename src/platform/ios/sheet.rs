@@ -13,7 +13,8 @@
 //! UIKit pushes, so the back button, its long-press menu and the edge swipe are UIKit's; the
 //! controller's delegate hears what UIKit popped and closes those windows.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
@@ -50,12 +51,33 @@ thread_local! {
 /// Pushes and pops a sheet's navigation controller for [`SheetHandle`].
 pub(crate) trait PageNavigator {
     fn push(&self, page: AnyWindowHandle, cx: &mut App);
-    /// Pops `count` pages, animated as UIKit pops.
-    fn pop(&self, count: usize, cx: &mut App);
+    /// Pops `count` pages, animated as UIKit pops. Answers how many of them were still waiting
+    /// to be pushed, which UIKit never showed, so the caller closes them itself.
+    fn pop(&self, count: usize, cx: &mut App) -> usize;
+    /// Enables or disables the action of the page at `depth` (1 is the first pushed page).
+    fn page_primary_enabled(&self, depth: usize, enabled: bool);
+}
+
+/// Pages pushed while another push is still animating. UIKit defers such a push until the first
+/// one lands, and its `didShow` for the first then counts one page too few, so a page pushed right
+/// after another had its window closed under it. They wait here, and `didShow` pushes the next.
+#[derive(Default)]
+struct Pushes {
+    waiting: RefCell<VecDeque<Retained<UIViewController>>>,
+    /// A push of ours is animating: set when it starts, cleared when UIKit shows the page.
+    animating: Cell<bool>,
+}
+
+impl Pushes {
+    fn push_now(&self, navigation: &UINavigationController, controller: &UIViewController) {
+        self.animating.set(true);
+        navigation.pushViewController_animated(controller, true);
+    }
 }
 
 struct Navigator {
     navigation: Weak<UINavigationController>,
+    pushes: Rc<Pushes>,
 }
 
 impl PageNavigator for Navigator {
@@ -66,23 +88,56 @@ impl PageNavigator for Navigator {
         let Ok(controller) = page.update(cx, |_, window, _| gpui_controller(window)) else {
             return;
         };
-        navigation.pushViewController_animated(&controller, true);
+        let mut waiting = self.pushes.waiting.borrow_mut();
+        if self.pushes.animating.get() || !waiting.is_empty() {
+            waiting.push_back(controller);
+            log::info!(
+                "sheet: a page push waits for the one animating ({} waiting)",
+                waiting.len()
+            );
+            return;
+        }
+        drop(waiting);
+        self.pushes.push_now(&navigation, &controller);
     }
 
-    fn pop(&self, count: usize, _: &mut App) {
+    fn pop(&self, count: usize, _: &mut App) -> usize {
+        let dropped = {
+            let mut waiting = self.pushes.waiting.borrow_mut();
+            let dropped = count.min(waiting.len());
+            let keep = waiting.len() - dropped;
+            waiting.truncate(keep);
+            dropped
+        };
+        let count = count - dropped;
         let Some(navigation) = self.navigation.load() else {
-            return;
+            return dropped;
         };
         let controllers = navigation.viewControllers();
         let len = controllers.len();
         if count == 0 || len < 2 {
-            return;
+            return dropped;
         }
         if count >= len - 1 {
             let _ = navigation.popToRootViewControllerAnimated(true);
         } else {
             let to = controllers.objectAtIndex(len - 1 - count);
             let _ = navigation.popToViewController_animated(&to, true);
+        }
+        dropped
+    }
+
+    fn page_primary_enabled(&self, depth: usize, enabled: bool) {
+        let Some(navigation) = self.navigation.load() else {
+            return;
+        };
+        let controllers = navigation.viewControllers();
+        if depth == 0 || depth >= controllers.len() {
+            return;
+        }
+        let item = controllers.objectAtIndex(depth).navigationItem();
+        if let Some(primary) = item.rightBarButtonItem() {
+            primary.setEnabled(enabled);
         }
     }
 }
@@ -117,13 +172,66 @@ pub(crate) fn open_page<V: gpui::Render + 'static>(
         })
         .ok()?;
     let window: AnyWindowHandle = opened.into();
-    let _ = window.update(cx, |_, window, _| {
+    let _ = window.update(cx, |_, window, cx| {
         let controller = gpui_controller(window);
         let item = controller.navigationItem();
         item.setTitle(Some(&NSString::from_str(&page.title)));
         set_subtitle(&item, page.subtitle.as_deref());
+        page_buttons(&item, &page, handle, &window.to_async(cx));
     });
     Some(window)
+}
+
+/// A page's own Close beside its back button and its action as the confirm button.
+fn page_buttons(
+    item: &objc2_ui_kit::UINavigationItem,
+    page: &SheetPage,
+    handle: &SheetHandle,
+    cx: &AsyncWindowContext,
+) {
+    let mtm = MainThreadMarker::new().expect("gpui runs its windows on the main thread");
+    let button = |system, label: &str, run: Rc<dyn Fn(&SheetHandle, &mut Window, &mut App)>| {
+        let (cx, handle) = (cx.clone(), handle.clone());
+        let block = RcBlock::new(move |_: NonNull<UIAction>| {
+            guard(|| {
+                let (handle, run) = (handle.clone(), run.clone());
+                defer(&cx, move |window, cx| run(&handle, window, cx));
+            })
+        });
+        // SAFETY: the block is valid for the call, and UIKit copies it into the action.
+        let action = unsafe { UIAction::actionWithHandler(RcBlock::as_ptr(&block), mtm) };
+        let made = UIBarButtonItem::initWithBarButtonSystemItem_primaryAction(
+            UIBarButtonItem::alloc(mtm),
+            system,
+            Some(&action),
+        );
+        made.setAccessibilityLabel(Some(&NSString::from_str(label)), mtm);
+        made
+    };
+    if let Some(label) = &page.cancel {
+        let system = if page.cancel_done {
+            UIBarButtonSystemItem::Done
+        } else {
+            UIBarButtonSystemItem::Close
+        };
+        let close = button(
+            system,
+            label,
+            Rc::new(|handle, window, cx| handle.request_dismiss(true, window, cx)),
+        );
+        item.setLeftItemsSupplementBackButton(true);
+        item.setLeftBarButtonItem(Some(&close));
+    }
+    if let Some(label) = &page.primary {
+        let next = button(
+            UIBarButtonSystemItem::Done,
+            label,
+            Rc::new(|handle, window, cx| handle.activate_primary(window, cx)),
+        );
+        next.setStyle(UIBarButtonItemStyle::Prominent);
+        next.setEnabled(page.primary_enabled);
+        item.setRightBarButtonItem(Some(&next));
+    }
 }
 
 /// Closes a page's GPUI window once UIKit no longer shows it.
@@ -185,7 +293,14 @@ pub(crate) fn present(
     );
     // A root page without chrome has no bar; a pushed page always has one.
     navigation.setNavigationBarHidden_animated(!chrome, false);
-    let pages = PagesDelegate::new(mtm, handle.clone(), !chrome, async_cx.clone());
+    let pushes = Rc::new(Pushes::default());
+    let pages = PagesDelegate::new(
+        mtm,
+        handle.clone(),
+        !chrome,
+        pushes.clone(),
+        async_cx.clone(),
+    );
     // SAFETY: the delegate is weak in UIKit and kept in `NAV_DELEGATES` until the sheet is gone.
     unsafe { navigation.setDelegate(Some(ProtocolObject::from_ref(&*pages))) };
     NAV_DELEGATES.with_borrow_mut(|delegates| {
@@ -194,6 +309,7 @@ pub(crate) fn present(
     });
     handle.set_navigator(Rc::new(Navigator {
         navigation: Weak::from_retained(&navigation),
+        pushes,
     }));
     let presented: Retained<UIViewController> = Retained::into_super(navigation);
     let weak = Weak::from_retained(&presented);
@@ -303,8 +419,9 @@ fn detent_for(
     }
 }
 
-/// The cancel button's label and whether it is Done, and the primary's label.
-type Made = (Option<(String, bool)>, Option<String>);
+/// The cancel button's label, whether it is Done and whether it sits trailing, and the
+/// primary's label.
+type Made = (Option<(String, bool, bool)>, Option<String>);
 
 /// The navigation bar's buttons, kept so a change from the content reaches them.
 struct Bar {
@@ -365,17 +482,18 @@ impl Bar {
     /// Makes the buttons the chrome asks for: Cancel as the close button, or Done's checkmark
     /// for a sheet with nothing to lose, and the primary action as the prominent confirm button.
     fn remake(&self, chrome: &Chrome) {
+        let trailing = chrome.cancel_done && chrome.done_trailing && chrome.primary.is_none();
         let wanted = (
             chrome
                 .cancel
                 .as_ref()
-                .map(|label| (label.to_string(), chrome.cancel_done)),
+                .map(|label| (label.to_string(), chrome.cancel_done, trailing)),
             chrome.primary.as_ref().map(|label| label.to_string()),
         );
         if self.made.borrow().as_ref() == Some(&wanted) {
             return;
         }
-        let cancel = wanted.0.as_ref().map(|(label, done)| {
+        let cancel = wanted.0.as_ref().map(|(label, done, _)| {
             let system = if *done {
                 UIBarButtonSystemItem::Done
             } else {
@@ -393,8 +511,13 @@ impl Bar {
             made
         });
         let navigation = self.controller.navigationItem();
-        navigation.setLeftBarButtonItem(cancel.as_deref());
-        navigation.setRightBarButtonItem(primary.as_deref());
+        if trailing {
+            navigation.setLeftBarButtonItem(None);
+            navigation.setRightBarButtonItem(cancel.as_deref());
+        } else {
+            navigation.setLeftBarButtonItem(cancel.as_deref());
+            navigation.setRightBarButtonItem(primary.as_deref());
+        }
         *self.cancel.borrow_mut() = cancel;
         *self.primary.borrow_mut() = primary;
         *self.made.borrow_mut() = Some(wanted);
@@ -419,6 +542,7 @@ impl Bar {
 struct PagesIvars {
     handle: SheetHandle,
     bare_root: bool,
+    pushes: Rc<Pushes>,
     cx: AsyncWindowContext,
 }
 
@@ -459,8 +583,18 @@ define_class!(
             _animated: bool,
         ) {
             guard(|| {
-                let depth = navigation.viewControllers().len().saturating_sub(1);
-                let popped = self.ivars().handle.truncate_pages(depth);
+                let pushes = &self.ivars().pushes;
+                pushes.animating.set(false);
+                // Pages still waiting to be pushed are not popped.
+                let shown = navigation.viewControllers().len().saturating_sub(1);
+                let waiting = pushes.waiting.borrow().len();
+                let pages = self.ivars().handle.depth();
+                log::info!("sheet: UIKit shows page {shown} of {pages}, {waiting} waiting");
+                let popped = self.ivars().handle.truncate_pages(shown + waiting);
+                let next = pushes.waiting.borrow_mut().pop_front();
+                if let Some(next) = next {
+                    pushes.push_now(navigation, &next);
+                }
                 let windows: Vec<AnyWindowHandle> = popped
                     .into_iter()
                     .filter_map(|entry| entry.window)
@@ -483,11 +617,13 @@ impl PagesDelegate {
         mtm: MainThreadMarker,
         handle: SheetHandle,
         bare_root: bool,
+        pushes: Rc<Pushes>,
         cx: AsyncWindowContext,
     ) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(PagesIvars {
             handle,
             bare_root,
+            pushes,
             cx,
         });
         // SAFETY: NSObject's `init`.

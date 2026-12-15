@@ -513,6 +513,7 @@ const ITEM_MIN_HEIGHT: f32 = 52.;
 const CARD_SPACING: f32 = 4.;
 const RADIUS: f32 = 4.;
 const CHEVRON_RIGHT: &str = "\u{E974}";
+const CHECK_MARK: &str = "\u{E73E}";
 const CHEVRON_DOWN: &str = "\u{E70D}";
 const CHEVRON_UP: &str = "\u{E70E}";
 
@@ -607,8 +608,17 @@ type Activate = Rc<dyn Fn(&mut Window, &mut App)>;
 struct Parts {
     trailing: Option<AnyElement>,
     activate: Option<Activate>,
+    /// The glyph at the trailing edge: a chevron, or a choice's checkmark.
     chevron: Option<&'static str>,
     expanded: Option<bool>,
+    /// A choice row's state: a radio button for UI Automation, checked when chosen.
+    chosen: Option<bool>,
+}
+
+impl Parts {
+    fn clickable(&self) -> bool {
+        self.chevron.is_some() || self.chosen.is_some()
+    }
 }
 
 /// An expander nested in an expander's rows is drawn as a plain row: Settings nests one level.
@@ -618,6 +628,7 @@ fn parts(kind: RowKind, enabled: bool) -> Parts {
         activate: None,
         chevron: None,
         expanded: None,
+        chosen: None,
     };
     match kind {
         RowKind::Plain {
@@ -682,6 +693,11 @@ fn parts(kind: RowKind, enabled: bool) -> Parts {
         RowKind::Button { on_click } => {
             parts.activate = Some(Rc::new(move |window, cx| on_click(&(), window, cx)));
             parts.chevron = Some(CHEVRON_RIGHT);
+        }
+        RowKind::Choice { chosen, on_choose } => {
+            parts.activate = Some(Rc::new(move |window, cx| on_choose(&(), window, cx)));
+            parts.chevron = chosen.then_some(CHECK_MARK);
+            parts.chosen = Some(chosen);
         }
     }
     parts
@@ -807,11 +823,13 @@ fn surface_row(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let clickable = parts.clickable();
     let activate = parts.activate.filter(|_| enabled);
-    let stop =
-        (activate.is_some() && parts.chevron.is_some()).then(|| CardStop::of(id, window, cx));
+    let stop = (activate.is_some() && clickable).then(|| CardStop::of(id, window, cx));
     let (hover, pressed) = (ink.card_hover, ink.card_pressed);
-    let role = if parts.chevron.is_some() {
+    let role = if parts.chosen.is_some() {
+        Role::RadioButton
+    } else if parts.chevron.is_some() {
         Role::Button
     } else {
         Role::ListItem
@@ -822,6 +840,13 @@ fn surface_row(
     base.aria_label(label)
         .role(role)
         .when_some(parts.expanded, |this, open| this.aria_expanded(open))
+        .when_some(parts.chosen, |this, chosen| {
+            this.aria_toggled(if chosen {
+                gpui::Toggled::True
+            } else {
+                gpui::Toggled::False
+            })
+        })
         .flex()
         .items_center()
         .gap(px(16.))
@@ -1016,6 +1041,7 @@ fn expander(
         activate: Some(activate),
         chevron: Some(if open { CHEVRON_UP } else { CHEVRON_DOWN }),
         expanded: Some(open),
+        chosen: None,
     };
     let header_card = surface_row(
         &id,
@@ -1076,7 +1102,7 @@ fn item(row: FormRow, ink: &Rc<Ink>, window: &mut Window, cx: &mut App) -> AnyEl
         (true, true) => ink.critical,
         (true, false) => ink.text,
     };
-    let clickable = parts.chevron.is_some();
+    let clickable = parts.clickable();
     surface_row(
         &id.clone(),
         div()

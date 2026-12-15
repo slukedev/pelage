@@ -105,8 +105,65 @@ pub(crate) fn system_info() -> SystemInfo {
     SystemInfo {
         os_version,
         locale,
+        device_name: device_name(),
         ..SystemInfo::unknown()
     }
+}
+
+/// The name Settings ▸ System ▸ About shows: the pretty hostname `hostnamectl` sets, read from
+/// `/etc/machine-info` where `org.freedesktop.hostname1` keeps it, without a bus round trip on
+/// the caller's thread; else the static hostname; else the kernel's, which a sandbox shares.
+fn device_name() -> Option<String> {
+    read_small("/etc/machine-info")
+        .and_then(|text| env_value(&text, "PRETTY_HOSTNAME"))
+        .or_else(|| read_small("/etc/hostname").and_then(|text| static_hostname(&text)))
+        .or_else(kernel_hostname)
+}
+
+/// The first line of `/etc/hostname` that is not a comment, trimmed.
+fn static_hostname(text: &str) -> Option<String> {
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_owned)
+}
+
+fn kernel_hostname() -> Option<String> {
+    let mut name = [0u8; 256];
+    // SAFETY: `name` is writable for its length; glibc and musl NUL-terminate when it fits.
+    if unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len()) } != 0 {
+        return None;
+    }
+    let end = name.iter().position(|&b| b == 0)?;
+    let name = String::from_utf8_lossy(&name[..end]).trim().to_owned();
+    (!name.is_empty() && name != "localhost").then_some(name)
+}
+
+/// `key`'s value in an environment-style file as systemd writes one: unquoted, or in single
+/// quotes, or in double quotes with backslash escapes. `None` when absent or empty.
+fn env_value(text: &str, key: &str) -> Option<String> {
+    let raw = text.lines().find_map(|line| {
+        line.trim()
+            .strip_prefix(key)
+            .and_then(|rest| rest.strip_prefix('='))
+    })?;
+    let value = if let Some(quoted) = raw.strip_prefix('"') {
+        let mut value = String::new();
+        let mut chars = quoted.chars();
+        loop {
+            match chars.next()? {
+                '"' => break,
+                '\\' => value.push(chars.next()?),
+                c => value.push(c),
+            }
+        }
+        value
+    } else if let Some(quoted) = raw.strip_prefix('\'') {
+        quoted.split_once('\'')?.0.to_owned()
+    } else {
+        raw.trim().to_owned()
+    };
+    (!value.trim().is_empty()).then_some(value)
 }
 
 /// `VERSION_ID` from os-release, else the kernel release.
@@ -414,6 +471,38 @@ pub(crate) fn secure_delete(
     })
 }
 
+pub(crate) fn secure_save_blocking(
+    service: &str,
+    account: &str,
+    secret: &Secret,
+) -> Result<(), SystemError> {
+    let info = crate::system::app_info();
+    bus::block_within(
+        bus::PROMPT_TIMEOUT,
+        "the Secret Service",
+        secret::save(service, account, secret, &info.id, &info.name),
+    )
+}
+
+pub(crate) fn secure_load_blocking(
+    service: &str,
+    account: &str,
+) -> Result<Option<Secret>, SystemError> {
+    bus::block_within(
+        bus::PROMPT_TIMEOUT,
+        "the Secret Service",
+        secret::load(service, account),
+    )
+}
+
+pub(crate) fn secure_delete_blocking(service: &str, account: &str) -> Result<bool, SystemError> {
+    bus::block_within(
+        bus::PROMPT_TIMEOUT,
+        "the Secret Service",
+        secret::delete(service, account),
+    )
+}
+
 /// Text and links through GPUI's clipboard. X11 and Wayland have no common way to mark a copy
 /// sensitive, so `sensitive` changes nothing here.
 pub(crate) fn write_clipboard(write: ClipboardWrite, cx: &App) -> Result<(), SystemError> {
@@ -536,5 +625,34 @@ mod tests {
         assert_eq!(os_release_version("VERSION_ID='12'").as_deref(), Some("12"));
         assert_eq!(os_release_version("ID=arch\n"), None);
         assert_eq!(os_release_version("VERSION_ID=\"\"\n"), None);
+    }
+
+    #[test]
+    fn the_pretty_hostname_is_read_as_systemd_writes_it() {
+        let pretty = |text: &str| env_value(text, "PRETTY_HOSTNAME");
+        assert_eq!(
+            pretty("PRETTY_HOSTNAME=\"Luke\\\"s \\\\ Laptop\"\nCHASSIS=laptop\n").as_deref(),
+            Some("Luke\"s \\ Laptop")
+        );
+        assert_eq!(
+            pretty("PRETTY_HOSTNAME='Luke\u{2019}s Laptop'").as_deref(),
+            Some("Luke\u{2019}s Laptop")
+        );
+        assert_eq!(
+            pretty("PRETTY_HOSTNAME=workstation\n").as_deref(),
+            Some("workstation")
+        );
+        assert_eq!(pretty("CHASSIS=laptop\nPRETTY_HOSTNAME_X=no\n"), None);
+        assert_eq!(pretty("PRETTY_HOSTNAME=\"\"\n"), None);
+        assert_eq!(pretty("PRETTY_HOSTNAME=\"unterminated\n"), None);
+    }
+
+    #[test]
+    fn the_static_hostname_skips_comments() {
+        assert_eq!(
+            static_hostname("# set by the installer\n\n  fedora-box \n").as_deref(),
+            Some("fedora-box")
+        );
+        assert_eq!(static_hostname("# only a comment\n"), None);
     }
 }

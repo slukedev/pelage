@@ -41,6 +41,13 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 - Sheets after they open: `Sheet::subtitle` and `SheetHandle::set_subtitle`, `set_primary` for the primary button's label, and `Sheet::done` and `set_cancel(label, done, ..)` for a cancel button that reads Done and closes without asking. `SheetHandle::metrics()` (`SheetMetrics`) is the content's width and the room it has inside the sheet. A macOS sheet without a primary action centers its title.
 - `NativeSidebar::show_content`, `is_showing_content`, `set_hidden`, `is_hidden`, `set_content_back` and `on_content_back`: show the content page from code where the sidebar collapses (Linux, iPhone, Android), keep it in front when a window narrows after a row is picked, hide the sidebar for a full-window first run, and let the root's back button pop the app's own pages first.
 - `native_menu_button` takes submenus on every platform (an `NSMenu` submenu, a child `UIMenu`, a `GtkPopoverMenu` page, a `MenuFlyoutSubItem`, a submenu in place on Android); `on_select` reports depth-first indices as `NativeContextMenu` does.
+- `SecureStore` is `Send + Sync`, with `save_blocking`, `load_blocking` and `delete_blocking` for code on a thread of its own, such as a sync engine.
+- `SystemInfo::device_name`: the name the user gave the device (the computer name on macOS and Windows, `PRETTY_HOSTNAME` on Linux, `UIDevice.name` on iOS, the device name setting on Android), or `None`.
+- `native_titled_menu_button(id, title)`: a button with its title that opens a menu ("Tomorrow ▾"), as `NSPopUpButton` pulling down, a `UIButton` with the pop-up indicator, a `DropDownButton`, a `GtkMenuButton` with a label and Material's `OutlinedButton`.
+- `FormRow::choice(chosen, on_choose)`: a row of a pick list with the platform's checkmark on the chosen one and no chevron. The `tabs` example's Repeat page uses it, and its sheet has a Due titled menu button.
+- `SheetPage::cancel`, `done`, `primary` and `primary_enabled`, with `SheetHandle::set_page_primary_enabled`: a pushed page keeps its own Close and action, as each step of a flow does.
+- `Sheet::done_trailing`: iOS's Done on the bar's trailing side, as Settings puts it.
+- `NativeTextField::focus_ring(false)`: no Adwaita focus ring around a large borderless entry.
 - CI screenshots a page pushed in the `tabs` sheet (`NG_TABS_SHEET_PAGE=1`) on macOS, iOS, Windows and Linux and in Android's sheet smoke (`NG_SMOKE_SHEET=page`), and on Linux a header bar menu button's submenu and a collapsed sidebar shown on its content page (`linux_showcase` with `SHOWCASE_SHOW_CONTENT`). `scripts/linux/shot.sh` takes `SHOT_CLICKS`.
 
 ### Changed
@@ -56,6 +63,9 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 
 ### Fixed
 
+- `FormRow::subtitle` with blank text is no subtitle, so the row keeps one centered line at its standard height instead of an empty second line.
+- Linux: a submenu's title keeps clear of its back arrow, as `GtkPopoverMenu` lays it out.
+- Linux: content under a fixed `Sheet::height` gets that height, shrunk to fit a shorter window, and clips to it.
 - iOS: a page's `native_form` runs under its bar and the tab bar and scrolls its rows under them, folding the large title, as a UIKit page's list does, with the bars' scroll edge effect over the rows. `NativeForm::scroll_to` lands once UIKit has sized the rows, so none is drawn squashed.
 - iOS: a tab's page content starts below its bar and large title and ends above the tab bar, even when UIKit lays the bar out after GPUI's last frame. The tabs smoke captures the page alone and with the sheet, and the iOS smoke waits for a drawn, settled screen and fails on a blank one.
 - Linux: a header bar's title no longer runs under the controls beside it. It stays centered while there is room, moves away from the wider side when there is not, and ellipsizes last, as `GtkCenterBox` does.

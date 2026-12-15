@@ -195,7 +195,7 @@ uploads the captures and logs as `android-smoke`.
 | `native_level` | A rating is a row of Material Symbols stars; other levels a linear meter coloured by its thresholds |
 | `native_text_field` and kin | `OutlinedTextField` on `TextFieldState`, `OutlinedSecureTextField`, a search field with the Search IME action, and an exposed dropdown menu on an editable field for a combo box. The IME action submits and moves to the next hosted field. `text_align`, `font_weight` and `monospaced_digits` (`tnum`) apply to the text and the placeholder |
 | `native_text_view`, `native_tabs`, `native_link` | A multi-line `OutlinedTextField` as tall as its lines, Material's `PrimaryTabRow`, and underlined primary text with a `LinkAnnotation`, so TalkBack reads a link |
-| `native_popup` | An exposed dropdown menu: a read-only field showing the selected row. `pull_down(true)` is a button that opens the menu. Submenus open in place with a back row, as Android's popup menus do. `native_menu_button` is an `IconButton` opening the same `DropdownMenu`, submenus included |
+| `native_popup` | An exposed dropdown menu: a read-only field showing the selected row. `pull_down(true)` is a button that opens the menu. Submenus open in place with a back row, as Android's popup menus do. `native_menu_button` is an `IconButton` opening the same `DropdownMenu`, submenus included, and `native_titled_menu_button` an `OutlinedButton` with its title and an expand arrow |
 | `native_color_well` | A swatch that opens a sheet of Material's palette |
 | `native_date_picker` | Field-like buttons opening Material's date and time picker dialogs; `Graphical` shows the calendar inline |
 | `native_path_control` | A text button showing the leaf, its menu the ancestors |
@@ -210,7 +210,7 @@ uploads the captures and logs as `android-smoke`.
 | `native_banner` | A tonal strip (`surfaceContainerHigh`, the error container for an error) with the severity's icon, up to three lines of text and a text button, tonal when suggested, that moves under the text when both do not fit. Rust grows its frame as it opens with the motion scheme's spring; TalkBack hears it as a polite live region |
 | `native_status_page` | Material's empty state in Compose: the symbol in the on-surface-variant colour, the title as a heading in Headline Small (Title Large when compact), the description in Body Medium and a filled button, centered and scrolling when the view is short |
 | `native_split_button` | Expressive's `SplitButtonLayout`: a leading button for the action and a trailing button, checked while its `DropdownMenu` is open, its chevron turning with the motion scheme. Filled when suggested, tonal otherwise |
-| `native_form` | A hosted `LazyColumn` laid out as Android 16's Settings: a section title in the primary colour over segmented list items, then its footer. A switch row toggles as a whole, a pop-up row shows its value under the title, a text row edits in a dialog, a row that leads somewhere has a chevron, destructive rows use the error colour, and rows with swipe actions are a `SwipeToDismissBox` that never removes the row: past the threshold it ticks, and let go it springs back and opens that side's actions as a menu at that edge, so a full swipe never runs one. TalkBack lists the actions on the row |
+| `native_form` | A hosted `LazyColumn` laid out as Android 16's Settings: a section title in the primary color over segmented list items, then its footer. A switch row toggles as a whole, a pop-up row shows its value under the title, a text row edits in a dialog, a row that leads somewhere has a chevron, a choice row (`FormRow::choice`) a check in the primary color when chosen and no chevron, destructive rows use the error color, and rows with swipe actions are a `SwipeToDismissBox` that never removes the row: past the threshold it ticks, and let go it springs back and opens that side's actions as a menu at that edge, so a full swipe never runs one. TalkBack lists the actions on the row |
 | `haptic` | `View.performHapticFeedback`, played only when touch feedback is on; selection and light ticks use the segment ticks on API 34 and later |
 | `Theme`, `tokens` | See Theme and motion |
 | `dialogs::open_url` | See Manifest and security |
@@ -371,7 +371,8 @@ instead of closing: the drag springs back, and the back gesture shows no preview
 
 `SheetHandle::push_page` pushes a page inside the sheet with Material's shared axis X: the
 header shows a back arrow and the page's title (and subtitle) leading, and the primary action
-stays with the root page. The back arrow pops it, and so does the predictive back gesture, which
+stays with the root page; a page's own `SheetPage::cancel` and `primary` sit at the header's
+end. The back arrow pops it, and so does the predictive back gesture, which
 slides the page aside with the swipe before committing; a cancelled swipe settles back. Back on
 the root page closes the sheet as before.
 

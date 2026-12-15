@@ -617,6 +617,34 @@ fn secure_storage() {
 }
 
 #[test]
+#[ignore = "needs a session bus with an unlocked Secret Service"]
+fn secure_storage_blocks_on_other_threads() {
+    use crate::core::system::Secret;
+
+    let service = "com.example.smoke.blocking";
+    let threads: Vec<_> = (0..4)
+        .map(|n| {
+            std::thread::spawn(move || {
+                let account = format!("account-{n}");
+                let secret = Secret::from(account.clone().into_bytes());
+                super::secure_save_blocking(service, &account, &secret).unwrap();
+                let loaded = super::secure_load_blocking(service, &account).unwrap();
+                assert_eq!(loaded.unwrap().expose(), account.as_bytes());
+                assert!(super::secure_delete_blocking(service, &account).unwrap());
+                assert!(
+                    super::secure_load_blocking(service, &account)
+                        .unwrap()
+                        .is_none()
+                );
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+}
+
+#[test]
 #[ignore = "needs a session bus: run under dbus-run-session"]
 fn tray() {
     use crate::core::system::{Tray, TrayEvent, TrayIcon, TrayMenuItem};

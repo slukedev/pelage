@@ -255,6 +255,7 @@ fn paint_row(
         RowKind::Entry { secure: true, .. } => RowStyle::SecureEntry,
         RowKind::Expander { .. } => RowStyle::Expander,
         RowKind::Button { .. } => RowStyle::Button,
+        RowKind::Choice { .. } => RowStyle::Choice,
     };
     host.props(node, |props| {
         props
@@ -410,6 +411,16 @@ fn paint_row(
                 0,
                 ValueKind::None,
                 Rc::new(move |_, window, cx| on_click(&(), window, cx)),
+            );
+        }
+        RowKind::Choice { chosen, on_choose } => {
+            host.props(node, |props| {
+                props.bool(Prop::On, chosen);
+            });
+            on(
+                0,
+                ValueKind::None,
+                Rc::new(move |_, window, cx| on_choose(&(), window, cx)),
             );
         }
     }

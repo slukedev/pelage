@@ -340,6 +340,8 @@ pub(crate) fn panel<S: 'static>(
         list = list.child(
             row_shell("ng-menu-back", palette, false)
                 .justify_center()
+                // Room for the arrow on both sides, so the centered title never runs under it.
+                .px(px(m::MENU_ITEM_PAD_X + 16. + 8.))
                 .font_weight(BOLD)
                 .on_click(move |_, _, cx| {
                     entity.update(cx, |state, cx| {
@@ -601,7 +603,7 @@ impl ComposedElement for NativePopup {
 
         text_base(div(), &p)
             .id(self.id.clone())
-            .role(if icon.is_some() {
+            .role(if icon.is_some() || first > 0 {
                 Role::Button
             } else {
                 Role::ComboBox

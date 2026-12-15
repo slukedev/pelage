@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
 import android.os.UserManager
+import android.provider.Settings
 import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -128,14 +129,21 @@ object AppServices {
             manager.getPackageInfo(name, 0)
         }
 
-    /** `Build.VERSION.RELEASE`, the default locale, and `1` on a tablet. Any thread. */
+    /**
+     * `Build.VERSION.RELEASE`, the default locale, `1` on a tablet, and the device's name: the
+     * one the user set in Settings ▸ About phone, else the model. Any thread.
+     */
     @JvmStatic
     @Keep
     fun systemInfo(): String {
         val resources = current?.activity?.resources ?: context?.resources
         val smallest = resources?.configuration?.smallestScreenWidthDp ?: 0
         val tablet = if (smallest >= TABLET_DP) "1" else "0"
-        return fields(Build.VERSION.RELEASE.orEmpty(), Locale.getDefault().toLanguageTag(), tablet)
+        val named = context?.contentResolver?.let {
+            Settings.Global.getString(it, Settings.Global.DEVICE_NAME)
+        }
+        val name = named?.takeIf { it.isNotBlank() } ?: Build.MODEL.orEmpty()
+        return fields(Build.VERSION.RELEASE.orEmpty(), Locale.getDefault().toLanguageTag(), tablet, name)
     }
 
     /** `getFilesDir`, `getCacheDir` and `getNoBackupFilesDir`. Any thread. */

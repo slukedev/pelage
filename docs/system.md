@@ -79,6 +79,7 @@ executable name. Configure a real id, or let the build helper set one, before sh
 | `withdraw_all_notifications` | `removeAllDeliveredNotifications` and pending | Same as macOS | `AppNotificationManager.RemoveAllAsync` | Each id still known, withdrawn one by one | `NotificationManagerCompat.cancelAll` |
 | `open_notification_settings` | `x-apple.systempreferences:` Notifications pane, the app selected | `UIApplicationOpenNotificationSettingsURLString` | `ms-settings:notifications` | Unsupported | `ACTION_APP_NOTIFICATION_SETTINGS` |
 | Links and files | `application:openURLs:` and universal links through `open_urls` | `scene:openURLContexts:` and universal links through `open_urls` | The command line, through `single_instance` | The command line and `org.freedesktop.Application.Open`, through `single_instance` | `VIEW` intents |
+| `SystemInfo::device_name` | `SCDynamicStoreCopyComputerName` | `UIDevice.name` (generic without the user-assigned device name entitlement) | `GetComputerNameExW` (`ComputerNamePhysicalDnsHostname`) | `/etc/machine-info`'s `PRETTY_HOSTNAME`, else the static hostname | `Settings.Global.DEVICE_NAME`, else `Build.MODEL` |
 | `single_instance` | The system's (does nothing) | The system's (does nothing) | A named pipe for the user and session | The app id's name on the session bus | The system's (does nothing) |
 
 `app_dirs()` gives four folders named by the app id, created on first use, owner-only on Unix.
@@ -160,6 +161,20 @@ match store.load("session", cx).await {
 - `for_app_variant` keeps a second set of secrets beside the app's own, under
   `<app id>.<variant>`: production and development accounts, say, without one overwriting the
   other. `SecureStore::new` takes any reverse-DNS service.
+- A `SecureStore` is `Send + Sync`. `save_blocking`, `load_blocking` and `delete_blocking` do
+  the same work on the calling thread, for code that runs on a thread of its own, such as a sync
+  engine. They check their input first, as the async calls do. Never call them on the UI thread:
+  a locked Linux keyring waits up to two minutes for the user, and Android answers `Failed` on
+  the main thread.
+
+```rust
+let store = SecureStore::for_app();
+std::thread::spawn(move || match store.load_blocking("session") {
+    Ok(Some(token)) => { /* sign in */ }
+    Ok(None) => { /* signed out */ }
+    Err(error) => { /* try again later */ }
+});
+```
 
 ## Clipboard, drag and drop
 

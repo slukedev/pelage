@@ -27,10 +27,13 @@ use ::windows::Win32::Foundation::{APPMODEL_ERROR_NO_PACKAGE, E_ACCESSDENIED, HW
 use ::windows::Win32::Globalization::GetUserDefaultLocaleName;
 use ::windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
 use ::windows::Win32::System::Com::CoTaskMemFree;
-use ::windows::Win32::System::SystemInformation::OSVERSIONINFOW;
+use ::windows::Win32::System::SystemInformation::{
+    ComputerNamePhysicalDnsHostname, GetComputerNameExW, OSVERSIONINFOW,
+};
 use ::windows::Win32::UI::Shell::{
     FOLDERID_LocalAppData, FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
 };
+use ::windows::core::PWSTR;
 use gpui::{App, Task, Window};
 
 use crate::core::system::{
@@ -137,7 +140,29 @@ pub(crate) fn system_info() -> SystemInfo {
         }
         _ => {}
     }
+    info.device_name = computer_name();
     info
+}
+
+/// The Device name from Settings ▸ System ▸ About: the computer's host name as the user typed
+/// it, case kept.
+fn computer_name() -> Option<String> {
+    let mut name = [0u16; 256];
+    let mut length = name.len() as u32;
+    // SAFETY: `name` holds `length` units; the call writes at most that many, NUL included,
+    // and sets `length` to the units written without the NUL.
+    unsafe {
+        GetComputerNameExW(
+            ComputerNamePhysicalDnsHostname,
+            Some(PWSTR(name.as_mut_ptr())),
+            &mut length,
+        )
+    }
+    .ok()?;
+    let length = usize::try_from(length)
+        .ok()
+        .filter(|&length| length <= name.len())?;
+    Some(String::from_utf16_lossy(&name[..length]))
 }
 
 pub(crate) fn app_dirs(id: &str) -> Result<AppDirs, SystemError> {
@@ -318,6 +343,26 @@ pub(crate) fn secure_delete(
 ) -> Task<Result<bool, SystemError>> {
     cx.background_executor()
         .spawn(async move { secure::delete_secret(&service, &account) })
+}
+
+/// Credential Manager calls are thread-safe and need no COM, so any thread may block on them.
+pub(crate) fn secure_save_blocking(
+    service: &str,
+    account: &str,
+    secret: &Secret,
+) -> Result<(), SystemError> {
+    secure::save(service, account, secret)
+}
+
+pub(crate) fn secure_load_blocking(
+    service: &str,
+    account: &str,
+) -> Result<Option<Secret>, SystemError> {
+    secure::load(service, account)
+}
+
+pub(crate) fn secure_delete_blocking(service: &str, account: &str) -> Result<bool, SystemError> {
+    secure::delete_secret(service, account)
 }
 
 pub(crate) fn write_clipboard(write: ClipboardWrite, cx: &App) -> Result<(), SystemError> {
