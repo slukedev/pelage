@@ -326,6 +326,7 @@ const HEADER_GAP: f32 = 10.;
 impl ComposedElement for NativeForm {
     fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
         let sections = mem::take(&mut self.sections);
+        let header = self.header.take();
 
         div()
             .w_full()
@@ -341,6 +342,7 @@ impl ComposedElement for NativeForm {
                     .flex()
                     .flex_col()
                     .p(px(FORM_MARGIN))
+                    .children(header.map(|header| div().mb(px(HEADED_SECTION_GAP)).child(header)))
                     .children(sections.into_iter().enumerate().map(|(index, section)| {
                         let headed = section.title.is_some() || section.header_suffix.is_some();
                         let above = match (index, headed) {

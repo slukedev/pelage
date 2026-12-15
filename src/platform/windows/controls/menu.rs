@@ -17,8 +17,10 @@ use winui::windows_core::{Interface, Result};
 use crate::controls::menu::*;
 use crate::core::value::CheckState;
 use crate::platform::windows::accel::Accelerator;
+use crate::platform::windows::controls::button::face;
 use crate::platform::windows::controls::{
-    Held, Live, NativeElement, Shared, WinHost, measured, place, sync_enabled, text, with_width,
+    Held, Live, NativeElement, Shared, WinHost, font_size_for, measured, place, sync_enabled, text,
+    with_width,
 };
 use crate::platform::windows::fallback::labelled;
 use crate::platform::windows::palette::rgb8;
@@ -149,21 +151,40 @@ impl NativePopup {
     }
 }
 
+impl NativePopup {
+    /// A pull-down's face: its title, or a `FontIcon` when it shows only a symbol.
+    fn face_content(&self) -> Result<winui::windows_core::IInspectable> {
+        match self.symbol_face() {
+            Some(symbol) => face(
+                "",
+                Some(symbol),
+                true,
+                false,
+                font_size_for(self.control_size),
+            ),
+            None => text(self.face()),
+        }
+    }
+}
+
 impl NativeElement for NativePopup {
     type Host = WinHost;
 
     fn layout(&self, window: &mut Window, cx: &mut App) -> Style {
         let fitted = if self.pull_down {
             let face = self.face().to_owned();
+            let icon = self.symbol_face().map(str::to_owned);
             measured(
                 window,
                 cx,
                 "DropDownButton",
-                &face,
+                (&face, &icon),
                 labelled(&face, 14., 44.),
                 || {
                     let button = DropDownButton::new()?;
-                    button.cast::<ContentControl>()?.SetContent(&text(&face)?)?;
+                    button
+                        .cast::<ContentControl>()?
+                        .SetContent(&self.face_content()?)?;
                     button.cast()
                 },
             )
@@ -300,7 +321,7 @@ impl NativePopup {
             let result = (|| -> Result<()> {
                 live.x
                     .cast::<ContentControl>()?
-                    .SetContent(&text(self.face())?)?;
+                    .SetContent(&self.face_content()?)?;
                 let flyout = MenuFlyout::new()?;
                 let pick: Rc<dyn Fn(usize)> = Rc::new(move |index| {
                     let index = index as isize;

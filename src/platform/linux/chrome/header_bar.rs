@@ -82,16 +82,19 @@ pub(crate) fn bar(
     let title = parts
         .title
         .filter(|_| !Desktop::current().is_kde() || controls);
+    // `GtkCenterBox`: the title centered on the bar while the sides leave room, else pushed
+    // away from the wider side, and ellipsized once nothing is left. Each side grows from
+    // nothing but never below its own content, so the title takes what remains.
     let title = title.map(|title| {
         div()
-            .absolute()
-            .inset_0()
-            .opacity(content_opacity)
             .flex()
             .flex_col()
+            .flex_shrink(1.)
+            .min_w_0()
+            .opacity(content_opacity)
             .items_center()
             .justify_center()
-            .px(px(m::HEADERBAR_TITLE_PAD_X))
+            .px(px(m::HEADERBAR_TITLE_PAD_X - m::HEADERBAR_SPACING))
             .child(div().max_w_full().truncate().font_weight(BOLD).child(title))
             .when_some(parts.subtitle, |this, subtitle| {
                 this.child(
@@ -104,6 +107,15 @@ pub(crate) fn bar(
                 )
             })
     });
+    let side = || {
+        div()
+            .flex()
+            .flex_1()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(m::HEADERBAR_SPACING))
+            .opacity(content_opacity)
+    };
 
     div()
         .id(id)
@@ -131,18 +143,15 @@ pub(crate) fn bar(
         .on_mouse_down(MouseButton::Right, |event: &MouseDownEvent, window, _| {
             window.show_window_menu(event.position);
         })
+        .child(
+            side()
+                .children(leading)
+                .children(parts.start.into_iter().map(swallow)),
+        )
         .children(title)
         .child(
-            div()
-                .relative()
-                .flex()
-                .flex_1()
-                .items_center()
-                .gap(px(m::HEADERBAR_SPACING))
-                .opacity(content_opacity)
-                .children(leading)
-                .children(parts.start.into_iter().map(swallow))
-                .child(div().flex_1())
+            side()
+                .justify_end()
                 .children(parts.end.into_iter().map(swallow))
                 .children(trailing),
         )

@@ -15,7 +15,7 @@ use objc2_foundation::{
     ns_string,
 };
 
-use super::{Shared, SidebarDrop, SidebarMove};
+use super::{Shared, SidebarDrop, SidebarMove, SidebarRowDrop};
 use crate::platform::macos::appkit::gpui_view;
 
 pub(super) const ROW_PASTEBOARD_TYPE: &str = "com.pelage.sidebar-row";
@@ -168,12 +168,21 @@ fn drop_target(
     Some((parent, at + usize::from(below)))
 }
 
+/// The row a draggable row would land on: one that accepts drops, held over its middle.
+fn row_drop_target(shared: &Shared, source: u64, item: Option<&AnyObject>) -> Option<u64> {
+    let key = Shared::key_of_item(item?);
+    let draggable = shared.node_is(source, |node| node.drag);
+    let takes = shared.node_is(key, |node| node.drops && !node.group);
+    (key != source && draggable && takes && shared.on_drop_row.borrow().is_some()).then_some(key)
+}
+
 pub(super) fn row_pasteboard_item(
     shared: &Shared,
     item: &AnyObject,
 ) -> Option<Retained<ProtocolObject<dyn NSPasteboardWriting>>> {
     let key = Shared::key_of_item(item);
-    if !shared.node_is(key, |node| !node.group) {
+    let reorderable = shared.reorderable;
+    if !shared.node_is(key, |node| !node.group && (reorderable || node.drag)) {
         return None;
     }
     let entry = NSPasteboardItem::new();
@@ -194,6 +203,18 @@ pub(super) fn validate_row_drop(
     let Some(source) = dragged_key(info) else {
         return validate_file_drop(shared, outline, info, item, index);
     };
+    if let Some(onto) = row_drop_target(shared, source, item) {
+        unsafe {
+            outline.setDropItem_dropChildIndex(
+                Some(&shared.item(onto)),
+                NSOutlineViewDropOnItemIndex as NSInteger,
+            )
+        };
+        return NSDragOperation::Move;
+    }
+    if !shared.reorderable {
+        return NSDragOperation::empty();
+    }
     let Some((parent, at)) = drop_target(shared, outline, info, item, index) else {
         return NSDragOperation::empty();
     };
@@ -215,7 +236,24 @@ pub(super) fn accept_row_drop(
     let Some(source) = dragged_key(info) else {
         return accept_file_drop(shared, outline, info, item, index);
     };
-    if index < 0 {
+    if index == NSOutlineViewDropOnItemIndex as NSInteger {
+        let Some(onto) = row_drop_target(shared, source, item) else {
+            return false;
+        };
+        let Some(handler) = shared.on_drop_row.borrow().clone() else {
+            return false;
+        };
+        let dropped = {
+            let model = shared.model.borrow();
+            match (model.id_for(source), model.id_for(onto)) {
+                (Some(id), Some(onto)) => SidebarRowDrop { id, onto },
+                _ => return false,
+            }
+        };
+        shared.defer(move |window, app| handler(&dropped, window, app));
+        return true;
+    }
+    if index < 0 || !shared.reorderable {
         return false;
     }
     let parent = item.map(Shared::key_of_item);

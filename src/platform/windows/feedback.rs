@@ -521,6 +521,7 @@ impl ComposedElement for NativeForm {
         let sections = std::mem::take(&mut self.sections);
         // In a dialog the cards keep to its content margins rather than a page's.
         let sheet = super::sheet::in_sheet();
+        let header = self.header.take();
         div()
             .w_full()
             .flex()
@@ -532,6 +533,7 @@ impl ComposedElement for NativeForm {
                     .when(!sheet, |this| this.px(px(36.)).pt(px(24.)).pb(px(36.)))
                     .flex()
                     .flex_col()
+                    .children(header.map(|header| div().pb(px(30.)).child(header)))
                     .children(sections.into_iter().enumerate().map(|(index, section)| {
                         render_section(section, index == 0, &ink, window, cx)
                     })),

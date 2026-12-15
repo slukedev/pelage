@@ -20,7 +20,7 @@ use crate::controls::text_field::*;
 use crate::core::element::NativeElement;
 use crate::core::menu::MenuEntry;
 use crate::core::theme::SystemColor;
-use crate::core::value::hash_of;
+use crate::core::value::{FontDesign, hash_of};
 use crate::platform::ios::controls::menu::menu_elements;
 use crate::platform::ios::controls::{
     nsstring_is, symbol_image, sync_accessible_label, sync_enabled, with_width,
@@ -74,7 +74,27 @@ impl NativeTextField {
     }
 
     fn font(&self) -> Retained<objc2_ui_kit::UIFont> {
-        ui_font(self.style(), self.font_size.map(px), None, false)
+        let font = ui_font(
+            self.style(),
+            self.font_size.map(px),
+            self.weight,
+            self.tabular,
+        );
+        if self.design != FontDesign::Rounded {
+            return font;
+        }
+        // SAFETY: UIKit's constant design name, set before any code runs, and a plain property
+        // read on the main thread.
+        let (rounded, descriptor) = unsafe {
+            (
+                objc2_ui_kit::UIFontDescriptorSystemDesignRounded,
+                font.fontDescriptor(),
+            )
+        };
+        descriptor
+            .fontDescriptorWithDesign(rounded)
+            .map(|descriptor| objc2_ui_kit::UIFont::fontWithDescriptor_size(&descriptor, 0.))
+            .unwrap_or(font)
     }
 
     /// In a form row a combo box is the row's value, as any field there is: no border, trailing.
@@ -101,6 +121,9 @@ impl NativeElement for NativeTextField {
             self.control_size,
             self.font_size.map(f32::to_bits),
             self.drawn_borderless(),
+            self.weight.map(|weight| weight.0.to_bits()),
+            self.design,
+            self.tabular,
         );
         let fitting = fitting_size_keyed(self.kind.class(), hash_of(inputs), |mtm| {
             let field = make(mtm, self.kind);
@@ -178,7 +201,7 @@ impl NativeElement for NativeTextField {
         let alignment = if self.drawn_borderless() && trailing {
             objc2_ui_kit::NSTextAlignment::Right
         } else {
-            objc2_ui_kit::NSTextAlignment::Natural
+            self.align.into()
         };
         if field.textAlignment() != alignment {
             field.setTextAlignment(alignment);

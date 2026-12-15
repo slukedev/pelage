@@ -204,7 +204,8 @@ private class FieldParts(
 @Composable
 private fun FieldParts.placeholder(): (@Composable () -> Unit)? {
     val text = node.string(Prop.PLACEHOLDER)?.takeIf { it.isNotEmpty() } ?: return null
-    return { Text(text, maxLines = 1) }
+    val align = LabelAlign.of(node.int(Prop.ALIGN, LabelAlign.NATURAL))
+    return { Text(text, Modifier.fillMaxWidth(), maxLines = 1, textAlign = align) }
 }
 
 @Composable
@@ -213,6 +214,9 @@ private fun FieldParts.style() = fieldTextStyle(
     node.int(Prop.CONTROL_SIZE, ControlSize.REGULAR),
     node.float(Prop.FONT_SIZE),
 )
+    .weighted(node.props[Prop.FONT_WEIGHT] as? Int)
+    .let { if (node.bool(Prop.TABULAR, false)) it.copy(fontFeatureSettings = "tnum") else it }
+    .copy(textAlign = LabelAlign.of(node.int(Prop.ALIGN, LabelAlign.NATURAL)))
 
 @Composable
 private fun PlainField(parts: FieldParts, modifier: Modifier) = with(parts) {

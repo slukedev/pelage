@@ -20,12 +20,13 @@ pub use crate::core::exec::{Debounce, Latest, Ticket, debounce, spawn_background
 pub use crate::core::menu::{MenuCommand, MenuSection, TextCommand};
 pub use crate::core::motion::{Animation, Curve, Easing, Motion, Spring, animate};
 pub use crate::core::sidebar::{
-    SidebarDiff, SidebarDrop, SidebarExpand, SidebarIcon, SidebarItem, SidebarMove, sidebar_group,
-    sidebar_item,
+    SidebarDiff, SidebarDrop, SidebarExpand, SidebarIcon, SidebarItem, SidebarMove, SidebarRowDrop,
+    sidebar_group, sidebar_item,
 };
 pub use crate::core::theme::Theme;
 pub use crate::core::value::{
-    ControlSize, Layer, NativeDispatch, NativeHandler, NativeValue, ValueKind, element_key,
+    ControlSize, FontDesign, Layer, NativeDispatch, NativeHandler, NativeValue, ValueKind,
+    element_key,
 };
 pub use controls::*;
 

@@ -24,15 +24,27 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 - Swipe actions on iOS form rows: `FormRow::leading_swipe`, `trailing_swipe` and `swipe_action`.
 - Android: `NativeNavigation` as Material 3 Expressive's navigation bar and navigation rail, pages pushed and popped with Material's shared axis motion and a predictive back preview, and each `native_page` bar as top app bar actions, a floating action button or FAB menu, a floating toolbar (`NativePage::toolbar`) and a search bar with its search view (`NativePage::search`, `page_search`). `present_sheet` is a modal bottom sheet dragged between its detents, and form rows take swipe actions. The `sections` example shows them.
 
+- `SidebarMetrics::content_size` and `SidebarMetrics::chrome`: the room the app's content really has. Linux publishes the window frame, the header bar and the sidebar beside the content as `chrome`, and Windows its title and menu bars, so layouts that switch at a width do so at the right one.
+- Linux: a window too narrow for the sidebar and the content collapses as `AdwNavigationSplitView` does. The sidebar becomes a page of its own, and a selection pushes the content over it on `AdwNavigationView`'s spring, with a back button, Alt+Left and the mouse's back button. `content_min_thickness` sets the content's narrowest width (360 px unless set).
+- `SidebarItem::draggable` and `NativeSidebar::on_drop_row`: a row dragged onto a row that accepts drops, on macOS (with `SidebarOptions::draggable_rows`) and Linux. Linux rows also reorder within their parent (`on_reorder`) and take file drops (`on_drop_paths`).
+- `NativeRoot::sidebar_title` heads the Linux sidebar's own header bar.
+- `NativeForm::header`: content above the first section at the form's own width, so it lines up with the rows under it.
+- `native_menu_button(id, symbol)`: a button showing only a symbol that opens a menu, as each platform draws one (`NSPopUpButton` pulling down with an image, `UIButton` showing its menu, `GtkMenuButton`, `DropDownButton`, Material's `IconButton` and `DropdownMenu`). A pull-down `native_popup` whose entry 0 is a symbol without a title draws the same face.
+- `NativeButton::leading_symbol`: a symbol before a title that stays drawn, as `AdwButtonContent` on Linux, an icon and label on Windows, `ImageLeading` on macOS, the configuration's leading image on iOS and a leading icon on Android.
+- `NativeTextField::text_align`, `font_weight`, `font_design` and `monospaced_digits`, for an amount typed large and centered. `FontDesign::Rounded` is SF Pro Rounded on macOS and iOS; the other platforms have no rounded system face and keep theirs. Windows aligns only a plain field's text, and Segoe UI's digits are already of one width.
+
 ### Changed
 
 - `present_sheet` is a form sheet on every platform. Its builder gets a `SheetHandle`, which sets the title, enables the primary button, marks edits and closes the sheet; `Sheet` takes `title`, `cancel`, `primary`, `primary_enabled`, `width`, `height` and `on_dismiss`, and `Detent::Fit` rests at the content's height. `dialog()` presents a long form full height. macOS sizes the sheet to its content with the title on the margin and the buttons along the bottom; iOS adds a navigation bar with Cancel and the primary action, keeps the content above the keyboard and blocks a swipe down while there are edits; Windows draws a `ContentDialog`; Linux an adaptive `AdwDialog`, floating or a bottom sheet; Android adds a header and a full-screen dialog. `SheetError::Unsupported` is gone.
+- Linux: `native_root`'s `.title` is always the content's title, with `.subtitle` under it as `AdwWindowTitle` draws them; with a sidebar it no longer moves to the sidebar's bar, which takes `.sidebar_title`. The overlay sidebar below 400 px is gone, replaced by the collapsed navigation above.
+
 - macOS: the AppKit window sheet is `present_appkit_sheet`, so `present_sheet` is the cross-platform one.
 - `rust-toolchain.toml` pins Rust 1.97, and every crate declares `rust-version = "1.97"`.
 - Linux desktop entries the library writes leave a plain executable path unquoted in `Exec`, since `xdg-open`'s own launcher does not unquote.
 
 ### Fixed
 
+- Linux: a header bar's title no longer runs under the controls beside it. It stays centered while there is room, moves away from the wider side when there is not, and ellipsizes last, as `GtkCenterBox` does.
 - Android: a render thread panic aborts instead of freezing the window, the startup renderer never touches a destroyed surface, and a swapchain that keeps refusing frames is redrawn only four times.
 - Android: a frame painted before an edit's handler runs no longer undoes the edit, and hidden controls stay composed, so a scroll never rebuilds them.
 - An inverted stepper, level or slider range no longer crashes a TalkBack adjust.
