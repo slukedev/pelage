@@ -44,6 +44,7 @@ import dev.sluke.pelage.host.ControlHost
 internal fun NavigationPageBar(host: ControlHost) {
     val node = host.navigation ?: return
     val ui = host.navigationUi
+    if (ui.hidden) return
     val selected = node.string(Prop.TEXT).orEmpty()
     // The title stays while the page slides away after a pop.
     var title by remember { mutableStateOf("") }

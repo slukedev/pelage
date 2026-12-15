@@ -7,6 +7,11 @@
 //! A swipe down removes the GPUI window, which resolves the sheet's task. While the content has
 //! edits the sheet is modal in presentation, and a swipe asks the content instead. Removing the
 //! window any other way dismisses the controller (gpui-ios does, for a dialog window).
+//!
+//! Every sheet sits in a navigation controller, its bar hidden on a root page without chrome.
+//! A page pushed with [`SheetHandle::push_page`] is a GPUI window of its own whose controller
+//! UIKit pushes, so the back button, its long-press menu and the edge swipe are UIKit's; the
+//! controller's delegate hears what UIKit popped and closes those windows.
 
 use std::cell::RefCell;
 use std::ptr::NonNull;
@@ -22,11 +27,14 @@ use objc2_foundation::{MainThreadMarker, NSArray, NSObject, NSString};
 use objc2_ui_kit::{
     NSObjectUIAccessibility, UIAction, UIAdaptivePresentationControllerDelegate, UIBarButtonItem,
     UIBarButtonItemStyle, UIBarButtonSystemItem, UIModalPresentationStyle, UINavigationController,
-    UIPresentationController, UISheetPresentationController, UISheetPresentationControllerDetent,
-    UISheetPresentationControllerDetentResolutionContext, UIViewController,
+    UINavigationControllerDelegate, UIPresentationController, UISheetPresentationController,
+    UISheetPresentationControllerDetent, UISheetPresentationControllerDetentResolutionContext,
+    UIViewController,
 };
 
-use crate::controls::sheet::{Chrome, Detent, Mount, Sheet, SheetHandle, SheetStyle};
+use crate::controls::sheet::{
+    Chrome, Detent, Mount, Sheet, SheetHandle, SheetPage, SheetStyle, mark_sheet_window,
+};
 use crate::platform::ios::host::defer;
 use crate::platform::ios::uikit::{gpui_controller, guard};
 
@@ -34,6 +42,104 @@ thread_local! {
     /// Each presented sheet's dismissal delegate, which UIKit holds only weakly.
     static DELEGATES: RefCell<Vec<(AnyWindowHandle, Retained<SheetDelegate>)>> =
         const { RefCell::new(Vec::new()) };
+    /// Each sheet's navigation delegate, held for the same reason.
+    static NAV_DELEGATES: RefCell<Vec<(AnyWindowHandle, Retained<PagesDelegate>)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// Pushes and pops a sheet's navigation controller for [`SheetHandle`].
+pub(crate) trait PageNavigator {
+    fn push(&self, page: AnyWindowHandle, cx: &mut App);
+    /// Pops `count` pages, animated as UIKit pops.
+    fn pop(&self, count: usize, cx: &mut App);
+}
+
+struct Navigator {
+    navigation: Weak<UINavigationController>,
+}
+
+impl PageNavigator for Navigator {
+    fn push(&self, page: AnyWindowHandle, cx: &mut App) {
+        let Some(navigation) = self.navigation.load() else {
+            return;
+        };
+        let Ok(controller) = page.update(cx, |_, window, _| gpui_controller(window)) else {
+            return;
+        };
+        navigation.pushViewController_animated(&controller, true);
+    }
+
+    fn pop(&self, count: usize, _: &mut App) {
+        let Some(navigation) = self.navigation.load() else {
+            return;
+        };
+        let controllers = navigation.viewControllers();
+        let len = controllers.len();
+        if count == 0 || len < 2 {
+            return;
+        }
+        if count >= len - 1 {
+            let _ = navigation.popToRootViewControllerAnimated(true);
+        } else {
+            let to = controllers.objectAtIndex(len - 1 - count);
+            let _ = navigation.popToViewController_animated(&to, true);
+        }
+    }
+}
+
+/// Opens a pushed page's GPUI window, drawn as a sheet's content is, under the page's bar.
+pub(crate) fn open_page<V: gpui::Render + 'static>(
+    handle: &SheetHandle,
+    page: SheetPage,
+    _window: &mut Window,
+    cx: &mut App,
+    build: impl FnOnce(&SheetHandle, &mut Window, &mut gpui::Context<V>) -> V + 'static,
+) -> Option<AnyWindowHandle> {
+    use gpui::{AppContext, Bounds, WindowBounds, WindowKind, WindowOptions, px, size};
+    let options = WindowOptions {
+        kind: WindowKind::Dialog,
+        titlebar: None,
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(390.), px(600.)),
+            cx,
+        ))),
+        ..WindowOptions::default()
+    };
+    let held = handle.clone();
+    let opened = cx
+        .open_window(options, move |window, cx| {
+            mark_sheet_window(window.window_handle().window_id(), true);
+            let content = cx.new(|cx| build(&held, window, cx));
+            cx.new(|cx| {
+                crate::platform::apple::sheet_frame::SheetRoot::page(held.clone(), content, cx)
+            })
+        })
+        .ok()?;
+    let window: AnyWindowHandle = opened.into();
+    let _ = window.update(cx, |_, window, _| {
+        let controller = gpui_controller(window);
+        let item = controller.navigationItem();
+        item.setTitle(Some(&NSString::from_str(&page.title)));
+        set_subtitle(&item, page.subtitle.as_deref());
+    });
+    Some(window)
+}
+
+/// Closes a page's GPUI window once UIKit no longer shows it.
+pub(crate) fn mark_window_closed(window: AnyWindowHandle, cx: &mut App) {
+    mark_sheet_window(window.window_id(), false);
+    let _ = window.update(cx, |_, window, _| window.remove_window());
+}
+
+/// iOS 26's navigation bar subtitle, where the system has it.
+fn set_subtitle(item: &objc2_ui_kit::UINavigationItem, subtitle: Option<&str>) {
+    if !item.respondsToSelector(objc2::sel!(setSubtitle:)) {
+        return;
+    }
+    let subtitle = subtitle.map(NSString::from_str);
+    // SAFETY: `setSubtitle:` takes an optional NSString, checked to exist above.
+    let _: () = unsafe { msg_send![item, setSubtitle: subtitle.as_deref()] };
 }
 
 /// The sheet's one surface: the grouped background a form sheet's list shows, resolved under the
@@ -67,17 +173,29 @@ pub(crate) fn present(
         presenter = next;
     }
 
-    let (presented, bar): (Retained<UIViewController>, Option<Rc<Bar>>) = if sheet.has_chrome() {
+    let chrome = sheet.has_chrome();
+    let bar = chrome.then(|| {
         let bar = Bar::install(mtm, &controller, handle, &async_cx);
         bar.apply(&handle.chrome());
-        let navigation = UINavigationController::initWithRootViewController(
-            UINavigationController::alloc(mtm),
-            &controller,
-        );
-        (Retained::into_super(navigation), Some(bar))
-    } else {
-        (controller.clone(), None)
-    };
+        bar
+    });
+    let navigation = UINavigationController::initWithRootViewController(
+        UINavigationController::alloc(mtm),
+        &controller,
+    );
+    // A root page without chrome has no bar; a pushed page always has one.
+    navigation.setNavigationBarHidden_animated(!chrome, false);
+    let pages = PagesDelegate::new(mtm, handle.clone(), !chrome, async_cx.clone());
+    // SAFETY: the delegate is weak in UIKit and kept in `NAV_DELEGATES` until the sheet is gone.
+    unsafe { navigation.setDelegate(Some(ProtocolObject::from_ref(&*pages))) };
+    NAV_DELEGATES.with_borrow_mut(|delegates| {
+        delegates.retain(|(handle, _)| open.contains(handle));
+        delegates.push((sheet_window, pages));
+    });
+    handle.set_navigator(Rc::new(Navigator {
+        navigation: Weak::from_retained(&navigation),
+    }));
+    let presented: Retained<UIViewController> = Retained::into_super(navigation);
     let weak = Weak::from_retained(&presented);
     handle.mount(Mount {
         window: sheet_window,
@@ -185,10 +303,19 @@ fn detent_for(
     }
 }
 
+/// The cancel button's label and whether it is Done, and the primary's label.
+type Made = (Option<(String, bool)>, Option<String>);
+
 /// The navigation bar's buttons, kept so a change from the content reaches them.
 struct Bar {
     controller: Retained<UIViewController>,
-    primary: Option<Retained<UIBarButtonItem>>,
+    cancel: RefCell<Option<Retained<UIBarButtonItem>>>,
+    primary: RefCell<Option<Retained<UIBarButtonItem>>>,
+    /// What the buttons were made for: a change of either remakes them.
+    made: RefCell<Option<Made>>,
+    mtm: MainThreadMarker,
+    cx: AsyncWindowContext,
+    handle: SheetHandle,
 }
 
 impl Bar {
@@ -198,56 +325,173 @@ impl Bar {
         handle: &SheetHandle,
         cx: &AsyncWindowContext,
     ) -> Rc<Self> {
-        let chrome = handle.chrome();
-        let item = |system: UIBarButtonSystemItem,
-                    label: &str,
-                    run: fn(&SheetHandle, &mut Window, &mut App)| {
-            let (cx, handle) = (cx.clone(), handle.clone());
-            let block = RcBlock::new(move |_: NonNull<UIAction>| {
-                guard(|| {
-                    let handle = handle.clone();
-                    defer(&cx, move |window, cx| run(&handle, window, cx));
-                })
-            });
-            // SAFETY: the block is valid for the call, and UIKit copies it into the action.
-            let action = unsafe { UIAction::actionWithHandler(RcBlock::as_ptr(&block), mtm) };
-            let made = UIBarButtonItem::initWithBarButtonSystemItem_primaryAction(
-                UIBarButtonItem::alloc(mtm),
-                system,
-                Some(&action),
-            );
-            made.setAccessibilityLabel(Some(&NSString::from_str(label)), mtm);
-            made
-        };
-        let cancel = chrome.cancel.as_ref().map(|label| {
-            item(
-                UIBarButtonSystemItem::Cancel,
-                label,
-                |handle, window, cx| handle.request_dismiss(true, window, cx),
-            )
+        let bar = Rc::new(Self {
+            controller: controller.clone(),
+            cancel: RefCell::new(None),
+            primary: RefCell::new(None),
+            made: RefCell::new(None),
+            mtm,
+            cx: cx.clone(),
+            handle: handle.clone(),
         });
-        let primary = chrome.primary.as_ref().map(|label| {
-            let made = item(UIBarButtonSystemItem::Done, label, |handle, window, cx| {
+        bar.remake(&handle.chrome());
+        bar
+    }
+
+    fn item(
+        &self,
+        system: UIBarButtonSystemItem,
+        label: &str,
+        run: fn(&SheetHandle, &mut Window, &mut App),
+    ) -> Retained<UIBarButtonItem> {
+        let (cx, handle) = (self.cx.clone(), self.handle.clone());
+        let block = RcBlock::new(move |_: NonNull<UIAction>| {
+            guard(|| {
+                let handle = handle.clone();
+                defer(&cx, move |window, cx| run(&handle, window, cx));
+            })
+        });
+        // SAFETY: the block is valid for the call, and UIKit copies it into the action.
+        let action = unsafe { UIAction::actionWithHandler(RcBlock::as_ptr(&block), self.mtm) };
+        let made = UIBarButtonItem::initWithBarButtonSystemItem_primaryAction(
+            UIBarButtonItem::alloc(self.mtm),
+            system,
+            Some(&action),
+        );
+        made.setAccessibilityLabel(Some(&NSString::from_str(label)), self.mtm);
+        made
+    }
+
+    /// Makes the buttons the chrome asks for: Cancel as the close button, or Done's checkmark
+    /// for a sheet with nothing to lose, and the primary action as the prominent confirm button.
+    fn remake(&self, chrome: &Chrome) {
+        let wanted = (
+            chrome
+                .cancel
+                .as_ref()
+                .map(|label| (label.to_string(), chrome.cancel_done)),
+            chrome.primary.as_ref().map(|label| label.to_string()),
+        );
+        if self.made.borrow().as_ref() == Some(&wanted) {
+            return;
+        }
+        let cancel = wanted.0.as_ref().map(|(label, done)| {
+            let system = if *done {
+                UIBarButtonSystemItem::Done
+            } else {
+                UIBarButtonSystemItem::Cancel
+            };
+            self.item(system, label, |handle, window, cx| {
+                handle.request_dismiss(true, window, cx)
+            })
+        });
+        let primary = wanted.1.as_ref().map(|label| {
+            let made = self.item(UIBarButtonSystemItem::Done, label, |handle, window, cx| {
                 handle.activate_primary(window, cx)
             });
             made.setStyle(UIBarButtonItemStyle::Prominent);
             made
         });
-        let navigation = controller.navigationItem();
+        let navigation = self.controller.navigationItem();
         navigation.setLeftBarButtonItem(cancel.as_deref());
         navigation.setRightBarButtonItem(primary.as_deref());
-        Rc::new(Self {
-            controller: controller.clone(),
-            primary,
-        })
+        *self.cancel.borrow_mut() = cancel;
+        *self.primary.borrow_mut() = primary;
+        *self.made.borrow_mut() = Some(wanted);
     }
 
     fn apply(&self, chrome: &Chrome) {
+        self.remake(chrome);
         let title = chrome.title.as_deref().map(NSString::from_str);
         self.controller.setTitle(title.as_deref());
-        if let Some(primary) = &self.primary {
+        set_subtitle(
+            &self.controller.navigationItem(),
+            chrome.subtitle.as_deref(),
+        );
+        if let Some(primary) = &*self.primary.borrow() {
             primary.setEnabled(chrome.primary_enabled);
         }
+    }
+}
+
+/// What a sheet's navigation controller delegate keeps: the sheet, and whether its root page
+/// hides the bar.
+struct PagesIvars {
+    handle: SheetHandle,
+    bare_root: bool,
+    cx: AsyncWindowContext,
+}
+
+define_class!(
+    /// Hears UIKit show a page after a push or pop. Pages UIKit popped (the back button, its
+    /// menu, the edge swipe, or a pop the content asked for) close their GPUI windows.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "NGSheetPagesDelegate"]
+    #[ivars = PagesIvars]
+    struct PagesDelegate;
+
+    unsafe impl NSObjectProtocol for PagesDelegate {}
+
+    unsafe impl UINavigationControllerDelegate for PagesDelegate {
+        #[unsafe(method(navigationController:willShowViewController:animated:))]
+        fn will_show(
+            &self,
+            navigation: &UINavigationController,
+            _shown: &UIViewController,
+            animated: bool,
+        ) {
+            guard(|| {
+                // The bar follows the page: hidden only on a bare root.
+                let at_root = navigation.viewControllers().len() <= 1;
+                let hidden = at_root && self.ivars().bare_root;
+                if navigation.isNavigationBarHidden() != hidden {
+                    navigation.setNavigationBarHidden_animated(hidden, animated);
+                }
+            })
+        }
+
+        #[unsafe(method(navigationController:didShowViewController:animated:))]
+        fn did_show(
+            &self,
+            navigation: &UINavigationController,
+            _shown: &UIViewController,
+            _animated: bool,
+        ) {
+            guard(|| {
+                let depth = navigation.viewControllers().len().saturating_sub(1);
+                let popped = self.ivars().handle.truncate_pages(depth);
+                let windows: Vec<AnyWindowHandle> = popped
+                    .into_iter()
+                    .filter_map(|entry| entry.window)
+                    .collect();
+                if windows.is_empty() {
+                    return;
+                }
+                defer(&self.ivars().cx, move |_, cx| {
+                    for window in windows {
+                        mark_window_closed(window, cx);
+                    }
+                });
+            })
+        }
+    }
+);
+
+impl PagesDelegate {
+    fn new(
+        mtm: MainThreadMarker,
+        handle: SheetHandle,
+        bare_root: bool,
+        cx: AsyncWindowContext,
+    ) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(PagesIvars {
+            handle,
+            bare_root,
+            cx,
+        });
+        // SAFETY: NSObject's `init`.
+        unsafe { msg_send![super(this), init] }
     }
 }
 

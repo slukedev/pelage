@@ -17,10 +17,12 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 
-use crate::controls::sheet::{Mount, SheetHandle};
+use crate::controls::sheet::{Mount, SheetHandle, SheetMetrics};
 use crate::controls::{ButtonBezel, Detent, Sheet, SheetError, SheetStyle, native_button};
 use crate::core::element::{ComposedElement, wrapper_element};
+use crate::core::motion::material::DEFAULT_SPATIAL;
 use crate::core::motion::{Animation, Curve, Easing, Spring, animate};
+use crate::core::sheet_pages::{PageStyle, page_stack};
 use crate::core::theme::Theme;
 use crate::core::value::hash_of;
 use crate::platform::android::batch::{Kind, Prop};
@@ -54,6 +56,7 @@ const FADE: Easing = Easing::Curve(Curve::LINEAR, Duration::from_millis(150));
 /// Event channels on the sheet node, as Kotlin's `SheetChannel` numbers them.
 const DISMISS: u16 = 0;
 const BACK: u16 = 1;
+const BACK_DONE: u16 = 2;
 
 struct Pending {
     sheet: Sheet,
@@ -82,6 +85,8 @@ struct Shown {
     drag: Option<Drag>,
     /// The back gesture's progress, 0 to 1.
     back: f32,
+    /// The back gesture's progress over a pushed page, which it previews popping.
+    page_back: f32,
     /// Whether the sheet is on its way out. A sheet that has not risen yet also sits at 0,
     /// so the position alone cannot tell.
     exiting: bool,
@@ -144,6 +149,7 @@ impl WindowSheet {
                 motion: None,
                 drag: None,
                 back: 0.,
+                page_back: 0.,
                 exiting: false,
             });
         }
@@ -356,7 +362,7 @@ impl ComposedElement for SheetLayer {
         }
         let reduced = reduced(cx);
         let laid_out;
-        let (view, handle, sheet, position, back, height) = {
+        let (view, handle, sheet, position, back, page_back, height) = {
             let mut sheet = state.borrow_mut();
             laid_out = sheet.panel != Bounds::default();
             let height = sheet.height();
@@ -383,6 +389,7 @@ impl ComposedElement for SheetLayer {
                 shown.sheet.clone(),
                 shown.position(window),
                 shown.back,
+                shown.page_back,
                 height,
             )
         };
@@ -392,7 +399,7 @@ impl ComposedElement for SheetLayer {
         let chrome = handle.chrome();
         let header = if full {
             px(APP_BAR)
-        } else if sheet.has_chrome() {
+        } else if sheet.has_chrome() || handle.depth() > 0 {
             px(HEADER)
         } else {
             px(0.)
@@ -443,9 +450,30 @@ impl ComposedElement for SheetLayer {
         } else {
             ((1. - position) * height + back * BACK_SHIFT, 1.)
         };
+        if handle.set_metrics(SheetMetrics {
+            content_width: width,
+            max_height: (rest - around).max(px(0.)),
+        }) {
+            window.refresh();
+        }
+        let surface = if full {
+            material(MaterialRole::Surface)
+        } else {
+            material(MaterialRole::SurfaceContainerLow)
+        };
+        // Material's shared axis X between pages, on the default spatial spring.
+        let pages = page_stack(
+            &handle,
+            view,
+            PageStyle::Axis { distance: 30. },
+            Easing::Spring(Spring::new(DEFAULT_SPATIAL.response, 1.)),
+            surface,
+            page_back,
+            window,
+        );
         let record = state.clone();
         let fit = handle.clone();
-        let content = div().w_full().child(view).child(
+        let content = div().w_full().child(pages).child(
             canvas(
                 move |bounds, window, _| {
                     let before = fit.fit();
@@ -485,9 +513,10 @@ impl ComposedElement for SheetLayer {
             .when(full, |panel| {
                 panel.child(app_bar(&handle, &chrome, visible.top(), interactive))
             })
-            .when(!full && sheet.has_chrome(), |panel| {
-                panel.child(sheet_header(&handle, &chrome, interactive))
-            })
+            .when(
+                !full && (sheet.has_chrome() || handle.depth() > 0),
+                |panel| panel.child(sheet_header(&handle, &chrome, interactive)),
+            )
             .child(
                 div()
                     .id("ng-sheet-content")
@@ -527,12 +556,62 @@ fn title(text: gpui::SharedString, size: f32, weight: FontWeight) -> impl IntoEl
         .child(text)
 }
 
-/// A sheet's header: Cancel, the title, and the primary action as a filled button.
+/// The title and, under it, the subtitle, as a top app bar's title slot holds them.
+fn titles(
+    text: Option<gpui::SharedString>,
+    subtitle: Option<gpui::SharedString>,
+    size: f32,
+    weight: FontWeight,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .children(text.map(|text| title(text, size, weight)))
+        .children(subtitle.map(|subtitle| {
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(14.))
+                .text_color(material(MaterialRole::OnSurfaceVariant))
+                .child(subtitle)
+        }))
+}
+
+/// The back arrow a pushed page leads with, as a top app bar's navigation icon.
+fn back_button(handle: &SheetHandle) -> impl IntoElement {
+    let handle = handle.clone();
+    native_button("ng-sheet-back", "")
+        .symbol("arrow.left")
+        .accessible_label("Back")
+        .bezel_style(ButtonBezel::Toolbar)
+        .on_click(move |_, _, cx| handle.pop_page(cx))
+}
+
+/// A sheet's header: Cancel, the title, and the primary action as a filled button; on a pushed
+/// page, the back arrow and the page's title. The title is centered between the buttons, and
+/// leads after the back arrow.
 fn sheet_header(
     handle: &SheetHandle,
     chrome: &crate::controls::sheet::Chrome,
     interactive: bool,
 ) -> impl IntoElement {
+    if let Some(entry) = handle.top_page() {
+        return div()
+            .flex_none()
+            .h(px(HEADER))
+            .px(px(4.))
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .child(back_button(handle))
+            .child(titles(
+                Some(entry.page.title),
+                entry.page.subtitle,
+                16.,
+                FontWeight::MEDIUM,
+            ));
+    }
     let cancel = chrome.cancel.clone().map(|label| {
         let handle = handle.clone();
         native_button("ng-sheet-cancel", label.to_string())
@@ -556,41 +635,62 @@ fn sheet_header(
         .children(cancel)
         .child(div().flex_1())
         .children(primary)
-        .children(chrome.title.clone().map(|text| {
-            div()
-                .absolute()
-                .inset_0()
-                .px(px(96.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(title(text, 16., FontWeight::MEDIUM))
-        }))
+        .when(chrome.title.is_some(), |this| {
+            this.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .px(px(96.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(titles(
+                        chrome.title.clone(),
+                        chrome.subtitle.clone(),
+                        16.,
+                        FontWeight::MEDIUM,
+                    )),
+            )
+        })
 }
 
 /// The full-screen dialog's top app bar: close, the title, and the primary action as a text
-/// button.
+/// button; on a pushed page, the back arrow and the page's title.
 fn app_bar(
     handle: &SheetHandle,
     chrome: &crate::controls::sheet::Chrome,
     top: Pixels,
     interactive: bool,
 ) -> impl IntoElement {
-    let close = (chrome.cancel.is_some() || chrome.dismissible).then(|| {
+    let page = handle.top_page();
+    let close = (page.is_none() && (chrome.cancel.is_some() || chrome.dismissible)).then(|| {
         let handle = handle.clone();
         native_button("ng-sheet-cancel", "")
-            .symbol("xmark")
+            .symbol(if chrome.cancel_done {
+                "checkmark"
+            } else {
+                "xmark"
+            })
             .accessible_label(chrome.cancel.clone().unwrap_or_else(|| "Close".into()))
             .bezel_style(ButtonBezel::Toolbar)
             .on_click(move |_, window, cx| handle.request_dismiss(true, window, cx))
     });
-    let primary = chrome.primary.clone().map(|label| {
-        let handle = handle.clone();
-        native_button("ng-sheet-primary", label.to_string())
-            .bezel_style(ButtonBezel::Toolbar)
-            .enabled(chrome.primary_enabled && interactive)
-            .on_click(move |_, window, cx| handle.activate_primary(window, cx))
-    });
+    let back = page.is_some().then(|| back_button(handle));
+    let primary = chrome
+        .primary
+        .clone()
+        .filter(|_| page.is_none())
+        .map(|label| {
+            let handle = handle.clone();
+            native_button("ng-sheet-primary", label.to_string())
+                .bezel_style(ButtonBezel::Toolbar)
+                .enabled(chrome.primary_enabled && interactive)
+                .on_click(move |_, window, cx| handle.activate_primary(window, cx))
+        });
+    let (text, subtitle) = match page {
+        Some(entry) => (Some(entry.page.title), entry.page.subtitle),
+        None => (chrome.title.clone(), chrome.subtitle.clone()),
+    };
     div().flex_none().pt(top).child(
         div()
             .h(px(APP_BAR))
@@ -599,14 +699,13 @@ fn app_bar(
             .items_center()
             .gap(px(4.))
             .children(close)
-            .child(
-                div().flex_1().min_w_0().pl(px(12.)).children(
-                    chrome
-                        .title
-                        .clone()
-                        .map(|text| title(text, 22., FontWeight::NORMAL)),
-                ),
-            )
+            .children(back)
+            .child(div().flex_1().min_w_0().pl(px(12.)).child(titles(
+                text,
+                subtitle,
+                22.,
+                FontWeight::NORMAL,
+            )))
             .children(primary)
             .child(div().w(px(8.))),
     )
@@ -787,15 +886,26 @@ fn wire(host: &NativeHost, key: u64, state: &Rc<RefCell<WindowSheet>>) {
         let Some(shown) = sheet.shown.as_mut().filter(|shown| !shown.closing()) else {
             return;
         };
-        if !shown.handle.hears_dismissal() {
+        let paged = shown.handle.depth() > 0;
+        if !paged && !shown.handle.hears_dismissal() {
             return;
         }
         match (event.channel, event.payload) {
-            (DISMISS, _) => {
+            // Back over a pushed page pops it.
+            (BACK_DONE, _) if paged => {
+                shown.page_back = 0.;
+                let handle = shown.handle.clone();
+                drop(sheet);
+                handle.pop_page(cx);
+            }
+            (DISMISS, _) | (BACK_DONE, _) if shown.handle.hears_dismissal() => {
                 shown.back = 0.;
                 let handle = shown.handle.clone();
                 drop(sheet);
                 handle.request_dismiss(false, window, cx);
+            }
+            (BACK, EventPayload::Number(progress)) if paged => {
+                shown.page_back = (progress as f32).clamp(0., 1.);
             }
             // Back previews only what it would close; a sheet with edits asks instead.
             (BACK, EventPayload::Number(progress)) if shown.handle.closes_freely() => {
@@ -805,7 +915,7 @@ fn wire(host: &NativeHost, key: u64, state: &Rc<RefCell<WindowSheet>>) {
         }
         window.refresh();
     });
-    for channel in [DISMISS, BACK] {
+    for channel in [DISMISS, BACK, BACK_DONE] {
         host.on_event_channel(
             key,
             key ^ u64::from(channel),

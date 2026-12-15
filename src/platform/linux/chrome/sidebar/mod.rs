@@ -188,6 +188,11 @@ pub(crate) struct SidebarState {
     handlers: RefCell<Handlers>,
     menu: Entity<RowMenu>,
     refresh: Refresh,
+    /// No sidebar at all: the content fills the window.
+    hidden: Cell<bool>,
+    /// The content has pushed pages of its own, which Back pops first.
+    content_back: Cell<bool>,
+    on_content_back: RefCell<Option<Rc<dyn Fn(&mut Window, &mut App)>>>,
 }
 
 /// Asks for a repaint from outside a frame, without borrowing the app re-entrantly.
@@ -278,6 +283,9 @@ impl NativeSidebar {
                 cx: cx.to_async(),
                 pending: Rc::default(),
             },
+            hidden: Cell::new(false),
+            content_back: Cell::new(false),
+            on_content_back: RefCell::new(None),
         }));
         if cx.try_global::<Sidebars>().is_none() {
             cx.on_window_closed(|cx, closed| {
@@ -522,6 +530,48 @@ impl NativeSidebar {
         }
     }
 
+    /// In a window showing one pane at a time, pushes the content's page over the sidebar's
+    /// (`true`) or returns to the sidebar's (`false`), as a selection and Back do. In a wide
+    /// window it decides which page shows once the window narrows, as `AdwNavigationSplitView`'s
+    /// `show-content` does.
+    pub fn show_content(&self, shown: bool) {
+        if self.0.pushed.get() {
+            show_page(self, shown);
+        } else {
+            self.0.show_content.set(shown);
+        }
+        self.0.refresh.request();
+    }
+
+    /// Whether the content's page shows over the sidebar's, or would once the window narrows.
+    pub fn is_showing_content(&self) -> bool {
+        self.0.show_content.get()
+    }
+
+    /// Hides the sidebar entirely: no pane, no back button and no Show Sidebar, the content
+    /// filling the window, as a first-run welcome does. `false` brings it back.
+    pub fn set_hidden(&self, hidden: bool) {
+        if self.0.hidden.replace(hidden) != hidden {
+            self.0.refresh.request();
+        }
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        self.0.hidden.get()
+    }
+
+    /// Whether the content has pushed pages of its own. While it has, the header bar's back
+    /// button, Alt+Left and the mouse's back button run [`Self::on_content_back`] instead of
+    /// returning to the sidebar, so a pushed page never shows two back buttons.
+    pub fn set_content_back(&self, can_go_back: bool) {
+        self.0.content_back.set(can_go_back);
+    }
+
+    /// Pops the app's own page, while [`Self::set_content_back`] is on.
+    pub fn on_content_back(&self, handler: impl Fn(&mut Window, &mut App) + 'static) {
+        *self.0.on_content_back.borrow_mut() = Some(Rc::new(handler));
+    }
+
     /// Moves the keyboard from the rows to the content.
     pub fn focus_content(&self) {
         let (window, focus) = (self.0.window, self.0.focus.clone());
@@ -631,6 +681,9 @@ impl NativeSidebar {
         let changed = state.selected.replace(Some(key)) != Some(key);
         if state.pushed.get() {
             show_page(self, true);
+        } else {
+            // A selection in a wide window keeps the content showing once it narrows.
+            state.show_content.set(true);
         }
         window.refresh();
         if !changed {
@@ -897,6 +950,22 @@ pub(crate) fn layout(
         page: page(sidebar, window, palette),
         reduced_motion: palette.reduced_motion,
     }
+}
+
+/// Back from the content's page: pops the app's own page while it has one, else returns to the
+/// sidebar's page.
+pub(crate) fn go_back(sidebar: &NativeSidebar, window: &mut Window, cx: &mut App) {
+    let state = &*sidebar.0;
+    let handler = state
+        .content_back
+        .get()
+        .then(|| state.on_content_back.borrow().clone())
+        .flatten();
+    match handler {
+        Some(handler) => handler(window, cx),
+        None => show_page(sidebar, false),
+    }
+    window.refresh();
 }
 
 /// Pushes the content's page over the sidebar's, or pops back to it.

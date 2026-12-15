@@ -7,12 +7,13 @@
 //!
 //! The New Item sheet opens at launch, so a screenshot shows the sheet, the bar and the tabs;
 //! `NG_TABS_PLAIN=1` leaves it closed. `NG_TABS_SCROLL=1` leaves it closed too and opens Today
-//! scrolled partway down a longer list, its rows under the folded bar.
+//! scrolled partway down a longer list, its rows under the folded bar. `NG_TABS_SHEET_PAGE=1`
+//! opens the sheet with its Repeat page pushed, the back button in the sheet's bar.
 
 use gpui::{
     App, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Window, WindowBounds, WindowOptions,
-    div, px, rgb, size,
+    Render, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, WindowBounds,
+    WindowOptions, div, px, rgb, size,
 };
 use pelage::kit::Design;
 use pelage::sidebar::SidebarMetrics;
@@ -20,8 +21,8 @@ use pelage::tokens::{SystemColor, system_color};
 use pelage::{
     Alert, AlertRole, Detent, Haptic, MenuEntry, NativeNavigation, PageRef, SheetHandle, Tab,
     bar_button, bar_group, bar_menu, form_row, form_section, haptic, native_form, native_page,
-    native_pages, native_root, present_alert, present_sheet, sheet, swipe_action, tab,
-    tab_accessory, tokens, window_options,
+    native_pages, native_root, native_symbol, present_alert, present_sheet, sheet, sheet_page,
+    swipe_action, tab, tab_accessory, tokens, window_options,
 };
 
 const SECTIONS: [(&str, &str, &str); 3] = [
@@ -299,29 +300,40 @@ struct NewItem {
     tab: SharedString,
     name: SharedString,
     days: [bool; 7],
+    repeat: &'static str,
     sheet: SheetHandle,
 }
+
+const REPEATS: [&str; 4] = ["Never", "Every Day", "Every Week", "Every Month"];
 
 impl NewItem {
     fn new(
         app: Entity<TabsApp>,
         tab: SharedString,
         sheet: &SheetHandle,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         sheet.on_primary(cx, |this, _, cx| this.add(cx));
         sheet.on_attempt_dismiss(cx, |this, window, cx| this.confirm_discard(window, cx));
+        if flag("NG_TABS_SHEET_PAGE") {
+            let item = cx.entity().downgrade();
+            let sheet = sheet.clone();
+            window.on_next_frame(move |window, cx| open_repeat(&sheet, item, window, cx));
+        }
         Self {
             app,
             tab,
             name: SharedString::default(),
             days: [false; 7],
+            repeat: REPEATS[0],
             sheet: sheet.clone(),
         }
     }
 
     fn edited(&mut self, cx: &mut Context<Self>) {
-        let edits = !self.name.trim().is_empty() || self.days.contains(&true);
+        let edits =
+            !self.name.trim().is_empty() || self.days.contains(&true) || self.repeat != REPEATS[0];
         self.sheet.set_has_edits(edits, cx);
         self.sheet
             .set_primary_enabled(!self.name.trim().is_empty(), cx);
@@ -404,15 +416,76 @@ impl Render for NewItem {
             .flex()
             .justify_between()
             .children(days);
-        let form = native_form("new-item").section(form_section().row(
-            form_row("name", "Name").entry(self.name.clone(), move |text, _, cx| {
-                typed.update(cx, |sheet, cx| {
-                    sheet.name = text.clone().into();
-                    sheet.edited(cx);
-                });
-            }),
-        ));
+        let item = cx.entity().downgrade();
+        let sheet = self.sheet.clone();
+        let form = native_form("new-item").section(
+            form_section()
+                .row(
+                    form_row("name", "Name").entry(self.name.clone(), move |text, _, cx| {
+                        typed.update(cx, |sheet, cx| {
+                            sheet.name = text.clone().into();
+                            sheet.edited(cx);
+                        });
+                    }),
+                )
+                .row(
+                    form_row("repeat", "Repeat")
+                        .subtitle(self.repeat)
+                        .on_activate(move |_, window, cx| {
+                            open_repeat(&sheet, item.clone(), window, cx)
+                        }),
+                ),
+        );
         div().w_full().flex().flex_col().child(repeat).child(form)
+    }
+}
+
+/// A page pushed inside the sheet: its bar shows Repeat and a back button.
+fn open_repeat(sheet: &SheetHandle, item: WeakEntity<NewItem>, window: &mut Window, cx: &mut App) {
+    sheet.push_page(sheet_page("Repeat"), window, cx, move |sheet, _, _| {
+        RepeatPage {
+            item,
+            sheet: sheet.clone(),
+        }
+    });
+}
+
+struct RepeatPage {
+    item: WeakEntity<NewItem>,
+    sheet: SheetHandle,
+}
+
+impl Render for RepeatPage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let chosen = self
+            .item
+            .upgrade()
+            .map_or(REPEATS[0], |item| item.read(cx).repeat);
+        let rows = REPEATS.iter().map(|&repeat| {
+            let item = self.item.clone();
+            let sheet = self.sheet.clone();
+            let row = form_row(repeat, repeat);
+            let row = if repeat == chosen {
+                row.control(native_symbol(
+                    "chosen",
+                    "checkmark",
+                    15.,
+                    gpui::FontWeight::SEMIBOLD,
+                ))
+            } else {
+                row
+            };
+            row.on_activate(move |_, _, cx| {
+                let _ = item.update(cx, |item, cx| {
+                    item.repeat = repeat;
+                    item.edited(cx);
+                });
+                sheet.pop_page(cx);
+            })
+        });
+        div()
+            .w_full()
+            .child(native_form("repeat").section(form_section().rows(rows)))
     }
 }
 
@@ -445,7 +518,7 @@ fn open_sheet(app: &Entity<TabsApp>, tab: SharedString, window: &mut Window, cx:
             .width(px(420.)),
         window,
         cx,
-        move |sheet, _, cx| NewItem::new(app, tab, sheet, cx),
+        move |sheet, window, cx| NewItem::new(app, tab, sheet, window, cx),
     );
     let handle = window.window_handle();
     cx.spawn(async move |cx| {

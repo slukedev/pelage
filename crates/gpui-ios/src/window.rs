@@ -759,7 +759,21 @@ impl Drop for WindowState {
         self.accessibility.take();
         self.view.ivars().clear();
         self.controller.clear();
+        // A page pushed inside a presented navigation controller is not what was presented:
+        // dismissing from it would close the sheet around it.
+        let pushed = self
+            .controller
+            .navigationController()
+            .is_some_and(|navigation| {
+                navigation
+                    .viewControllers()
+                    .firstObject()
+                    .is_none_or(|root| {
+                        !std::ptr::eq(&*root, &**self.controller as &UIViewController)
+                    })
+            });
         if self.presented_kind
+            && !pushed
             && let Some(presenter) = self.controller.presentingViewController()
         {
             presenter.dismissViewControllerAnimated_completion(true, None);

@@ -188,7 +188,7 @@ impl ComposedElement for NativeRoot {
             .child
             .take()
             .unwrap_or_else(|| div().into_any_element());
-        let sidebar = NativeSidebar::get(window, cx);
+        let sidebar = NativeSidebar::get(window, cx).filter(|sidebar| !sidebar.is_hidden());
         let (frame_width, frame_height) = frame::insets(window);
         let available = window.viewport_size().width - frame_width;
         let layout = sidebar
@@ -276,10 +276,7 @@ impl ComposedElement for NativeRoot {
                         "ng-sidebar-back",
                         shape(Glyph::PanStart, px(16.), p.headerbar_fg),
                         &p,
-                        move |window, _| {
-                            sidebar::show_page(&sidebar, false);
-                            window.refresh();
-                        },
+                        move |window, cx| sidebar::go_back(&sidebar, window, cx),
                     )
                     .into_any_element()
                 };
@@ -361,10 +358,7 @@ impl ComposedElement for NativeRoot {
                     .rounded_br(corner.bottom_right)
                     .on_mouse_down(
                         MouseButton::Navigate(gpui::NavigationDirection::Back),
-                        move |_, window, _| {
-                            sidebar::show_page(&back_sidebar, false);
-                            window.refresh();
-                        },
+                        move |_, window, cx| sidebar::go_back(&back_sidebar, window, cx),
                     )
                     .children(sidebar_page.map(|page| {
                         page.absolute()
@@ -524,7 +518,7 @@ impl ComposedElement for NativeRoot {
             }
         };
         let default_window = window_id;
-        let toggle = NativeSidebar::get(window, cx);
+        let toggle = NativeSidebar::get(window, cx).filter(|sidebar| !sidebar.is_hidden());
         let back = toggle.clone().filter(|_| pushed);
         let content = div()
             .id(self.id.clone())
@@ -559,8 +553,7 @@ impl ComposedElement for NativeRoot {
                 if keystroke.key == "left" && alt_only {
                     if let Some(sidebar) = &back {
                         cx.stop_propagation();
-                        sidebar::show_page(sidebar, false);
-                        window.refresh();
+                        sidebar::go_back(sidebar, window, cx);
                     }
                     return;
                 }

@@ -195,7 +195,7 @@ uploads the captures and logs as `android-smoke`.
 | `native_level` | A rating is a row of Material Symbols stars; other levels a linear meter coloured by its thresholds |
 | `native_text_field` and kin | `OutlinedTextField` on `TextFieldState`, `OutlinedSecureTextField`, a search field with the Search IME action, and an exposed dropdown menu on an editable field for a combo box. The IME action submits and moves to the next hosted field. `text_align`, `font_weight` and `monospaced_digits` (`tnum`) apply to the text and the placeholder |
 | `native_text_view`, `native_tabs`, `native_link` | A multi-line `OutlinedTextField` as tall as its lines, Material's `PrimaryTabRow`, and underlined primary text with a `LinkAnnotation`, so TalkBack reads a link |
-| `native_popup` | An exposed dropdown menu: a read-only field showing the selected row. `pull_down(true)` is a button that opens the menu. Submenus open in place with a back row, as Android's popup menus do. `native_menu_button` is an `IconButton` opening the same `DropdownMenu` |
+| `native_popup` | An exposed dropdown menu: a read-only field showing the selected row. `pull_down(true)` is a button that opens the menu. Submenus open in place with a back row, as Android's popup menus do. `native_menu_button` is an `IconButton` opening the same `DropdownMenu`, submenus included |
 | `native_color_well` | A swatch that opens a sheet of Material's palette |
 | `native_date_picker` | Field-like buttons opening Material's date and time picker dialogs; `Graphical` shows the calendar inline |
 | `native_path_control` | A text button showing the leaf, its menu the ancestors |
@@ -311,6 +311,12 @@ GPUI scrolling moves, and takes the scrolled colour once content passes under it
 their content below it (`SidebarMetrics::top`) and must not repeat the title as a heading.
 A row's `on_menu` opens a Material menu on long press.
 
+`show_content` pushes or pops the page from code under 600 dp, and from 600 dp decides which
+shows once the window narrows. `set_hidden(true)` leaves the page alone in the window with no
+list, top app bar or back of the list's. While `set_content_back(true)` is on, the back arrow and
+the back gesture call `on_content_back` instead of returning to the list, so the app pops its own
+pushed page first; that back has no predictive preview, since GPUI draws the page under it.
+
 ### Tabs and pages
 
 `NativeNavigation` is the same API as on iOS: `set_tabs`, the selected tab, a stack of page
@@ -362,6 +368,12 @@ a 64 dp top app bar under the status bar with a close icon, the title in Title L
 primary action as a text button. While the content has edits (`SheetHandle::set_has_edits`),
 a tap on the scrim, Back and a drag past the lowest detent ask it (`on_attempt_dismiss`)
 instead of closing: the drag springs back, and the back gesture shows no preview.
+
+`SheetHandle::push_page` pushes a page inside the sheet with Material's shared axis X: the
+header shows a back arrow and the page's title (and subtitle) leading, and the primary action
+stays with the root page. The back arrow pops it, and so does the predictive back gesture, which
+slides the page aside with the swipe before committing; a cancelled swipe settles back. Back on
+the root page closes the sheet as before.
 
 ### Menus and keyboard shortcuts
 

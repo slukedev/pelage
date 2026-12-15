@@ -66,7 +66,8 @@ pub use rule::{NativeRule, native_rule};
 pub use scroll::{NativeScroll, native_scroll};
 pub use scroller::{NativeScrollBars, native_scroll_bars};
 pub use sheet::{
-    Detent, Sheet, SheetError, SheetHandle, SheetStyle, dialog, dismiss_sheet, present_sheet, sheet,
+    Detent, Sheet, SheetError, SheetHandle, SheetMetrics, SheetPage, SheetStyle, dialog,
+    dismiss_sheet, present_sheet, sheet, sheet_page,
 };
 pub use slider::{NativeSlider, native_slider};
 pub use small::{

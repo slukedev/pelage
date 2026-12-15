@@ -22,6 +22,10 @@ class NavigationUi {
     /** The page is in front, or on its way there, on a phone-sized window. */
     var pushed by mutableStateOf(false)
         internal set
+
+    /** The app hid the list: the page fills the window with no top app bar of the list's. */
+    var hidden by mutableStateOf(false)
+        internal set
 }
 
 /**

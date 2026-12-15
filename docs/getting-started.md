@@ -397,6 +397,37 @@ Rows the app marks `.draggable(true)` drag onto rows marked `.accepts_drops(true
 `on_drop_row` (set `draggable_rows` in `SidebarOptions`); a `reorderable` sidebar's rows move
 within their parent and arrive at `on_reorder`. Both work on macOS and Linux.
 
+Where the sidebar collapses into pushed pages (a narrow Linux window, iPhone, Android under
+600 dp), `show_content(true)` pushes the content page from code and `show_content(false)` pops
+back to the list; on a wide window it decides which page shows once the window narrows, and a
+row the person picks shows its page then too. `set_hidden(true)` takes the sidebar away
+entirely (no list, toggle or back button) for a full-window first run. When the app pushes pages
+of its own inside the content, call `set_content_back(true)` while it has any and pop one in
+`on_content_back`: the root's back button and the back gesture then pop the app's page first, so
+a pushed page never shows two Back buttons. macOS and Windows keep the sidebar beside the
+content, so there `show_content` and the content back are no-ops.
+
+### Sheets
+
+`present_sheet` shows a view as the platform's sheet. `SheetHandle` changes it after it opens:
+`set_title`, `set_subtitle`, `set_primary` (the label), `set_primary_enabled`, and `set_cancel`,
+whose `done` flag makes the cancel button a Done that closes without asking (no edits, nothing to
+lose). On macOS, where a sheet's title leads, a sheet with no primary action centers it; Linux,
+iOS and Android's bottom sheet center theirs already, and Windows' `ContentDialog` and Android's
+full-screen dialog keep theirs leading, as those platforms do. `metrics().content_width` is the
+width the content gets inside the sheet's margins, so a layout never copies a platform's formula.
+
+`push_page` pushes a page inside the sheet, with its title and a back button in the sheet's bar:
+
+```rust
+sheet.push_page(sheet_page("Repeat"), window, cx, |sheet, _, _| RepeatPage::new(sheet));
+```
+
+The back button, the platform's back key (Alt+Left, Command-[, Android's back gesture, iOS's
+edge swipe) and `pop_page` pop it; Escape still closes the sheet, and Cancel and the primary
+action belong to the root page. iOS pushes a `UINavigationController` page; elsewhere the sheet
+keeps its own stack with the platform's push motion, which follows Reduce Motion.
+
 ### Menus and shortcuts
 
 `install_menus` adds the standard menus. `extend_menu` adds commands to them and `add_menu`

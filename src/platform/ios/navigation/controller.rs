@@ -72,6 +72,11 @@ pub(crate) struct Shared {
     root_title: RefCell<Option<SharedString>>,
     content_top: Cell<Option<f32>>,
     modal: Cell<bool>,
+    /// The app's own pages are pushed in the content: Back goes to the app first.
+    content_back: Cell<bool>,
+    on_content_back: RefCell<Option<Rc<dyn Fn(&mut Window, &mut App)>>>,
+    /// The list is gone: the content fills the window with no bar and no way back.
+    hidden: Cell<bool>,
 }
 
 struct Views {
@@ -119,6 +124,9 @@ impl Navigation {
             root_title: RefCell::new(None),
             content_top: Cell::new(None),
             modal: Cell::new(false),
+            content_back: Cell::new(false),
+            on_content_back: RefCell::new(None),
+            hidden: Cell::new(false),
         });
         let views = build(&shared, window, gpui);
         let _ = shared.views.set(views);
@@ -220,10 +228,57 @@ impl Navigation {
 
     /// A person asked to go back from the keyboard.
     pub fn back(&self) {
+        if self.0.content_goes_back() {
+            return;
+        }
         let op = self.0.navigator.borrow_mut().back();
         if let Some(op) = op {
             self.0.begin(op);
         }
+    }
+
+    /// Pushes the content's page over the list, or pops back to it, as a selection does.
+    pub fn show_content(&self, shown: bool) {
+        if self.0.hidden.get() {
+            return;
+        }
+        self.0.show(shown);
+    }
+
+    pub fn is_showing_content(&self) -> bool {
+        self.0.navigator.borrow().is_pushed()
+    }
+
+    /// Hides the list and the bar, the content's page filling the window with no way back, as a
+    /// first-run welcome does; `false` brings the list's navigation back.
+    pub fn set_hidden(&self, hidden: bool) {
+        if self.0.hidden.replace(hidden) == hidden {
+            return;
+        }
+        let views = self.views();
+        views.nav.setNavigationBarHidden_animated(hidden, false);
+        views.detail.navigationItem().setHidesBackButton(hidden);
+        if hidden {
+            // Straight to the page, without a push: the list never shows.
+            self.0.navigator.borrow_mut().restore(true);
+            let stack: [&UIViewController; 2] = [views.list.as_ref(), &views.detail];
+            views
+                .nav
+                .setViewControllers_animated(&NSArray::from_slice(&stack), false);
+        }
+        self.0.ask_frame();
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        self.0.hidden.get()
+    }
+
+    pub fn set_content_back(&self, can_go_back: bool) {
+        self.0.content_back.set(can_go_back);
+    }
+
+    pub fn on_content_back(&self, handler: Rc<dyn Fn(&mut Window, &mut App)>) {
+        *self.0.on_content_back.borrow_mut() = Some(handler);
     }
 
     pub fn set_root_title(&self, title: Option<SharedString>) {
@@ -350,6 +405,22 @@ impl Shared {
             .get(&key)
             .copied()
             .unwrap_or(group && self.expand_groups.get())
+    }
+
+    /// Back while the app's own pages are pushed: the app pops one a turn later instead of
+    /// UIKit popping to the list. `false` when Back is the list's.
+    fn content_goes_back(&self) -> bool {
+        if !self.content_back.get() {
+            return false;
+        }
+        let Some(handler) = self.on_content_back.borrow().clone() else {
+            return false;
+        };
+        defer(&self.cx, move |window, cx| {
+            handler(window, cx);
+            window.refresh();
+        });
+        true
     }
 
     fn retitle(&self, key: u64) {
@@ -686,6 +757,9 @@ fn build(shared: &Rc<Shared>, window: &Window, gpui: Retained<UIView>) -> Views 
         RcBlock::new(move |_: NonNull<UIAction>| {
             guard(|| {
                 if let Some(shared) = weak.upgrade() {
+                    if shared.content_goes_back() {
+                        return;
+                    }
                     shared.end_editing();
                     let _ = shared.views().nav.popViewControllerAnimated(true);
                 }
@@ -941,9 +1015,14 @@ define_class!(
         #[unsafe(method(gestureRecognizerShouldBegin:))]
         fn should_begin(&self, _gesture: &UIGestureRecognizer) -> bool {
             guard(|| {
-                self.ivars()
-                    .upgrade()
-                    .is_some_and(|shared| shared.navigator.borrow().is_pushed())
+                let Some(shared) = self.ivars().upgrade() else {
+                    return false;
+                };
+                if shared.hidden.get() || !shared.navigator.borrow().is_pushed() {
+                    return false;
+                }
+                // The edge swipe pops the app's own page first, as its back button does.
+                !shared.content_goes_back()
             })
         }
     }

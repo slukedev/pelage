@@ -4,6 +4,7 @@ package dev.sluke.pelage.navigation
 
 import android.view.HapticFeedbackConstants
 import androidx.activity.BackEventCompat
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
@@ -76,6 +77,7 @@ internal object NavChannel {
     const val COLLAPSE = 2
     const val MENU_ASK = 3
     const val MENU_PICK = 4
+    const val CONTENT_BACK = 6
 }
 
 /** Material's list-detail breakpoint: from here the list sits beside the page. */
@@ -101,10 +103,28 @@ internal fun NavigationPane(host: ControlHost, frame: NavigationFrame) {
         }
         return
     }
+    val hidden = node.int(Prop.STYLE, 0) == 1
+    val ui = host.navigationUi
+    if (hidden) {
+        // A first-run welcome: the page fills the window with no list, bar or back of the list's.
+        SideEffect {
+            ui.hidden = true
+            ui.pushed = false
+            frame.placePage(0)
+            frame.slidePage(0f)
+        }
+        return
+    }
+    // While the app has pages of its own pushed, Back pops those first, on any width.
+    BackHandler(enabled = node.bool(Prop.ON, false)) {
+        host.sendText(node, "", NavChannel.CONTENT_BACK)
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= WIDE
-        val ui = host.navigationUi
-        SideEffect { ui.wide = wide }
+        SideEffect {
+            ui.wide = wide
+            ui.hidden = false
+        }
         @Suppress("UNCHECKED_CAST")
         val items = node.props[Prop.ITEMS] as? List<String> ?: emptyList()
         val rows = remember(items) { parseRows(items) }
@@ -145,7 +165,7 @@ private fun Compact(
     val ui = host.navigationUi
     // A pop the person made shows at once; the app's answer catches up a frame later.
     var poppedFor by remember { mutableStateOf<String?>(null) }
-    val pushed = selected.isNotEmpty() && poppedFor != selected
+    val pushed = node.bool(Prop.SHOWN, selected.isNotEmpty()) && poppedFor != selected
     val progress = remember { Animatable(if (pushed) 1f else 0f) }
     val preview = remember { Animatable(0f) }
     var edge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
@@ -158,7 +178,7 @@ private fun Compact(
     }
     LaunchedEffect(selected) { if (selected != poppedFor) poppedFor = null }
     LaunchedEffect(pushed) { progress.animateTo(if (pushed) 1f else 0f, spatial) }
-    PredictiveBackHandler(enabled = pushed) { events ->
+    PredictiveBackHandler(enabled = pushed && !node.bool(Prop.ON, false)) { events ->
         try {
             events.collect { event ->
                 edge = event.swipeEdge

@@ -258,4 +258,37 @@ impl NativeSidebar {
     }
 
     pub fn focus_content(&self) {}
+
+    /// Pushes the content's page over the list (`true`) or pops back to the list (`false`), as
+    /// a selection and Back do, without changing the selection.
+    pub fn show_content(&self, shown: bool) {
+        self.0.navigation.show_content(shown);
+    }
+
+    /// Whether the content's page is pushed over the list.
+    pub fn is_showing_content(&self) -> bool {
+        self.0.navigation.is_showing_content()
+    }
+
+    /// Hides the list and its bar entirely: the content fills the window with no back button
+    /// and no edge swipe, as a first-run welcome does. `false` brings them back.
+    pub fn set_hidden(&self, hidden: bool) {
+        self.0.navigation.set_hidden(hidden);
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        self.0.navigation.is_hidden()
+    }
+
+    /// Whether the content has pushed pages of its own. While it has, the bar's back button,
+    /// the edge swipe and the keyboard's Back run [`Self::on_content_back`] instead of returning
+    /// to the list, so a pushed page never shows two back buttons.
+    pub fn set_content_back(&self, can_go_back: bool) {
+        self.0.navigation.set_content_back(can_go_back);
+    }
+
+    /// Pops the app's own page; runs a turn after Back while [`Self::set_content_back`] is on.
+    pub fn on_content_back(&self, handler: impl Fn(&mut Window, &mut App) + 'static) {
+        self.0.navigation.on_content_back(Rc::new(handler));
+    }
 }

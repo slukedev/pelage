@@ -82,6 +82,14 @@ impl Demo {
         }));
         sidebar.update(&items());
         sidebar.set_selected(Some("inbox"));
+        // On a narrow window the list shows first; this shows the content page over it.
+        if env::var("NG_SHOW_CONTENT").is_ok() {
+            sidebar.show_content(true);
+        }
+        // A full-window first run: no list, no toggle, no back.
+        if env::var("NG_HIDE_SIDEBAR").is_ok() {
+            sidebar.set_hidden(true);
+        }
         self.selected = Some("inbox".into());
         self.sidebar = Some(sidebar);
     }

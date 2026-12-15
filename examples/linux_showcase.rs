@@ -1,7 +1,9 @@
 //! Every Linux control in one window, with a sidebar and a 1000-row list.
 //!
 //! `SHOWCASE_PAGE=list` opens the list; `SHOWCASE_FRAMES=1` logs how long each frame takes to
-//! build, lay out and paint, to stderr.
+//! build, lay out and paint, to stderr. `SHOWCASE_WIDTH=400 SHOWCASE_SHOW_CONTENT=1` opens a
+//! collapsed window on the content page, shown from code; `SHOWCASE_WELCOME=1` hides the sidebar
+//! for a full-window first run.
 
 use std::time::Instant;
 
@@ -90,12 +92,7 @@ impl Showcase {
                     .child(
                         native_menu_button("b-more", "ellipsis.circle")
                             .accessible_label("More")
-                            .entries([
-                                MenuEntry::item("Rename").symbol("pencil"),
-                                MenuEntry::item("Duplicate"),
-                                MenuEntry::Separator,
-                                MenuEntry::item("Delete").symbol("trash"),
-                            ])
+                            .entries(more_entries())
                             .on_select(|index, _, _| eprintln!("menu button picked {index}")),
                     ),
             )
@@ -376,7 +373,28 @@ impl Render for Showcase {
             })
             .header_start(native_button("hb-new", "New").symbol("plus"))
             .header_end(native_button("hb-share", "Share").symbol("square.and.arrow.up"))
+            .header_end(
+                native_menu_button("hb-more", "ellipsis")
+                    .accessible_label("Main Menu")
+                    .entries(more_entries())
+                    .on_select(|index, _, _| eprintln!("header menu picked {index}")),
+            )
     }
+}
+
+/// A menu with a submenu: picks are depth-first indices, the submenu's rows counted.
+fn more_entries() -> [MenuEntry; 5] {
+    [
+        MenuEntry::item("Rename").symbol("pencil"),
+        MenuEntry::item("Sort By").submenu([
+            MenuEntry::item("Name").checked(true),
+            MenuEntry::item("Date Modified"),
+            MenuEntry::item("Size"),
+        ]),
+        MenuEntry::item("Duplicate"),
+        MenuEntry::Separator,
+        MenuEntry::item("Delete").symbol("trash"),
+    ]
 }
 
 fn main() {
@@ -447,6 +465,12 @@ fn main() {
             sidebar.on_drop_row(|dropped, _, _| eprintln!("drop row {dropped:?}"));
             sidebar.on_drop_paths(|dropped, _, _| eprintln!("drop paths {dropped:?}"));
             sidebar.set_selected(Some(page.as_ref()));
+            if std::env::var_os("SHOWCASE_SHOW_CONTENT").is_some() {
+                sidebar.show_content(true);
+            }
+            if std::env::var_os("SHOWCASE_WELCOME").is_some() {
+                sidebar.set_hidden(true);
+            }
             let view = cx.new(|_| Showcase {
                 page: page.clone(),
                 switch: true,

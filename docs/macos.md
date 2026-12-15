@@ -8,8 +8,8 @@ AppKit's own. macOS 26 or later on Apple silicon.
 | Shared API | macOS |
 |---|---|
 | `native_scroll` | GPUI scrolls the content under the system's scroll bars, an `NSScrollView`'s own scrollers. `on_refresh` and `refreshing` are ignored: the Mac has no pull to refresh, so give the action a Refresh command in the menu bar or the toolbar, as Mail does |
-| `present_sheet` | A GPUI window attached to the main window with `beginSheet:`, sized to its content up to 85% of the screen's height: the title in bold on the content's margin, the content, and Cancel and the primary action (the default button) along the bottom. Escape and ⌘. answer Cancel, Return the primary action |
-| `NativeSidebar` | `NSSplitView` with an `NSOutlineView` source list. `on_menu` is the row's right-click menu; `set_inspector` opens a trailing inspector (`NSSplitViewItem` inspector). `on_search` is ignored: put the field in the toolbar with `ToolbarItem::search`, where Mail, Notes and Finder keep theirs |
+| `present_sheet` | A GPUI window attached to the main window with `beginSheet:`, sized to its content up to 85% of the screen's height: the title in bold on the content's margin, the content, and Cancel and the primary action (the default button) along the bottom. Escape and ⌘. answer Cancel, Return the primary action. A subtitle sits under the title in secondary text; with no primary action the title is centered. `push_page` slides a page over the root, as System Settings pushes its panes, with a back button beside the page's title; ⌘[ pops it |
+| `NativeSidebar` | `NSSplitView` with an `NSOutlineView` source list. `on_menu` is the row's right-click menu; `set_inspector` opens a trailing inspector (`NSSplitViewItem` inspector). `on_search` is ignored: put the field in the toolbar with `ToolbarItem::search`, where Mail, Notes and Finder keep theirs. `set_hidden` collapses the sidebar and hides the toolbar's sidebar button for a full-window first run; `show_content` and the content back do nothing, since the sidebar sits beside the content |
 
 ## macOS-only components
 

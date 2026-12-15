@@ -37,6 +37,11 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 - `native_menu_button(id, symbol)`: a button showing only a symbol that opens a menu, as each platform draws one (`NSPopUpButton` pulling down with an image, `UIButton` showing its menu, `GtkMenuButton`, `DropDownButton`, Material's `IconButton` and `DropdownMenu`). A pull-down `native_popup` whose entry 0 is a symbol without a title draws the same face.
 - `NativeButton::leading_symbol`: a symbol before a title that stays drawn, as `AdwButtonContent` on Linux, an icon and label on Windows, `ImageLeading` on macOS, the configuration's leading image on iOS and a leading icon on Android.
 - `NativeTextField::text_align`, `font_weight`, `font_design` and `monospaced_digits`, for an amount typed large and centered. `FontDesign::Rounded` is SF Pro Rounded on macOS and iOS; the other platforms have no rounded system face and keep theirs. Windows aligns only a plain field's text, and Segoe UI's digits are already of one width.
+- Navigation inside sheets: `SheetHandle::push_page` with `sheet_page(title).subtitle(..)`, `pop_page`, `pop_to_root` and `depth`. A pushed page shows its title and a back button in the sheet's bar: a `UINavigationController` push on iOS, and elsewhere the sheet's own stack with the platform's motion (`AdwNavigationView`'s slide in an `AdwDialog`, a Frame's slide in a `ContentDialog`, Material's shared axis with predictive back in the bottom sheet, a slide on macOS), a crossfade under Reduce Motion. Alt+Left, Command-[, Android's back gesture and iOS's edge swipe pop it.
+- Sheets after they open: `Sheet::subtitle` and `SheetHandle::set_subtitle`, `set_primary` for the primary button's label, and `Sheet::done` and `set_cancel(label, done, ..)` for a cancel button that reads Done and closes without asking. `SheetHandle::metrics()` (`SheetMetrics`) is the content's width and the room it has inside the sheet. A macOS sheet without a primary action centers its title.
+- `NativeSidebar::show_content`, `is_showing_content`, `set_hidden`, `is_hidden`, `set_content_back` and `on_content_back`: show the content page from code where the sidebar collapses (Linux, iPhone, Android), keep it in front when a window narrows after a row is picked, hide the sidebar for a full-window first run, and let the root's back button pop the app's own pages first.
+- `native_menu_button` takes submenus on every platform (an `NSMenu` submenu, a child `UIMenu`, a `GtkPopoverMenu` page, a `MenuFlyoutSubItem`, a submenu in place on Android); `on_select` reports depth-first indices as `NativeContextMenu` does.
+- CI screenshots a page pushed in the `tabs` sheet (`NG_TABS_SHEET_PAGE=1`) on macOS, iOS, Windows and Linux and in Android's sheet smoke (`NG_SMOKE_SHEET=page`), and on Linux a header bar menu button's submenu and a collapsed sidebar shown on its content page (`linux_showcase` with `SHOWCASE_SHOW_CONTENT`). `scripts/linux/shot.sh` takes `SHOT_CLICKS`.
 
 ### Changed
 
@@ -44,6 +49,8 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 - Linux: `native_root`'s `.title` is always the content's title, with `.subtitle` under it as `AdwWindowTitle` draws them; with a sidebar it no longer moves to the sidebar's bar, which takes `.sidebar_title`. The overlay sidebar below 400 px is gone, replaced by the collapsed navigation above.
 
 - macOS: the AppKit window sheet is `present_appkit_sheet`, so `present_sheet` is the cross-platform one.
+- Linux: pop-ups and menu buttons in a header bar draw flat, as Adwaita draws its header bar buttons; in content they stay raised.
+- An iOS sheet always sits in a `UINavigationController`, its bar hidden when the sheet has no title or buttons.
 - `rust-toolchain.toml` pins Rust 1.97, and every crate declares `rust-version = "1.97"`.
 - Linux desktop entries the library writes leave a plain executable path unquoted in `Exec`, since `xdg-open`'s own launcher does not unquote.
 
