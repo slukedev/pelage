@@ -83,6 +83,7 @@ impl Focus {
                     easing: Easing::Curve(ease_out_quad(), adw_motion::FOCUS.duration),
                     started,
                     reduced: palette.reduced_motion,
+                    when_reduced: crate::core::motion::WhenReduced::Jump,
                 };
                 animate(window, &animation)
             }

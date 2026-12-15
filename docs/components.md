@@ -102,8 +102,16 @@ More pieces:
 
 - `Animated` moves a number toward each new target with the platform's motion. Keep one in
   `window.use_keyed_state` and call `set` every render. It asks for frames only while it moves,
-  and under Reduce Motion it arrives at once.
+  at the display's rate, and never while idle. Under Reduce Motion it arrives at once and
+  `crossfade` fades the change in over `CROSSFADE` (150 ms): draw the old value at
+  `1 - amount` under the new one at `amount`.
 - `Design::animation(easing)` starts an `Animation` for `animate` that respects Reduce Motion.
+  Reduce Motion follows the system live: an animation made with `Animation::new` crossfades
+  while the system asks for it, even one made before the setting changed. `animate_frame`
+  gives the progress and the crossfade; multiply what the change shows by `crossfade`.
+  `jump_when_reduced` lands without a fade, for motion that only moves what is already shown.
+- `Theme::clock` and `Theme::first_weekday` are the user's 12 or 24 hour clock and the first
+  day of their week, followed live on every platform. Lay out times and calendars with them.
 - `accessible_name(own)` returns your label, or the row's title when the component sits in a
   `form_row` and has no label of its own. Pass the result to `aria_label`.
 - `DesignStyled` adds `text_role` and `container` to any GPUI element.

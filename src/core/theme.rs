@@ -2,13 +2,15 @@ use std::sync::LazyLock;
 
 use gpui::{App, Global, Hsla, Pixels, Rgba, SharedString, Subscription, px};
 
+use crate::core::locale::{ClockFormat, Weekday};
+
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Appearance {
     Light,
     Dark,
 }
 
-/// The system's look and accessibility settings, kept current by the platform's feed.
+/// The system's look, accessibility and clock settings, kept current by the platform's feed.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Theme {
     pub appearance: Appearance,
@@ -18,6 +20,12 @@ pub struct Theme {
     pub reduced_transparency: bool,
     pub font_family: SharedString,
     pub font_size: Pixels,
+    /// The user's 12 or 24 hour clock: their own setting where the platform has one, else
+    /// their locale's.
+    pub clock: ClockFormat,
+    /// The day the user's weeks start on: their own setting where the platform has one, else
+    /// their locale's.
+    pub first_weekday: Weekday,
 }
 
 impl Global for Theme {}
@@ -38,6 +46,8 @@ impl Default for Theme {
             reduced_transparency: false,
             font_family: "system-ui".into(),
             font_size: px(13.),
+            clock: ClockFormat::default(),
+            first_weekday: Weekday::default(),
         }
     }
 }
@@ -66,6 +76,9 @@ pub fn feed(cx: &mut App, update: impl FnOnce(&mut Theme)) -> bool {
     let Some((next, changed)) = settle(cx.try_global::<Theme>(), update) else {
         return false;
     };
+    crate::core::motion::set_system_reduces_motion(next.reduced_motion);
+    // GPUI's own `with_animation` and spinners read this.
+    cx.set_reduce_motion(next.reduced_motion);
     cx.set_global(next);
     if changed {
         cx.refresh_windows();

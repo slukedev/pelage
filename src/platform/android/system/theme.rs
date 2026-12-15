@@ -1,10 +1,12 @@
 //! The system theme record Kotlin's `ThemeWriter` sends through `nativeTheme`: light or dark,
 //! the Material colour scheme Compose draws hosted controls with (dynamic colour from the
 //! wallpaper), contrast, the animator duration scale, the font scale and the accessibility
-//! timeouts. Pure, so its tests run on any host.
+//! timeouts, the 12 or 24 hour clock and the first day of the week. Pure, so its tests run on any
+//! host.
 //!
 //! Layout, little-endian 32-bit words: `u32` magic `"NGT1"`, `u32` version, `u32` flags
-//! ([`Flag`]), `f32` contrast (-1 to 1), `f32` animator duration scale, `f32` font scale, `f32`
+//! ([`Flag`]; bits 8 to 10 hold the first weekday, Sunday as 1 to Saturday as 7, 0 when
+//! unknown), `f32` contrast (-1 to 1), `f32` animator duration scale, `f32` font scale, `f32`
 //! body text size in dp (16 sp after the font scale), `u32` interactive timeout in ms, `u32`
 //! content timeout in ms (0 when the user set none), `u32` text key (a hash of what else changes
 //! measured text: the locales, the 12 or 24 hour clock and the font weight adjustment), `u32`
@@ -13,8 +15,10 @@
 
 use std::time::Duration;
 
+use crate::core::locale::{ClockFormat, Weekday};
+
 pub(crate) const THEME_MAGIC: u32 = u32::from_le_bytes(*b"NGT1");
-pub(crate) const THEME_VERSION: u32 = 2;
+pub(crate) const THEME_VERSION: u32 = 3;
 const HEADER_WORDS: usize = 11;
 
 /// Flag bits in the record's third word.
@@ -27,6 +31,9 @@ impl Flag {
     pub(crate) const NO_ANIMATIONS: u32 = 4;
     /// The colours come from the wallpaper rather than the baseline scheme.
     pub(crate) const DYNAMIC: u32 = 8;
+    /// `DateFormat.is24HourFormat`.
+    pub(crate) const CLOCK_24_HOUR: u32 = 16;
+    pub(crate) const FIRST_WEEKDAY_SHIFT: u32 = 8;
 }
 
 macro_rules! material_roles {
@@ -120,6 +127,8 @@ pub(crate) struct SystemTheme {
     pub content_timeout: Duration,
     /// Changes whenever text measures differently for a reason besides density and font scale.
     pub text_key: u32,
+    pub clock: ClockFormat,
+    pub first_weekday: Weekday,
     /// ARGB by [`MaterialRole`].
     pub colors: [u32; ROLE_COUNT],
 }
@@ -139,6 +148,8 @@ impl SystemTheme {
             interactive_timeout: Duration::ZERO,
             content_timeout: Duration::ZERO,
             text_key: 0,
+            clock: ClockFormat::TwentyFourHour,
+            first_weekday: Weekday::Monday,
             colors: if dark { BASELINE_DARK } else { BASELINE_LIGHT },
         }
     }
@@ -206,6 +217,15 @@ impl SystemTheme {
             interactive_timeout: timeout(word(7)),
             content_timeout: timeout(word(8)),
             text_key: word(9),
+            clock: if flags & Flag::CLOCK_24_HOUR != 0 {
+                ClockFormat::TwentyFourHour
+            } else {
+                ClockFormat::TwelveHour
+            },
+            first_weekday: Weekday::from_sunday_one(u64::from(
+                (flags >> Flag::FIRST_WEEKDAY_SHIFT) & 7,
+            ))
+            .unwrap_or_default(),
             colors,
         })
     }
@@ -220,7 +240,9 @@ impl SystemTheme {
         put(flag(self.dark, Flag::DARK)
             | flag(self.high_contrast, Flag::HIGH_CONTRAST)
             | flag(self.no_animations, Flag::NO_ANIMATIONS)
-            | flag(self.dynamic, Flag::DYNAMIC));
+            | flag(self.dynamic, Flag::DYNAMIC)
+            | flag(self.clock.is_24_hour(), Flag::CLOCK_24_HOUR)
+            | (u32::from(self.first_weekday.days_from_sunday()) + 1) << Flag::FIRST_WEEKDAY_SHIFT);
         put(self.contrast.to_bits());
         put(self.duration_scale.to_bits());
         put(self.font_scale.to_bits());
@@ -295,6 +317,8 @@ mod tests {
             interactive_timeout: Duration::from_secs(30),
             content_timeout: Duration::from_secs(10),
             text_key: 0x5eed_1234,
+            clock: ClockFormat::TwelveHour,
+            first_weekday: Weekday::Sunday,
             colors: std::array::from_fn(|i| 0xff00_0000 | i as u32),
         }
     }
@@ -324,6 +348,15 @@ mod tests {
         bytes[count_at..count_at + 4].copy_from_slice(&(ROLE_COUNT as u32 + 2).to_le_bytes());
         bytes.extend_from_slice(&[0xff; 8]);
         assert_eq!(SystemTheme::decode(&bytes), Ok(sample()));
+    }
+
+    #[test]
+    fn an_unknown_first_weekday_starts_on_monday() {
+        let mut bytes = sample().encode();
+        bytes[2 * 4 + 1] = 0;
+        let decoded = SystemTheme::decode(&bytes).unwrap();
+        assert_eq!(decoded.first_weekday, Weekday::Monday);
+        assert_eq!(decoded.clock, ClockFormat::TwelveHour);
     }
 
     #[test]

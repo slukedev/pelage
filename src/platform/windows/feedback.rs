@@ -26,7 +26,7 @@ use crate::controls::toast::ToastView;
 use crate::controls::{native_popup, native_secure_field, native_switch, native_text_field};
 use crate::core::a11y::labelled;
 use crate::core::element::ComposedElement;
-use crate::core::motion::{Animation, Easing, Motion, animate};
+use crate::core::motion::{Animation, Easing, Motion, animate, animate_frame};
 use crate::core::theme::Theme;
 use crate::core::value::{NativeHandler, NativeValue, ValueKind};
 use crate::platform::interim;
@@ -275,16 +275,19 @@ const TOAST_RISE: f32 = 24.;
 pub(crate) fn toast(view: ToastView, window: &mut Window, cx: &mut App) -> AnyElement {
     let motion = Motion::native();
     let (opacity, lift) = match view.leaving {
+        // Under Reduce Motion it stays in place and crossfades.
         Some(since) => {
             let mut exit = Animation::new(motion.exit, view.reduced_motion);
             exit.started = since;
-            (1. - animate(window, &exit), 0.)
+            let frame = animate_frame(window, &exit);
+            (1. - frame.progress * frame.crossfade, 0.)
         }
         None => {
             let mut enter = Animation::new(motion.standard, view.reduced_motion);
             enter.started = view.entered;
-            let progress = animate(window, &enter).clamp(0., 1.);
-            (progress, 1. - progress)
+            let frame = animate_frame(window, &enter);
+            let progress = frame.progress.clamp(0., 1.);
+            (progress * frame.crossfade, 1. - progress)
         }
     };
     let (on_action, on_close, on_hover) = (view.on_action, view.on_close, view.on_hover);
@@ -977,7 +980,7 @@ fn expander(
             } else {
                 Motion::native().quick
             };
-            let mut animation = Animation::new(easing, reduced);
+            let mut animation = Animation::new(easing, reduced).jump_when_reduced();
             animation.started = started;
             animate(window, &animation)
         }

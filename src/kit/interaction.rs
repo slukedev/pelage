@@ -138,6 +138,7 @@ impl Control {
                     easing,
                     started,
                     reduced: design.reduced_motion,
+                    when_reduced: crate::core::motion::WhenReduced::Jump,
                 };
                 extra * (1. - animate(window, &animation))
             }

@@ -377,6 +377,36 @@ fn minimal_manifest_generates_without_optional_files() {
 }
 
 #[test]
+fn symbols_install_into_hicolors_symbolic_apps() {
+    let dir = temp("symbols");
+    std::fs::write(
+        dir.join("NativeApp.toml"),
+        "[app]\nname = \"Notes\"\nid = \"com.example.notes\"\nversion = \"1.0.0\"\n\n[icon]\nsource = \"icon.png\"\nsymbols = [\"glyphs/school-symbolic.svg\"]\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("icon.png"), icon(0).to_png()).unwrap();
+    std::fs::create_dir_all(dir.join("glyphs")).unwrap();
+    std::fs::write(dir.join("glyphs/school-symbolic.svg"), SVG).unwrap();
+    let manifest = Manifest::load(&dir.join("NativeApp.toml"), &Defaults::default()).unwrap();
+    let files =
+        pelage_app::generate(&manifest, &dir, &dir.join("out"), &[Platform::Linux]).unwrap();
+    let installed = "linux/icons/hicolor/symbolic/apps/school-symbolic.svg";
+    assert!(files.contains(&PathBuf::from(installed)), "{files:?}");
+    assert_eq!(
+        std::fs::read(dir.join("out").join(installed)).unwrap(),
+        SVG.as_bytes()
+    );
+
+    std::fs::write(
+        dir.join("glyphs/school-symbolic.svg"),
+        "<svg><script/></svg>",
+    )
+    .unwrap();
+    let error = pelage_app::check(&manifest, &dir).unwrap_err().to_string();
+    assert!(error.starts_with("[icon] symbols"), "{error}");
+}
+
+#[test]
 fn icon_outside_the_manifest_directory_is_refused() {
     let dir = temp("escape");
     let app = dir.join("app");

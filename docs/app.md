@@ -51,6 +51,7 @@ tinted = "icon-tinted.png"          # iOS tinted appearance, Android themed icon
 background = "#F4F1EA"              # Android adaptive background, MSIX tile, iOS flattening.
 android_inset = 21                  # dp of margin on each side of the 108 dp adaptive canvas.
 linux_svg = "icon.svg"              # Scalable icon for Linux, copied as is after checks.
+symbols = ["icons/school-symbolic.svg"]  # The app's own symbolic icons, installed into hicolor.
 
 [urls]
 schemes = ["fieldnotes"]            # fieldnotes:// opens the app.
@@ -125,6 +126,7 @@ unknown field `colour`, expected one of `name`, `id`, `version`, ...
 | Icon paths | Relative to the manifest's directory, and inside it after resolving symlinks. Absolute paths and `..` that leave the directory are refused |
 | Icon PNGs | PNG, square, 1024 to 4096 pixels, file at most 64 MiB. Both limits are checked from the file size and the header before any pixel is decoded. Palette, grayscale, 16-bit and alpha PNGs are converted to 8-bit RGBA |
 | `linux_svg` | `.svg`, at most 4 MiB, UTF-8, an `<svg>` root. No DOCTYPE or entity declarations, no processing instructions but the XML declaration, no scripts, `foreignObject` or event handler attributes. Links (`href`, `xlink:href`, `src`) and `url()` may only point at `#fragments` in the file; `@import` and backslashes are refused. A filter for your own icon, not a sanitizer for untrusted files |
+| `symbols` | Each `<name>-symbolic.svg`, named with ASCII letters, digits, `-`, `_` and `.`, listed once, with the same checks as `linux_svg`. Linux packages install them as `icons/hicolor/symbolic/apps/<name>-symbolic.svg`, so the icon theme finds `<name>`; register the same files with `pelage::icons::register` to draw them when the app runs uninstalled |
 | `android_inset` | 0 to 36 dp. The default, 21, keeps the art in the 66 dp safe zone |
 
 ## Categories
@@ -224,7 +226,7 @@ target/native-app/
 │   ├── <id>.desktop
 │   ├── <id>.metainfo.xml
 │   ├── mime/packages/<id>.xml         with document types the app owns
-│   └── icons/hicolor/{16,24,32,48,64,128,256,512}x…/apps/<id>.png, scalable/apps/<id>.svg
+│   └── icons/hicolor/{16,24,32,48,64,128,256,512}x…/apps/<id>.png, scalable/apps/<id>.svg, symbolic/apps/<name>-symbolic.svg
 └── android/
     ├── AndroidManifest.xml            fragment for the manifest merger
     ├── app.properties                 applicationId, versionCode, versionName, minSdk, label

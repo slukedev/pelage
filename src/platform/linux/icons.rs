@@ -3,7 +3,8 @@
 //! The API names symbols as SF Symbols; [`freedesktop_name`] maps the common ones, and a name that
 //! already looks like a freedesktop one (`folder-symbolic`, `edit-copy`) is used as is. Directories
 //! are indexed and files read on the background executor; until an icon is in memory it draws as
-//! blank space of its size, then the window refreshes.
+//! blank space of its size, then the window refreshes. Icons the app registered
+//! ([`crate::icons::register`]) win over the theme's.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -124,6 +125,8 @@ struct Icons {
     theme: Option<String>,
     index: Option<Arc<HashMap<String, PathBuf>>>,
     loaded: HashMap<String, Option<(SharedString, Arc<[u8]>)>>,
+    /// The app's own, by name; kept when the theme changes.
+    registered: HashMap<String, (SharedString, Arc<[u8]>)>,
     pending: HashSet<String>,
     tasks: Vec<Task<()>>,
 }
@@ -132,8 +135,11 @@ impl Global for Icons {}
 
 /// The SVG for `name` when it is in memory; otherwise starts loading it and answers `None`.
 pub(crate) fn lookup(name: &str, cx: &mut App) -> Option<(SharedString, Arc<[u8]>)> {
-    let name = freedesktop_name(name);
     let icons = cx.default_global::<Icons>();
+    if let Some(found) = registered(&icons.registered, name) {
+        return Some(found.clone());
+    }
+    let name = freedesktop_name(name);
     if let Some(found) = icons.loaded.get(name) {
         return found.clone();
     }
@@ -155,9 +161,34 @@ pub(crate) fn set_theme(theme: Option<String>, cx: &mut App) {
     }
     *icons = Icons {
         theme,
+        registered: std::mem::take(&mut icons.registered),
         ..Icons::default()
     };
     cx.refresh_windows();
+}
+
+/// The app's icon for `name`, as asked or as its freedesktop name, the symbolic one first.
+fn registered<'a, T>(registered: &'a HashMap<String, T>, name: &str) -> Option<&'a T> {
+    [name, freedesktop_name(name)].into_iter().find_map(|name| {
+        registered
+            .get(&format!("{name}-symbolic"))
+            .or_else(|| registered.get(name))
+    })
+}
+
+pub(crate) fn register(name: &str, svg: Arc<[u8]>, cx: &mut App) {
+    // A key of its own, so a replaced icon is not drawn from GPUI's cache of the old one.
+    let key = SharedString::from(format!("pelage-registered:{name}:{:x}", fingerprint(&svg)));
+    let icons = cx.default_global::<Icons>();
+    icons.registered.insert(name.to_owned(), (key, svg));
+    cx.refresh_windows();
+}
+
+fn fingerprint(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
 }
 
 fn start_index(cx: &mut App) {
@@ -304,6 +335,18 @@ mod tests {
         assert_eq!(builtin("magnifyingglass"), Some(Glyph::Search));
         assert_eq!(builtin("open-menu-symbolic"), Some(Glyph::Menu));
         assert_eq!(builtin("trash"), None);
+    }
+
+    #[test]
+    fn a_registered_icon_answers_its_name_with_or_without_symbolic() {
+        let mut icons = HashMap::new();
+        icons.insert("school-symbolic".to_owned(), 1);
+        icons.insert("trash".to_owned(), 2);
+        assert_eq!(registered(&icons, "school"), Some(&1));
+        assert_eq!(registered(&icons, "school-symbolic"), Some(&1));
+        assert_eq!(registered(&icons, "trash.fill"), None);
+        assert_eq!(registered(&icons, "trash"), Some(&2));
+        assert_eq!(registered(&icons, "briefcase"), None);
     }
 
     #[test]

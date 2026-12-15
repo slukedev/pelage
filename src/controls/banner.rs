@@ -125,6 +125,7 @@ impl Reveal {
             easing,
             started,
             reduced,
+            when_reduced: crate::core::motion::WhenReduced::Jump,
         };
         let t = crate::core::motion::animate(window, &animation);
         (self.from + (to - self.from) * t).clamp(0., 1.)

@@ -4,7 +4,8 @@
 //! the settings afresh and feeds the theme, so a burst of changes costs one read. An unpackaged
 //! app does not always get `ColorValuesChanged`, and then `UISettings` keeps reporting the old
 //! colours; light or dark is taken from GPUI's window appearance instead, which it reads from the
-//! registry on `WM_SETTINGCHANGE`.
+//! registry on `WM_SETTINGCHANGE`. The region's clock and first weekday are read from the user's
+//! locale, again when `WM_SETTINGCHANGE` names `intl`.
 
 use std::cell::Cell;
 
@@ -17,6 +18,12 @@ use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{App, Global, Hsla, Window, WindowAppearance};
 
+use ::windows::Win32::Globalization::{
+    GetLocaleInfoEx, LOCALE_IFIRSTDAYOFWEEK, LOCALE_STIMEFORMAT,
+};
+use ::windows::core::PCWSTR;
+
+use crate::core::locale::{ClockFormat, Weekday};
 use crate::core::theme::{Appearance, Theme, feed};
 use crate::platform::windows::palette::{self, Rgb8, SystemValues};
 
@@ -45,6 +52,13 @@ pub(crate) fn watch(cx: &mut App) {
 
     let (ring, mut rung) = unbounded::<()>();
     subscribe(&settings, accessibility.as_ref(), &ring);
+    let region = ring.clone();
+    let previous = gpui_windows::set_setting_change_hook(Box::new(move |area| {
+        if area == "intl" {
+            let _ = region.unbounded_send(());
+        }
+    }));
+    debug_assert!(previous.is_none(), "one hook per thread");
     let (read, read_accessibility) = (settings.clone(), accessibility.clone());
     cx.spawn(async move |cx| {
         while rung.next().await.is_some() {
@@ -174,5 +188,24 @@ fn read(settings: &UISettings, accessibility: Option<&AccessibilitySettings>) ->
         animations: settings.AnimationsEnabled().unwrap_or(true),
         transparency: settings.AdvancedEffectsEnabled().unwrap_or(true),
         text_scale: settings.TextScaleFactor().unwrap_or(1.),
+        clock: locale_info(LOCALE_STIMEFORMAT)
+            .and_then(|format| ClockFormat::from_pattern(&format))
+            .unwrap_or_default(),
+        first_weekday: locale_info(LOCALE_IFIRSTDAYOFWEEK)
+            .and_then(|day| day.trim().parse().ok())
+            .and_then(Weekday::from_monday_zero)
+            .unwrap_or_default(),
     }
+}
+
+/// One of the user locale's values, with the user's own overrides from Settings, Time and
+/// Language, Region.
+fn locale_info(kind: u32) -> Option<String> {
+    let mut buffer = [0u16; 128];
+    // A null name is LOCALE_NAME_USER_DEFAULT.
+    // SAFETY: the buffer outlives the call, which writes at most its length in UTF-16 units and
+    // returns how many it wrote, counting the terminating NUL; 0 is a failure.
+    let written = unsafe { GetLocaleInfoEx(PCWSTR::null(), kind, Some(&mut buffer)) };
+    let written = usize::try_from(written).ok().filter(|n| *n > 0)?;
+    String::from_utf16(&buffer[..written - 1]).ok()
 }

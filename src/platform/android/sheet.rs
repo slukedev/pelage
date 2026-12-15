@@ -95,7 +95,7 @@ impl Shown {
         };
         self.from = from;
         self.to = to;
-        self.motion = Some(Animation::new(easing, false));
+        self.motion = Some(Animation::new(easing, false).jump_when_reduced());
         self.back = 0.;
     }
 

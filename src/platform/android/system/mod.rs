@@ -56,6 +56,7 @@ fn apply(bytes: &[u8], cx: &mut gpui::App) {
         system.reduced_motion(),
         system.body_size,
     );
+    let (clock, first_weekday) = (system.clock, system.first_weekday);
     let repaint = tokens::set_current(system);
     let fed = feed(cx, |theme| {
         theme.appearance = if dark {
@@ -69,6 +70,8 @@ fn apply(bytes: &[u8], cx: &mut gpui::App) {
         theme.reduced_transparency = false;
         theme.font_size = gpui::px(body);
         theme.font_family = tokens::system_font_family().into();
+        theme.clock = clock;
+        theme.first_weekday = first_weekday;
     });
     if repaint && !fed {
         cx.refresh_windows();
