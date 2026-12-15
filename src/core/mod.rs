@@ -22,6 +22,7 @@ pub mod motion;
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 pub(crate) mod scroll;
 pub mod scroll_hide;
+pub(crate) mod sheet_pages;
 #[cfg(any(target_os = "linux", target_os = "windows", test))]
 #[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 pub(crate) mod sheet_stack;

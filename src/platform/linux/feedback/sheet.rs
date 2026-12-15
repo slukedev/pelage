@@ -17,8 +17,10 @@ use gpui::{
 use super::super::style::{Palette, hsla, palette, shadow};
 use super::super::tokens::adwaita::{metrics as m, motion as adw_motion};
 use super::super::tokens::rgba_pct;
+use crate::controls::sheet::SheetMetrics;
 use crate::controls::{ButtonBezel, native_button};
 use crate::core::motion::{Curve, Easing, Spring};
+use crate::core::sheet_pages::{PageStyle, page_stack};
 use crate::core::sheet_stack::{self, SheetMotion, Shown};
 pub(crate) use crate::core::sheet_stack::{dismiss_top, present};
 
@@ -33,6 +35,16 @@ const RISE: f32 = 24.;
 const TOP_GAP: f32 = 30.;
 /// A drag down past this share of the sheet's height closes it.
 const DRAG_CLOSE: f32 = 0.3;
+/// `AdwNavigationView` dims the page under a sliding one this much, as a collapsed split view
+/// does.
+const PAGE_DIM: f32 = 0.12;
+
+/// `AdwNavigationView`'s critically damped spring (stiffness 1000), the page slide.
+fn page_easing() -> Easing {
+    let s = adw_motion::NAVIGATION_VIEW;
+    let omega = (s.stiffness / s.mass).sqrt();
+    Easing::Spring(Spring::new(std::f32::consts::TAU / omega, s.damping_ratio))
+}
 
 fn spring(spec: adw_motion::Spring, reduced: bool) -> Easing {
     let omega = (spec.stiffness / spec.mass).sqrt();
@@ -187,13 +199,7 @@ fn surface(
         )
     };
 
-    let cancel = chrome.cancel.clone().map(|label| {
-        let handle = handle.clone();
-        native_button("ng-sheet-cancel", label.to_string())
-            .bezel_style(ButtonBezel::Toolbar)
-            .on_click(move |_, window, cx| handle.request_dismiss(true, window, cx))
-            .into_any_element()
-    });
+    let page = handle.top_page();
     let close = (chrome.cancel.is_none() && chrome.dismissible).then(|| {
         let handle = handle.clone();
         native_button("ng-sheet-close", "")
@@ -203,23 +209,79 @@ fn surface(
             .on_click(move |_, window, cx| handle.request_dismiss(true, window, cx))
             .into_any_element()
     });
-    let primary = chrome.primary.clone().map(|label| {
-        let handle = handle.clone();
-        native_button("ng-sheet-primary", label.to_string())
-            .default_button(interactive)
-            .enabled(chrome.primary_enabled)
-            .on_click(move |_, window, cx| handle.activate_primary(window, cx))
-            .into_any_element()
-    });
-    let header = header(
-        chrome.title.clone(),
-        cancel,
-        primary.into_iter().chain(close).collect(),
-        bottom.then(|| drag_of(shown)),
-        p,
-    );
+    let header = match &page {
+        // A pushed page, as `AdwNavigationView` heads it: back at the start, its own title.
+        Some(entry) => {
+            let back = {
+                let handle = handle.clone();
+                native_button("ng-sheet-back", "")
+                    .symbol("chevron.left")
+                    .accessible_label("Back")
+                    .bezel_style(ButtonBezel::Toolbar)
+                    .on_click(move |_, _, cx| {
+                        handle.pop_page(cx);
+                    })
+                    .into_any_element()
+            };
+            header(
+                Some(entry.page.title.clone()),
+                entry.page.subtitle.clone(),
+                Some(back),
+                close.into_iter().collect(),
+                bottom.then(|| drag_of(shown)),
+                p,
+            )
+        }
+        None => {
+            let cancel = chrome.cancel.clone().map(|label| {
+                let handle = handle.clone();
+                native_button("ng-sheet-cancel", label.to_string())
+                    .bezel_style(ButtonBezel::Toolbar)
+                    .on_click(move |_, window, cx| handle.request_dismiss(true, window, cx))
+                    .into_any_element()
+            });
+            let primary = chrome.primary.clone().map(|label| {
+                let handle = handle.clone();
+                native_button("ng-sheet-primary", label.to_string())
+                    .default_button(interactive)
+                    .enabled(chrome.primary_enabled)
+                    .on_click(move |_, window, cx| handle.activate_primary(window, cx))
+                    .into_any_element()
+            });
+            header(
+                chrome.title.clone(),
+                chrome.subtitle.clone(),
+                cancel,
+                primary.into_iter().chain(close).collect(),
+                bottom.then(|| drag_of(shown)),
+                p,
+            )
+        }
+    };
 
-    let content = shown.view.clone().into_any_element();
+    let header_height = m::HEADERBAR_MIN_HEIGHT;
+    if handle.set_metrics(SheetMetrics {
+        content_width: px(width),
+        max_height: px((max_height - header_height).max(0.)),
+    }) {
+        window.refresh();
+    }
+    let content = page_stack(
+        &handle,
+        shown.view.clone(),
+        PageStyle::Cover {
+            under: 0.,
+            dim: PAGE_DIM,
+        },
+        if p.reduced_motion {
+            Easing::Curve(Curve::LINEAR, Duration::from_millis(150))
+        } else {
+            page_easing()
+        },
+        p.dialog_bg,
+        0.,
+        window,
+    );
     let body = match shown.sheet.height {
         Some(height) => div()
             .flex_none()
@@ -258,9 +320,24 @@ fn surface(
         .when(interactive, |this| {
             this.on_key_down(move |event: &KeyDownEvent, window, cx| {
                 let keystroke = &event.keystroke;
-                if keystroke.key == "escape" && !keystroke.modifiers.modified() {
+                let mods = keystroke.modifiers;
+                if keystroke.key == "escape" && !mods.modified() {
                     cx.stop_propagation();
                     keys.request_dismiss(true, window, cx);
+                } else if keystroke.key == "left"
+                    && mods.alt
+                    && !mods.control
+                    && !mods.shift
+                    && !mods.platform
+                    && keys.back(cx)
+                {
+                    cx.stop_propagation();
+                }
+            })
+            .on_mouse_down(MouseButton::Navigate(gpui::NavigationDirection::Back), {
+                let back = handle.clone();
+                move |_, _, cx| {
+                    back.back(cx);
                 }
             })
         })
@@ -334,16 +411,19 @@ struct Drag {
 
 fn header(
     title: Option<gpui::SharedString>,
+    subtitle: Option<gpui::SharedString>,
     start: Option<AnyElement>,
     end: Vec<AnyElement>,
     drag: Option<Drag>,
     p: &Palette,
 ) -> AnyElement {
+    // `AdwWindowTitle`: the title bold, the subtitle under it smaller and dimmed.
     let title = title.map(|title| {
         div()
             .absolute()
             .inset_0()
             .flex()
+            .flex_col()
             .items_center()
             .justify_center()
             .px(px(m::HEADERBAR_TITLE_PAD_X + 80.))
@@ -354,6 +434,14 @@ fn header(
                     .font_weight(FontWeight::BOLD)
                     .child(title),
             )
+            .children(subtitle.map(|subtitle| {
+                div()
+                    .max_w_full()
+                    .truncate()
+                    .text_size(p.font_size * 0.82)
+                    .opacity(0.55)
+                    .child(subtitle)
+            }))
     });
     div()
         .id("ng-sheet-header")

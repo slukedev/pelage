@@ -2,6 +2,7 @@
 //! `button-layout` puts them, and the primary menu at the end. Dragging it moves the window,
 //! a double click maximizes, a right click opens the window manager's menu.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
@@ -165,7 +166,78 @@ fn swallow(element: AnyElement) -> Div {
         .flex_none()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_move(|_, _, cx| cx.stop_propagation())
-        .child(element)
+        .child(InBar(element))
+}
+
+thread_local! {
+    static IN_BAR: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether the control laying out now sits in a header bar, where Adwaita draws buttons flat.
+pub(crate) fn in_header_bar() -> bool {
+    IN_BAR.get()
+}
+
+/// Marks its child's layout as inside a header bar; controls pick their look while laid out.
+struct InBar(AnyElement);
+
+impl IntoElement for InBar {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl gpui::Element for InBar {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (gpui::LayoutId, ()) {
+        let was = IN_BAR.replace(true);
+        let layout = self.0.request_layout(window, cx);
+        IN_BAR.set(was);
+        (layout, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: gpui::Bounds<gpui::Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.0.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: gpui::Bounds<gpui::Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.0.paint(window, cx);
+    }
 }
 
 fn control(button: WindowButton, maximized: bool, palette: &Palette) -> AnyElement {

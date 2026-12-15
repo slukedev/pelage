@@ -31,6 +31,8 @@ internal object ChromeChannel {
 internal object SheetChannel {
     const val DISMISS = 0
     const val BACK = 1
+    /** The back gesture or key committed: GPUI pops a pushed page, else closes the sheet. */
+    const val BACK_DONE = 2
 }
 
 /** What the tab bar or rail tells the chrome around the page; snapshot state, main thread only. */

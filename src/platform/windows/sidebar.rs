@@ -111,6 +111,7 @@ struct State {
     thickness: Cell<Pixels>,
     limits: Cell<(Pixels, Pixels)>,
     open: Cell<bool>,
+    hidden: Cell<bool>,
     expand_groups: Cell<bool>,
     row_size: Cell<SidebarRowSize>,
     inspector: Cell<Option<Pixels>>,
@@ -144,7 +145,9 @@ impl State {
     }
 
     fn width(&self) -> Pixels {
-        if self.open.get() {
+        if self.hidden.get() {
+            px(0.)
+        } else if self.open.get() {
             self.open_width()
         } else {
             px(RAIL)
@@ -330,7 +333,11 @@ impl State {
         }
         // The content already starts below the menu bar; only the pane is placed past it.
         let metrics = SidebarMetrics {
-            left: if self.nav.is_some() { width } else { px(0.) },
+            left: if self.nav.is_some() && !self.hidden.get() {
+                width
+            } else {
+                px(0.)
+            },
             top: px(0.),
             right: self.inspector.get().unwrap_or(px(0.)),
             bottom: px(0.),
@@ -371,6 +378,7 @@ fn build(window: &mut Window, cx: &mut App, options: SidebarOptions) -> NativeSi
         thickness: Cell::new(options.thickness),
         limits: Cell::new((options.min_thickness, options.max_thickness)),
         open: Cell::new(!options.collapsed),
+        hidden: Cell::new(false),
         expand_groups: Cell::new(options.expand_groups),
         row_size: Cell::new(options.row_size),
         inspector: Cell::new(None),
@@ -814,4 +822,34 @@ impl NativeSidebar {
             surface.focus_gpui();
         }
     }
+
+    /// The pane always sits beside the content on Windows, so the content always shows.
+    pub fn show_content(&self, _: bool) {}
+
+    pub fn is_showing_content(&self) -> bool {
+        true
+    }
+
+    /// Hides the pane, rail included, so the content fills the window, as a first-run welcome
+    /// does; `false` brings it back.
+    pub fn set_hidden(&self, hidden: bool) {
+        if self.0.hidden.replace(hidden) == hidden {
+            return;
+        }
+        if let Some(island) = self.0.island.borrow().as_ref() {
+            let shown = if hidden { island.hide() } else { island.show() };
+            report("sidebar.hide", shown.map_err(Into::into));
+        }
+        defer(&self.0.cx, |window, _| window.refresh());
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        self.0.hidden.get()
+    }
+
+    /// The pane has no back button on Windows, so the app's own Back is the only one; ignored.
+    pub fn set_content_back(&self, _: bool) {}
+
+    /// Never called on Windows; see [`Self::set_content_back`].
+    pub fn on_content_back(&self, _: impl Fn(&mut Window, &mut App) + 'static) {}
 }

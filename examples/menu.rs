@@ -2,7 +2,8 @@ use gpui::{
     App, Bounds, Context, Hsla, Render, Window, WindowBounds, div, point, prelude::*, px, rgb, size,
 };
 use pelage::{
-    MenuEntry, MenuOrigin, native_context_menu, native_popup, native_root, window_options,
+    MenuEntry, MenuOrigin, native_context_menu, native_menu_button, native_popup, native_root,
+    window_options,
 };
 
 fn accent_entries() -> [MenuEntry; 5] {
@@ -35,6 +36,44 @@ fn document_entries() -> [MenuEntry; 5] {
         MenuEntry::separator(),
         MenuEntry::item("Move to Trash").symbol("trash"),
     ]
+}
+
+/// A menu button's entries with a submenu; picks report depth-first indices.
+fn view_entries() -> [MenuEntry; 4] {
+    [
+        MenuEntry::item("Show Hidden Files").symbol("eye"),
+        MenuEntry::item("Sort By")
+            .symbol("arrow.up.arrow.down")
+            .submenu([
+                MenuEntry::item("Name"),
+                MenuEntry::item("Date Modified"),
+                MenuEntry::item("Size"),
+            ]),
+        MenuEntry::separator(),
+        MenuEntry::item("Reset View"),
+    ]
+}
+
+/// The title of a depth-first index into `entries`, submenus counted.
+fn picked(entries: &[MenuEntry], index: Option<usize>) -> String {
+    fn walk(entries: &[MenuEntry], wanted: usize, at: &mut usize) -> Option<String> {
+        for entry in entries {
+            let here = *at;
+            *at += 1;
+            if let MenuEntry::Item { title, submenu, .. } = entry {
+                if here == wanted {
+                    return Some(title.clone());
+                }
+                if let Some(found) = walk(submenu, wanted, at) {
+                    return Some(found);
+                }
+            }
+        }
+        None
+    }
+    index
+        .and_then(|index| walk(entries, index, &mut 0))
+        .unwrap_or_else(|| "none".into())
 }
 
 fn region_entries() -> [MenuEntry; 5] {
@@ -80,6 +119,7 @@ struct Menus {
     document: Option<usize>,
     region: Option<usize>,
     pointer_region: Option<usize>,
+    view: Option<usize>,
 }
 
 impl Render for Menus {
@@ -88,6 +128,18 @@ impl Render for Menus {
         let accent_title = title(&accent, Some(self.accent));
         let document = document_entries();
         let document_title = title(&document, self.document);
+        let view_title = picked(&view_entries(), self.view);
+        let view_button = |id: &'static str, cx: &mut Context<Self>| {
+            native_menu_button(id, "ellipsis.circle")
+                .accessible_label("View Options")
+                .entries(view_entries())
+                .on_select(cx.listener(|this, index: &usize, _, cx| {
+                    this.view = Some(*index);
+                    cx.notify();
+                }))
+        };
+        let header_button = view_button("view-header", cx);
+        let content_button = view_button("view", cx);
 
         native_root(
             div()
@@ -136,6 +188,14 @@ impl Render for Menus {
                         .child(format!("action: {document_title}")),
                 )
                 .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(content_button)
+                        .child(format!("view: {view_title}")),
+                )
+                .child(
                     native_popup("locked", 0)
                         .items(["Locked pop-up"])
                         .enabled(false),
@@ -158,6 +218,8 @@ impl Render for Menus {
                         })),
                 ),
         )
+        .title("Menus")
+        .header_end(header_button)
     }
 }
 
@@ -177,6 +239,7 @@ fn main() {
                     document: None,
                     region: None,
                     pointer_region: None,
+                    view: None,
                 })
             },
         )

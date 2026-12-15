@@ -129,7 +129,8 @@ impl NativePopup {
 
 /// A button showing only `symbol` whose click opens a menu of its entries: a pull-down
 /// `NSPopUpButton` with an image face on macOS, a `UIButton` showing its menu on iOS,
-/// `GtkMenuButton` with an icon on Linux, a `DropDownButton` with a `FontIcon` on Windows and
+/// `GtkMenuButton` with an icon on Linux (flat in a header bar, raised in content, as Adwaita
+/// draws them), a `DropDownButton` with a `FontIcon` on Windows and
 /// an `IconButton` opening a `DropdownMenu` on Android.
 pub fn native_menu_button(id: impl Into<ElementId>, symbol: impl Into<String>) -> NativeMenuButton {
     NativeMenuButton {
@@ -165,7 +166,9 @@ impl NativeMenuButton {
         self
     }
 
-    /// Items and separators; a submenu is not offered here, so use `native_context_menu` for one.
+    /// Items, separators and submenus (`MenuEntry::submenu`): an `NSMenu` submenu on macOS, a
+    /// `UIMenu` child on iOS, a sliding `GtkPopoverMenu` page on Linux, a `MenuFlyoutSubItem` on
+    /// Windows and a submenu opened in place on Android.
     pub fn entries(mut self, entries: impl IntoIterator<Item = MenuEntry>) -> Self {
         self.entries = entries.into_iter().collect();
         self
@@ -181,7 +184,8 @@ impl NativeMenuButton {
         self
     }
 
-    /// The chosen entry's index into the entries, separators counted.
+    /// The chosen row's depth-first index into the entries, separators and submenu rows
+    /// counted, as `NativeContextMenu::on_select` reports it; without submenus, the entry's index.
     pub fn on_select(mut self, handler: impl Fn(&usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_select = Some(Rc::new(handler));
         self

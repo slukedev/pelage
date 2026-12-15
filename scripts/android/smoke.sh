@@ -5,7 +5,7 @@
 # unless it then logs <line>.
 #
 # NG_SMOKE_PAGE=<page> is passed to the app as a launch extra and names the outputs
-# android-<example>-<page>-*. An example that logs "smoke: step <n> <tap|type:TEXT> <x> <y>
+# android-<example>-<page>-*; NG_SMOKE_SHEET=<kind> is passed too and adds -<kind>. An example that logs "smoke: step <n> <tap|type:TEXT> <x> <y>
 # expect <line>" or "smoke: step <n> text <label> expect <line>" is driven through those steps
 # in order (type taps, then types TEXT; text taps whatever shows <label>, found with UI
 # Automator), each of which must log its <line> ("-" expects nothing) and is screenshotted as
@@ -33,9 +33,11 @@ seconds=${4:-6}
 
 page=${NG_SMOKE_PAGE:-}
 [[ -z $page || $page =~ ^[a-z0-9_]+$ ]] || { printf 'smoke: bad page name %s\n' "$page" >&2; exit 2; }
+sheet_kind=${NG_SMOKE_SHEET:-}
+[[ -z $sheet_kind || $sheet_kind =~ ^[a-z0-9_]+$ ]] || { printf 'smoke: bad sheet kind %s\n' "$sheet_kind" >&2; exit 2; }
 flings=${SMOKE_FLINGS:-1}
 [[ $flings =~ ^[1-9]$ ]] || { printf 'smoke: bad SMOKE_FLINGS %s\n' "$flings" >&2; exit 2; }
-name=$example${page:+-$page}
+name=$example${page:+-$page}${sheet_kind:+-$sheet_kind}
 
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=env.sh
@@ -243,6 +245,7 @@ ticks() {
 
 extras=()
 [[ -n $page ]] && extras=(--es NG_SMOKE_PAGE "$page")
+[[ -n $sheet_kind ]] && extras+=(--es NG_SMOKE_SHEET "$sheet_kind")
 
 printf 'smoke: installing %s\n' "$apk"
 "${adb[@]}" install -r -t "$apk" >/dev/null

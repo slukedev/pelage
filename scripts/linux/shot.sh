@@ -6,6 +6,7 @@
 #      SHOT_DISPLAY                X display to use (default :99); an X server already on it is reused
 #      SHOT_SIZE                   Xvfb screen (default 1280x800x24)
 #      SHOT_WINDOW_SIZE            resize the window to WxH before settling, e.g. 400x720
+#      SHOT_CLICKS                 after settling, click these window points in order, e.g. "40,60 120,200"
 #      SHOT_KEEP_X=1               leave an Xvfb this script started running, for the next shot
 #      SHOT_PYTHON                 interpreter with python3-gi (default: the first python3 that has it)
 #      VK_ICD_FILENAMES            Vulkan driver (default: lavapipe, the software rasterizer, if installed)
@@ -97,5 +98,10 @@ fi
 
 sleep "$settle"
 kill -0 "$app" 2>/dev/null || { echo "shot: app exited while settling; see $log" >&2; exit 1; }
+for point in ${SHOT_CLICKS:-}; do
+  [[ $point =~ ^([0-9]+),([0-9]+)$ ]] || { echo "shot: SHOT_CLICKS takes X,Y points" >&2; exit 2; }
+  xdotool mousemove --window "$window" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" click 1
+  sleep 1
+done
 import -window "$window" "$out"
 printf '%s (window %s, log %s)\n' "$out" "$window" "$log"

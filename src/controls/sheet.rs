@@ -11,8 +11,11 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext, Context, Entity, Pixels, Render, SharedString, Task, Window,
+    AnyView, AnyWindowHandle, App, AppContext, Context, Entity, Pixels, Render, SharedString, Task,
+    Window,
 };
+
+use crate::core::motion::Animation;
 
 #[cfg(target_os = "ios")]
 thread_local! {
@@ -21,11 +24,22 @@ thread_local! {
         RefCell::default();
 }
 
-/// Whether `window` is a sheet's own window rather than a page's.
+/// Whether `window` is a sheet's own window (or a page pushed in one) rather than a page's.
 #[cfg(target_os = "ios")]
 pub(crate) fn is_sheet_window(window: &Window) -> bool {
     let id = window.window_handle().window_id();
     SHEET_WINDOWS.with_borrow(|windows| windows.contains(&id))
+}
+
+#[cfg(target_os = "ios")]
+pub(crate) fn mark_sheet_window(id: gpui::WindowId, sheet: bool) {
+    SHEET_WINDOWS.with_borrow_mut(|windows| {
+        if sheet {
+            windows.insert(id);
+        } else {
+            windows.remove(&id);
+        }
+    });
 }
 
 /// A height a sheet rests at; on iOS and Android the person drags between them.
@@ -61,7 +75,9 @@ pub struct Sheet {
     pub(crate) width: Pixels,
     pub(crate) height: Option<Pixels>,
     pub(crate) title: Option<SharedString>,
+    pub(crate) subtitle: Option<SharedString>,
     pub(crate) cancel: Option<SharedString>,
+    pub(crate) cancel_done: bool,
     pub(crate) primary: Option<SharedString>,
     pub(crate) primary_enabled: bool,
     pub(crate) on_dismiss: Option<Dismissed>,
@@ -89,7 +105,9 @@ pub fn sheet() -> Sheet {
         width: gpui::px(480.),
         height: None,
         title: None,
+        subtitle: None,
         cancel: None,
+        cancel_done: false,
         primary: None,
         primary_enabled: true,
         on_dismiss: None,
@@ -139,11 +157,28 @@ impl Sheet {
         self
     }
 
+    /// A smaller line under the title: iOS's navigation bar subtitle, the header bar's subtitle on
+    /// Linux, and a line under the title elsewhere.
+    pub fn subtitle(mut self, subtitle: impl Into<SharedString>) -> Self {
+        self.subtitle = Some(subtitle.into());
+        self
+    }
+
     /// A button that closes the sheet without saving, labelled `label`: iOS's close button (the
     /// label is what VoiceOver reads), a push button on macOS and Windows, the header bar's start
     /// on Linux and Android's close button. Escape presses it everywhere.
     pub fn cancel(mut self, label: impl Into<SharedString>) -> Self {
         self.cancel = Some(label.into());
+        self
+    }
+
+    /// A button that closes a sheet with nothing to lose, labelled `label` (usually Done): iOS's
+    /// Done button in the bar's leading place, and the same button as [`Self::cancel`]
+    /// elsewhere. A form can start with Done and switch to Cancel once it has edits, with
+    /// [`SheetHandle::set_cancel`].
+    pub fn done(mut self, label: impl Into<SharedString>) -> Self {
+        self.cancel = Some(label.into());
+        self.cancel_done = true;
         self
     }
 
@@ -193,6 +228,14 @@ impl Sheet {
         self.title.is_some() || self.cancel.is_some() || self.primary.is_some()
     }
 
+    /// The content's width before the platform has laid the sheet out once.
+    pub(crate) fn first_metrics(&self) -> SheetMetrics {
+        SheetMetrics {
+            content_width: self.width,
+            max_height: self.height.unwrap_or(gpui::px(0.)),
+        }
+    }
+
     pub(crate) fn fire_dismissed(&self, cx: &mut App) {
         let run = self
             .on_dismiss
@@ -212,11 +255,73 @@ pub enum SheetError {
 
 pub(crate) type Callback = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// The room a sheet gives its content, as the platform last laid it out. Read it with
+/// [`SheetHandle::metrics`] to size the content to the sheet instead of working out each
+/// platform's margins.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SheetMetrics {
+    /// The width the content is laid out in: the sheet's width less nothing the content must pad
+    /// for itself, so a form fills it as it would a page.
+    pub content_width: Pixels,
+    /// The most the content can show before it scrolls, zero until the sheet has laid out once.
+    pub max_height: Pixels,
+}
+
+/// A page pushed inside a sheet: its title, and an optional smaller line under it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SheetPage {
+    pub(crate) title: SharedString,
+    pub(crate) subtitle: Option<SharedString>,
+}
+
+/// A page to push with [`SheetHandle::push_page`], titled `title`.
+pub fn sheet_page(title: impl Into<SharedString>) -> SheetPage {
+    SheetPage {
+        title: title.into(),
+        subtitle: None,
+    }
+}
+
+impl SheetPage {
+    pub fn subtitle(mut self, subtitle: impl Into<SharedString>) -> Self {
+        self.subtitle = Some(subtitle.into());
+        self
+    }
+}
+
+/// A pushed page: what its bar shows and what draws it. On iOS each page is a GPUI window of its
+/// own in the sheet's navigation controller; elsewhere a view the sheet draws over the root.
+#[derive(Clone)]
+pub(crate) struct PageEntry {
+    pub(crate) page: SheetPage,
+    #[cfg_attr(target_os = "ios", allow(dead_code))]
+    pub(crate) view: Option<AnyView>,
+    #[cfg(target_os = "ios")]
+    pub(crate) window: Option<AnyWindowHandle>,
+}
+
+/// Which way the pages last moved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PageOp {
+    Push,
+    Pop,
+}
+
+/// A push or pop on its way: the page leaving, kept until it has moved out.
+#[derive(Clone)]
+pub(crate) struct PageMove {
+    pub(crate) op: PageOp,
+    pub(crate) animation: Animation,
+    pub(crate) leaving: Option<AnyView>,
+}
+
 /// What the chrome shows, as the content last set it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Chrome {
     pub(crate) title: Option<SharedString>,
+    pub(crate) subtitle: Option<SharedString>,
     pub(crate) cancel: Option<SharedString>,
+    pub(crate) cancel_done: bool,
     pub(crate) primary: Option<SharedString>,
     pub(crate) primary_enabled: bool,
     pub(crate) has_edits: bool,
@@ -240,6 +345,14 @@ pub(crate) struct SheetState {
     /// The content's height with its chrome, for [`Detent::Fit`], and who to tell it changed.
     fit: Cell<f32>,
     on_fit: RefCell<Option<Rc<dyn Fn()>>>,
+    metrics: Cell<SheetMetrics>,
+    pages: RefCell<Vec<PageEntry>>,
+    moving: RefCell<Option<PageMove>>,
+    /// The motion the platform moves pages with, read when one is pushed or popped.
+    page_easing: Cell<Option<crate::core::motion::Easing>>,
+    /// iOS: pushes and pops the sheet's navigation controller.
+    #[cfg(target_os = "ios")]
+    navigator: RefCell<Option<Rc<dyn crate::platform::ios::sheet::PageNavigator>>>,
 }
 
 /// The content's hold on its sheet: the title and buttons it shows, whether it has edits, what
@@ -260,7 +373,9 @@ impl SheetHandle {
         Self(Rc::new(SheetState {
             chrome: RefCell::new(Chrome {
                 title: sheet.title.clone(),
+                subtitle: sheet.subtitle.clone(),
                 cancel: sheet.cancel.clone(),
+                cancel_done: sheet.cancel_done,
                 primary: sheet.primary.clone(),
                 primary_enabled: sheet.primary_enabled,
                 has_edits: false,
@@ -272,6 +387,12 @@ impl SheetHandle {
             closing: Cell::new(false),
             fit: Cell::new(0.),
             on_fit: RefCell::new(None),
+            metrics: Cell::new(sheet.first_metrics()),
+            pages: RefCell::new(Vec::new()),
+            moving: RefCell::new(None),
+            page_easing: Cell::new(None),
+            #[cfg(target_os = "ios")]
+            navigator: RefCell::new(None),
         }))
     }
 
@@ -313,6 +434,136 @@ impl SheetHandle {
         self.update(cx, |chrome| chrome.title = Some(title));
     }
 
+    /// The line under the root page's title; `None` removes it.
+    pub fn set_subtitle(&self, subtitle: Option<SharedString>, cx: &mut App) {
+        self.update(cx, |chrome| chrome.subtitle = subtitle);
+    }
+
+    /// Relabels the primary button after presenting, such as Add becoming Save.
+    pub fn set_primary(&self, label: impl Into<SharedString>, cx: &mut App) {
+        let label = label.into();
+        self.update(cx, |chrome| chrome.primary = Some(label));
+    }
+
+    /// Relabels the button that closes without saving: `done` shows it as a Done button (iOS's
+    /// checkmark), as a sheet with nothing to lose does, and `false` as Cancel.
+    pub fn set_cancel(&self, label: impl Into<SharedString>, done: bool, cx: &mut App) {
+        let label = label.into();
+        self.update(cx, |chrome| {
+            chrome.cancel = Some(label);
+            chrome.cancel_done = done;
+        });
+    }
+
+    /// The room the sheet gives its content as last laid out: lay the content out in
+    /// `content_width` rather than working out each platform's margins. Read it in `render`;
+    /// the sheet redraws its content when it changes.
+    pub fn metrics(&self) -> SheetMetrics {
+        self.0.metrics.get()
+    }
+
+    /// Pushes a page over the sheet's current one, with a back button in the sheet's bar that
+    /// pops it, and the platform's push motion: a `UINavigationController` push on iOS, the
+    /// sheet's own page stack elsewhere (`AdwNavigationView`'s slide on Linux, a Frame's slide on
+    /// Windows, Material's shared axis on Android and a slide on macOS). The back button,
+    /// Alt+Left (Linux and Windows), Command-[ (macOS), Android's back gesture and iOS's edge
+    /// swipe pop it; Escape still closes the sheet. While a page is pushed the bar shows its
+    /// title and the back button; Cancel and the primary action belong to the root page.
+    pub fn push_page<V: Render + 'static>(
+        &self,
+        page: SheetPage,
+        window: &mut Window,
+        cx: &mut App,
+        build: impl FnOnce(&SheetHandle, &mut Window, &mut Context<V>) -> V + 'static,
+    ) {
+        if self.0.closing.get() {
+            return;
+        }
+        #[cfg(target_os = "ios")]
+        {
+            let navigator = self.0.navigator.borrow().clone();
+            if let Some(navigator) = navigator {
+                let handle = self.clone();
+                let opened = crate::platform::ios::sheet::open_page(
+                    &handle,
+                    page.clone(),
+                    window,
+                    cx,
+                    build,
+                );
+                if let Some(window) = opened {
+                    self.0.pages.borrow_mut().push(PageEntry {
+                        page,
+                        view: None,
+                        window: Some(window),
+                    });
+                    navigator.push(window, cx);
+                }
+            }
+        }
+        #[cfg(not(target_os = "ios"))]
+        {
+            let handle = self.clone();
+            let view: AnyView = cx.new(|cx| build(&handle, window, cx)).into();
+            self.0.pages.borrow_mut().push(PageEntry {
+                page,
+                view: Some(view),
+            });
+            self.start_move(PageOp::Push, None);
+            self.refresh(cx);
+        }
+    }
+
+    /// Pops the top page, as its back button does. Does nothing on the root page.
+    pub fn pop_page(&self, cx: &mut App) {
+        if self.depth() == 0 {
+            return;
+        }
+        #[cfg(target_os = "ios")]
+        {
+            let navigator = self.0.navigator.borrow().clone();
+            if let Some(navigator) = navigator {
+                navigator.pop(1, cx);
+            }
+        }
+        #[cfg(not(target_os = "ios"))]
+        {
+            let leaving = self.0.pages.borrow_mut().pop().and_then(|entry| entry.view);
+            self.start_move(PageOp::Pop, leaving);
+            self.refresh(cx);
+        }
+    }
+
+    /// Pops every pushed page, back to the root.
+    pub fn pop_to_root(&self, cx: &mut App) {
+        let depth = self.depth();
+        if depth == 0 {
+            return;
+        }
+        #[cfg(target_os = "ios")]
+        {
+            let navigator = self.0.navigator.borrow().clone();
+            if let Some(navigator) = navigator {
+                navigator.pop(depth, cx);
+            }
+        }
+        #[cfg(not(target_os = "ios"))]
+        {
+            let leaving = {
+                let mut pages = self.0.pages.borrow_mut();
+                let top = pages.pop().and_then(|entry| entry.view);
+                pages.clear();
+                top
+            };
+            self.start_move(PageOp::Pop, leaving);
+            self.refresh(cx);
+        }
+    }
+
+    /// How many pages are pushed over the root: 0 on the root page.
+    pub fn depth(&self) -> usize {
+        self.0.pages.borrow().len()
+    }
     pub fn has_edits(&self) -> bool {
         self.0.chrome.borrow().has_edits
     }
@@ -343,6 +594,101 @@ impl SheetHandle {
 
     pub(crate) fn chrome(&self) -> Chrome {
         self.0.chrome.borrow().clone()
+    }
+
+    pub(crate) fn pages(&self) -> Vec<PageEntry> {
+        self.0.pages.borrow().clone()
+    }
+
+    /// The top pushed page, or `None` on the root.
+    pub(crate) fn top_page(&self) -> Option<PageEntry> {
+        self.0.pages.borrow().last().cloned()
+    }
+
+    /// The title of the page under the top one, which a back button names.
+    pub(crate) fn back_title(&self) -> Option<SharedString> {
+        let pages = self.0.pages.borrow();
+        match pages.len() {
+            0 => None,
+            1 => self.0.chrome.borrow().title.clone(),
+            n => Some(pages[n - 2].page.title.clone()),
+        }
+    }
+
+    /// The page move under way, if any; finished moves are dropped here.
+    pub(crate) fn page_move(&self) -> Option<PageMove> {
+        let mut moving = self.0.moving.borrow_mut();
+        if moving
+            .as_ref()
+            .is_some_and(|m| m.animation.is_done(std::time::Instant::now()))
+        {
+            *moving = None;
+        }
+        moving.clone()
+    }
+
+    /// The platform's page motion, set before the first push draws.
+    pub(crate) fn set_page_easing(&self, easing: crate::core::motion::Easing) {
+        self.0.page_easing.set(Some(easing));
+    }
+
+    #[cfg_attr(target_os = "ios", allow(dead_code))]
+    fn start_move(&self, op: PageOp, leaving: Option<AnyView>) {
+        let easing = self
+            .0
+            .page_easing
+            .get()
+            .unwrap_or(crate::core::motion::Motion::native().standard);
+        let reduced = crate::core::motion::system_reduces_motion();
+        *self.0.moving.borrow_mut() = Some(PageMove {
+            op,
+            animation: Animation::new(easing, reduced),
+            leaving,
+        });
+    }
+
+    /// The pages changed: the window redraws, and iOS's bar follows.
+    #[cfg_attr(target_os = "ios", allow(dead_code))]
+    fn refresh(&self, cx: &mut App) {
+        let window = self.0.mount.borrow().as_ref().map(|mount| mount.window);
+        if let Some(window) = window {
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, _| window.refresh());
+            });
+        }
+    }
+
+    /// The platform laid the content out with this much room; `true` when that changed, so the
+    /// caller draws once more for content that reads it.
+    pub(crate) fn set_metrics(&self, metrics: SheetMetrics) -> bool {
+        self.0.metrics.replace(metrics) != metrics
+    }
+
+    /// iOS: pages popped by UIKit (the back button or the edge swipe) leave the stack here.
+    #[cfg(target_os = "ios")]
+    pub(crate) fn truncate_pages(&self, depth: usize) -> Vec<PageEntry> {
+        let mut pages = self.0.pages.borrow_mut();
+        if depth >= pages.len() {
+            return Vec::new();
+        }
+        pages.split_off(depth)
+    }
+
+    #[cfg(target_os = "ios")]
+    pub(crate) fn set_navigator(
+        &self,
+        navigator: Rc<dyn crate::platform::ios::sheet::PageNavigator>,
+    ) {
+        *self.0.navigator.borrow_mut() = Some(navigator);
+    }
+
+    /// Back on a pushed page (Escape, Alt+Left, a back gesture): pops it. `false` on the root.
+    pub(crate) fn back(&self, cx: &mut App) -> bool {
+        if self.depth() == 0 || self.0.closing.get() {
+            return false;
+        }
+        self.pop_page(cx);
+        true
     }
 
     pub(crate) fn is_closing(&self) -> bool {
@@ -577,9 +923,18 @@ fn present_window<V: Render + 'static>(
             return;
         }
         #[cfg(target_os = "ios")]
-        SHEET_WINDOWS.with_borrow_mut(|windows| {
-            windows.remove(&closed);
-        });
+        {
+            SHEET_WINDOWS.with_borrow_mut(|windows| {
+                windows.remove(&closed);
+            });
+            // The pushed pages' windows go with the sheet.
+            let pages = handle.truncate_pages(0);
+            cx.defer(move |cx| {
+                for window in pages.into_iter().filter_map(|entry| entry.window) {
+                    crate::platform::ios::sheet::mark_window_closed(window, cx);
+                }
+            });
+        }
         handle.closed();
         sheet.fire_dismissed(cx);
         if let Some(sender) = sender.borrow_mut().take() {

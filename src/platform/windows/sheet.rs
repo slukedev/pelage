@@ -27,8 +27,10 @@ use gpui::{
 
 use super::palette::{argb, token};
 use super::surface::WinHost;
-use crate::controls::native_button;
+use crate::controls::sheet::SheetMetrics;
+use crate::controls::{ButtonBezel, native_button};
 use crate::core::motion::{Curve, Easing, Motion};
+use crate::core::sheet_pages::{PageStyle, page_stack};
 use crate::core::sheet_stack::{self, SheetMotion, Shown};
 pub(crate) use crate::core::sheet_stack::{dismiss_top, present};
 use crate::core::theme::{Appearance, Theme};
@@ -98,7 +100,7 @@ pub(crate) fn sheet_layer(window: &mut Window, cx: &mut App) -> Option<(AnyEleme
     let layers: Vec<AnyElement> = shown
         .into_iter()
         .enumerate()
-        .map(|(index, shown)| layer(index, shown, appearance, reduced, viewport))
+        .map(|(index, shown)| layer(index, shown, appearance, reduced, viewport, window))
         .collect();
     Some((
         Unoccluded(
@@ -119,6 +121,7 @@ fn layer(
     appearance: Appearance,
     reduced: bool,
     viewport: gpui::Size<Pixels>,
+    window: &mut Window,
 ) -> AnyElement {
     let opacity = shown.value.clamp(0., 1.);
     let settle = if reduced { 0. } else { (1. - opacity) * SETTLE };
@@ -142,14 +145,20 @@ fn layer(
                 .relative()
                 .top(px(settle))
                 .opacity(opacity)
-                .child(surface(&shown, appearance, viewport)),
+                .child(surface(&shown, appearance, viewport, window)),
         )
         .into_any_element()
 }
 
-fn surface(shown: &Shown, appearance: Appearance, viewport: gpui::Size<Pixels>) -> AnyElement {
+fn surface(
+    shown: &Shown,
+    appearance: Appearance,
+    viewport: gpui::Size<Pixels>,
+    window: &mut Window,
+) -> AnyElement {
     let pick = |light, dark| token(light, dark, appearance);
     let chrome = shown.handle.chrome();
+    let page = shown.handle.top_page();
     let handle = shown.handle.clone();
     let interactive = shown.top && !shown.closing;
     let width = f32::from(shown.sheet.width)
@@ -158,14 +167,26 @@ fn surface(shown: &Shown, appearance: Appearance, viewport: gpui::Size<Pixels>) 
         .max(0.);
     let max_height = MAX_HEIGHT.min(f32::from(viewport.height) - 2. * PADDING);
 
-    let primary = chrome.primary.clone().map(|label| {
-        let handle = handle.clone();
-        native_button("ng-sheet-primary", label.to_string())
-            .default_button(interactive)
-            .enabled(chrome.primary_enabled)
-            .width(relative(1.))
-            .on_click(move |_, window, cx| handle.activate_primary(window, cx))
-    });
+    if handle.set_metrics(SheetMetrics {
+        content_width: px((width - 2. * PADDING).max(0.)),
+        max_height: px((max_height - 2. * PADDING).max(0.)),
+    }) {
+        window.refresh();
+    }
+
+    // The primary action is the root page's; Close stays the dialog's on every page.
+    let primary = chrome
+        .primary
+        .clone()
+        .filter(|_| page.is_none())
+        .map(|label| {
+            let handle = handle.clone();
+            native_button("ng-sheet-primary", label.to_string())
+                .default_button(interactive)
+                .enabled(chrome.primary_enabled)
+                .width(relative(1.))
+                .on_click(move |_, window, cx| handle.activate_primary(window, cx))
+        });
     let cancel = chrome
         .cancel
         .clone()
@@ -189,7 +210,16 @@ fn surface(shown: &Shown, appearance: Appearance, viewport: gpui::Size<Pixels>) 
             .children(cancel.map(|button| div().flex_1().child(button)))
     });
 
-    let content = shown.view.clone().into_any_element();
+    let surface_color = pick(0xFFFF_FFFF, 0xFF2B_2B2B);
+    let content = page_stack(
+        &handle,
+        shown.view.clone(),
+        PageStyle::Axis { distance: 80. },
+        Motion::FLUENT.standard,
+        surface_color,
+        0.,
+        window,
+    );
     let body = match shown.sheet.height {
         Some(height) => div()
             .flex_none()
@@ -204,14 +234,49 @@ fn surface(shown: &Shown, appearance: Appearance, viewport: gpui::Size<Pixels>) 
             .child(div().w_full().child(content))
             .into_any_element(),
     };
-    let title = chrome.title.clone().map(|title| {
+    // A pushed page leads with the back button a Frame's page shows, then its own title.
+    let (title, subtitle) = match &page {
+        Some(entry) => (Some(entry.page.title.clone()), entry.page.subtitle.clone()),
+        None => (chrome.title.clone(), chrome.subtitle.clone()),
+    };
+    let back = page.is_some().then(|| {
+        let handle = handle.clone();
+        native_button("ng-sheet-back", "")
+            .symbol("arrow.left")
+            .accessible_label("Back")
+            .bezel_style(ButtonBezel::Toolbar)
+            .on_click(move |_, _, cx| handle.pop_page(cx))
+    });
+    let title = (title.is_some() || back.is_some()).then(|| {
         div()
             .flex_none()
             .pb(px(12.))
-            .text_size(px(20.))
-            .line_height(px(28.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(title)
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .children(back)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .children(title.map(|title| {
+                        div()
+                            .text_size(px(20.))
+                            .line_height(px(28.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .truncate()
+                            .child(title)
+                    }))
+                    .children(subtitle.map(|subtitle| {
+                        // BodyTextBlockStyle in TextFillColorSecondary.
+                        div()
+                            .text_size(px(14.))
+                            .line_height(px(20.))
+                            .text_color(pick(0x9E00_0000, 0xC5FF_FFFF))
+                            .child(subtitle)
+                    })),
+            )
     });
 
     let record = shown.panel.clone();
@@ -231,7 +296,16 @@ fn surface(shown: &Shown, appearance: Appearance, viewport: gpui::Size<Pixels>) 
         .when(interactive, |this| {
             this.on_key_down(move |event: &KeyDownEvent, window, cx| {
                 let keystroke = &event.keystroke;
-                if keystroke.modifiers.modified() {
+                let mods = keystroke.modifiers;
+                // Alt+Left and the back key go back, as in a Frame.
+                let alt_only = mods.alt && !mods.control && !mods.shift && !mods.platform;
+                if (keystroke.key == "left" && alt_only || keystroke.key == "browserback")
+                    && keys.back(cx)
+                {
+                    cx.stop_propagation();
+                    return;
+                }
+                if mods.modified() {
                     return;
                 }
                 if keystroke.key == "escape" {
@@ -250,7 +324,7 @@ fn surface(shown: &Shown, appearance: Appearance, viewport: gpui::Size<Pixels>) 
         .max_h(px(max_height))
         .rounded(px(RADIUS))
         .overflow_hidden()
-        .bg(pick(0xFFFF_FFFF, 0xFF2B_2B2B))
+        .bg(surface_color)
         // TextFillColorPrimary, for the title and whatever text the content leaves to inherit.
         .text_color(pick(0xE400_0000, 0xFFFF_FFFF))
         .border_1()

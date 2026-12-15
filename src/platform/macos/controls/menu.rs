@@ -526,7 +526,17 @@ pub(crate) fn sync_menu(
     entries: &[MenuEntry],
     action: Option<(&AnyObject, Sel)>,
 ) {
-    sync_level(mtm, menu, entries, action, &mut 0);
+    sync_level(mtm, menu, entries, action, action, &mut 0);
+}
+
+/// A pop-up button's menu: its own rows pick through the button, a submenu's through `nested`.
+fn sync_popup_menu(
+    mtm: MainThreadMarker,
+    menu: &NSMenu,
+    entries: &[MenuEntry],
+    nested: Option<(&AnyObject, Sel)>,
+) {
+    sync_level(mtm, menu, entries, None, nested, &mut 0);
 }
 
 fn sync_level(
@@ -534,6 +544,7 @@ fn sync_level(
     menu: &NSMenu,
     entries: &[MenuEntry],
     action: Option<(&AnyObject, Sel)>,
+    nested: Option<(&AnyObject, Sel)>,
     next: &mut isize,
 ) {
     let want = entries.len() as isize;
@@ -631,7 +642,7 @@ fn sync_level(
             }
             set_action(&item, action);
         } else {
-            sync_submenu(mtm, &item, submenu, action, next);
+            sync_submenu(mtm, &item, submenu, nested, next);
         }
     }
 }
@@ -669,7 +680,7 @@ fn sync_submenu(
     if sub.autoenablesItems() {
         sub.setAutoenablesItems(false);
     }
-    sync_level(mtm, &sub, entries, action, next);
+    sync_level(mtm, &sub, entries, action, action, next);
 }
 
 fn sync_view(mtm: MainThreadMarker, item: &NSMenuItem, view: &MenuView) {
@@ -784,7 +795,7 @@ impl NativeElement for NativePopup {
             probe.setControlSize(self.control_size.into());
             sync_font_size(&probe, self.font_size.map(Pixels::to_f64));
             if let Some(menu) = probe.menu() {
-                sync_menu(mtm, &menu, &self.entries, None);
+                sync_popup_menu(mtm, &menu, &self.entries, None);
             }
             self.sync_image_position(&probe);
             probe.fittingSize()
@@ -811,7 +822,17 @@ impl NativeElement for NativePopup {
             popup.setPullsDown(self.pull_down);
         }
         if let Some(menu) = popup.menu() {
-            sync_menu(popup.mtm(), &menu, &self.entries, None);
+            let nested = self
+                .entries
+                .iter()
+                .any(
+                    |entry| matches!(entry, MenuEntry::Item { submenu, .. } if !submenu.is_empty()),
+                )
+                .then(|| SubmenuPick::for_popup(&popup));
+            let nested = nested
+                .as_ref()
+                .map(|pick| (pick.as_ref(), sel!(ngSubmenuPick:)));
+            sync_popup_menu(popup.mtm(), &menu, &self.entries, nested);
         }
         self.sync_image_position(&popup);
 
@@ -845,10 +866,21 @@ impl NativeElement for NativePopup {
         }
         self.sync_face(&popup, window.is_window_active());
 
-        // `integerValue` is the cell state, the same for every row; the selection is this.
+        // `integerValue` is the cell state, the same for every row; the selection is this. A
+        // pull-down reads its row's depth-first tag, which a submenu's row hands over in `PICKED`.
+        let pull_down = self.pull_down;
         slot.on_event(
-            Rc::new(|sender| {
-                let index: isize = unsafe { msg_send![sender, indexOfSelectedItem] };
+            Rc::new(move |sender| {
+                if let Some(tag) = PICKED.take() {
+                    return Box::new(tag);
+                }
+                let index: isize = if pull_down {
+                    let item: Option<Retained<NSMenuItem>> =
+                        unsafe { msg_send![sender, selectedItem] };
+                    item.map_or(-1, |item| item.tag())
+                } else {
+                    unsafe { msg_send![sender, indexOfSelectedItem] }
+                };
                 Box::new(index)
             }),
             self.on_change.take(),
@@ -916,6 +948,63 @@ impl PopupFace {
         face.addSubview(face.ivars());
         popup.addSubview(&face);
         Some(face)
+    }
+}
+
+thread_local! {
+    /// The depth-first tag of the submenu row just picked, for the pop-up's read.
+    static PICKED: Cell<Option<isize>> = const { Cell::new(None) };
+    static SUBMENU_PICKS: RefCell<Vec<Retained<SubmenuPick>>> = const { RefCell::new(Vec::new()) };
+}
+
+struct SubmenuPickIvars {
+    popup: Weak<NSPopUpButton>,
+}
+
+define_class!(
+    /// A pop-up button sends only its own rows' picks; a submenu's row sends its tag here, and
+    /// this fires the button's action as its own rows do.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "NGSubmenuPick"]
+    #[ivars = SubmenuPickIvars]
+    struct SubmenuPick;
+
+    impl SubmenuPick {
+        #[unsafe(method(ngSubmenuPick:))]
+        fn ng_submenu_pick(&self, sender: *mut AnyObject) {
+            let Some(popup) = self.ivars().popup.load() else {
+                return;
+            };
+            let tag: isize = unsafe { msg_send![sender, tag] };
+            PICKED.set(Some(tag));
+            let target = popup.target();
+            unsafe { popup.sendAction_to(popup.action(), target.as_deref()) };
+            PICKED.set(None);
+        }
+    }
+);
+
+impl SubmenuPick {
+    /// The popup's pick, made once and kept while the popup lives (`setTarget:` is weak).
+    fn for_popup(popup: &NSPopUpButton) -> Retained<Self> {
+        SUBMENU_PICKS.with_borrow_mut(|picks| {
+            picks.retain(|pick| pick.ivars().popup.load().is_some());
+            if let Some(pick) = picks.iter().find(|pick| {
+                pick.ivars()
+                    .popup
+                    .load()
+                    .is_some_and(|have| std::ptr::eq(&*have, popup))
+            }) {
+                return pick.clone();
+            }
+            let this = Self::alloc(popup.mtm()).set_ivars(SubmenuPickIvars {
+                popup: Weak::new(popup),
+            });
+            let pick: Retained<Self> = unsafe { msg_send![super(this), init] };
+            picks.push(pick.clone());
+            pick
+        })
     }
 }
 

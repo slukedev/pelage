@@ -47,6 +47,8 @@ const COLLAPSE: u16 = 2;
 const MENU_ASK: u16 = 3;
 const MENU_PICK: u16 = 4;
 const SCROLLED: u16 = 5;
+/// Back while the app's own pages are pushed in the content.
+const CONTENT_BACK: u16 = 6;
 
 fn node_key() -> u64 {
     hash_of("pelage.android.navigation")
@@ -134,6 +136,11 @@ struct State {
     written: Cell<u64>,
     rows: RefCell<Vec<String>>,
     wired: Cell<bool>,
+    /// On a phone-sized window, whether the page is pushed over the list.
+    showing: Cell<bool>,
+    hidden: Cell<bool>,
+    content_back: Cell<bool>,
+    on_content_back: RefCell<Option<Rc<dyn Fn(&mut Window, &mut App)>>>,
 }
 
 impl State {
@@ -228,6 +235,10 @@ impl NativeSidebar {
             written: Cell::new(0),
             rows: RefCell::default(),
             wired: Cell::new(false),
+            showing: Cell::new(false),
+            hidden: Cell::new(false),
+            content_back: Cell::new(false),
+            on_content_back: RefCell::new(None),
         }));
         if cx.try_global::<Sidebars>().is_none() {
             cx.on_window_closed(|cx, closed| {
@@ -284,10 +295,11 @@ impl NativeSidebar {
             let model = self.0.model.borrow();
             model.key_for_id(id).and_then(|key| model.id_for(key))
         });
+        self.0.showing.set(id.is_some());
         if *self.0.selected.borrow() != id {
             self.0.selected.replace(id);
-            self.0.refresh();
         }
+        self.0.refresh();
     }
 
     pub fn selected(&self) -> Option<SharedString> {
@@ -442,6 +454,45 @@ impl NativeSidebar {
 
     /// macOS only; ignored elsewhere.
     pub fn focus_content(&self) {}
+
+    /// Below 600 dp, pushes the page over the list (`true`) or pops back to it (`false`), as a
+    /// selection and Back do, without changing the selection. From 600 dp both show; it decides
+    /// which shows once the window narrows.
+    pub fn show_content(&self, shown: bool) {
+        if self.0.showing.replace(shown) != shown {
+            self.0.refresh();
+        }
+    }
+
+    pub fn is_showing_content(&self) -> bool {
+        self.0.showing.get()
+    }
+
+    /// Hides the list entirely: the page fills the window with no top app bar, back arrow or
+    /// back gesture of the list's, as a first-run welcome does. `false` brings it back.
+    pub fn set_hidden(&self, hidden: bool) {
+        if self.0.hidden.replace(hidden) != hidden {
+            self.0.refresh();
+        }
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        self.0.hidden.get()
+    }
+
+    /// Whether the content has pushed pages of its own. While it has, the top app bar's back
+    /// arrow and the back gesture run [`Self::on_content_back`] instead of returning to the
+    /// list, so a pushed page never shows two back arrows.
+    pub fn set_content_back(&self, can_go_back: bool) {
+        if self.0.content_back.replace(can_go_back) != can_go_back {
+            self.0.refresh();
+        }
+    }
+
+    /// Pops the app's own page, a turn after Back while [`Self::set_content_back`] is on.
+    pub fn on_content_back(&self, handler: impl Fn(&mut Window, &mut App) + 'static) {
+        *self.0.on_content_back.borrow_mut() = Some(Rc::new(handler));
+    }
 }
 
 fn diff_of(old: &Model, next: &Model) -> SidebarDiff {
@@ -478,7 +529,7 @@ fn diff_of(old: &Model, next: &Model) -> SidebarDiff {
 
 /// Whether `window` shows a sidebar, so its pages sit under a top app bar.
 pub(crate) fn installed(window: &Window, cx: &App) -> bool {
-    NativeSidebar::get(window, cx).is_some()
+    NativeSidebar::get(window, cx).is_some_and(|sidebar| !sidebar.is_hidden())
 }
 
 /// Writes the window's sidebar into this frame's batch: only what changed since the last frame.
@@ -513,6 +564,9 @@ pub(crate) fn sync(title: Option<&SharedString>, scrolled: f32, window: &mut Win
             .str(Prop::Text, &selected)
             .bool(Prop::Expanded, !state.collapsed.get())
             .bool(Prop::Activatable, state.on_menu.borrow().is_some())
+            .bool(Prop::Shown, state.showing.get())
+            .bool(Prop::On, state.content_back.get())
+            .i32(Prop::Style, i32::from(state.hidden.get()))
             .f32(Prop::Width, thickness)
             .f64(Prop::Value, f64::from(scrolled));
         if let Some(menu) = &*menu {
@@ -550,7 +604,9 @@ fn wire(host: &NativeHost, key: u64, sidebar: &NativeSidebar) {
                 let model = state.model.borrow();
                 model.key_for_id(&id).and_then(|key| model.id_for(key))
             };
+            state.showing.set(id.is_some());
             if *state.selected.borrow() == id {
+                window.refresh();
                 return;
             }
             state.selected.replace(id.clone());
@@ -636,6 +692,16 @@ fn wire(host: &NativeHost, key: u64, sidebar: &NativeSidebar) {
         }),
     );
     on(
+        CONTENT_BACK,
+        Rc::new(|state, _, window, cx| {
+            let handler = state.on_content_back.borrow().clone();
+            if let Some(handler) = handler {
+                handler(window, cx);
+                window.refresh();
+            }
+        }),
+    );
+    on(
         SCROLLED,
         Rc::new(|state, payload, _, _| {
             if let EventPayload::Number(offset) = payload {
@@ -668,6 +734,10 @@ mod tests {
             written: Cell::new(0),
             rows: RefCell::default(),
             wired: Cell::new(false),
+            showing: Cell::new(false),
+            hidden: Cell::new(false),
+            content_back: Cell::new(false),
+            on_content_back: RefCell::new(None),
         }
     }
 

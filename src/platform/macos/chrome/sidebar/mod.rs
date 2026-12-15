@@ -282,6 +282,7 @@ struct SidebarState {
     pane_shared: Rc<PaneShared>,
     observers: Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
     insets: (Retained<NSWindow>, Retained<InsetObserver>),
+    hidden: Cell<bool>,
 }
 
 define_class!(
@@ -968,6 +969,43 @@ impl NativeSidebar {
             window.makeFirstResponder(Some(gpui));
         }
     }
+
+    /// The sidebar always sits beside the content on macOS, so the content always shows.
+    pub fn show_content(&self, _: bool) {}
+
+    pub fn is_showing_content(&self) -> bool {
+        true
+    }
+
+    /// Collapses the sidebar at once and hides the toolbar's sidebar button, so the content
+    /// fills the window, as a first-run welcome does; `false` brings both back.
+    pub fn set_hidden(&self, hidden: bool) {
+        let state = &*self.0;
+        if state.hidden.replace(hidden) == hidden {
+            return;
+        }
+        state.views.sidebar_item.setCollapsed(hidden);
+        let toggle = unsafe { NSToolbarToggleSidebarItemIdentifier };
+        for item in state.views.toolbar.items().iter() {
+            // NSToolbarItem.hidden arrived in macOS 15.
+            let hides: bool =
+                unsafe { msg_send![&*item, respondsToSelector: objc2::sel!(setHidden:)] };
+            if hides && *item.itemIdentifier() == *toggle {
+                item.setHidden(hidden);
+            }
+        }
+        state.relayout();
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        self.0.hidden.get()
+    }
+
+    /// The sidebar has no back button on macOS, so the app's own Back is the only one; ignored.
+    pub fn set_content_back(&self, _: bool) {}
+
+    /// Never called on macOS; see [`Self::set_content_back`].
+    pub fn on_content_back(&self, _: impl Fn(&mut Window, &mut App) + 'static) {}
 }
 
 struct PaneShared {
@@ -1573,6 +1611,7 @@ fn build(window: &mut Window, cx: &mut App, options: SidebarOptions) -> NativeSi
         pane_shared,
         observers,
         insets,
+        hidden: Cell::new(false),
     };
     NativeSidebar(Rc::new(state))
 }

@@ -64,8 +64,8 @@ internal fun Modifier.outsideSheet(host: ControlHost): Modifier = drawWithConten
 
 /**
  * A modal bottom sheet's scrim over the page and its chrome, leaving a hole where GPUI draws the
- * sheet, so neither dims it. A tap on the scrim, Back and the predictive back gesture dismiss
- * the sheet; the gesture's progress lowers it as it previews. Touches in the hole fall through
+ * sheet, so neither dims it. A tap on the scrim dismisses the sheet; Back and the predictive back
+ * gesture pop a page pushed inside it, else dismiss it, their progress previewing either. Touches in the hole fall through
  * to GPUI.
  */
 @Composable
@@ -77,7 +77,7 @@ internal fun SheetScrim(host: ControlHost) {
     PredictiveBackHandler(enabled = true) { progress ->
         try {
             progress.collect { host.sendNumber(node, it.progress.toDouble(), SheetChannel.BACK) }
-            host.sendCancel(node, SheetChannel.DISMISS)
+            host.sendCancel(node, SheetChannel.BACK_DONE)
         } catch (cancelled: CancellationException) {
             host.sendNumber(node, 0.0, SheetChannel.BACK)
             throw cancelled

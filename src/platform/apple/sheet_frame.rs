@@ -31,6 +31,9 @@ pub(crate) struct SheetRoot<V: 'static> {
     title_height: Rc<Cell<f32>>,
     #[cfg_attr(target_os = "ios", allow(dead_code))]
     bar_height: Rc<Cell<f32>>,
+    /// iOS: a page pushed in the sheet, which leaves the `Fit` detent to the root.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    page: bool,
 }
 
 impl<V: Render + 'static> SheetRoot<V> {
@@ -49,20 +52,33 @@ impl<V: Render + 'static> SheetRoot<V> {
             content_height: Rc::new(Cell::new(0.)),
             title_height: Rc::new(Cell::new(0.)),
             bar_height: Rc::new(Cell::new(0.)),
+            page: false,
+        }
+    }
+
+    /// The root of a page pushed in an iOS sheet: its content between the bar and the keyboard.
+    #[cfg(target_os = "ios")]
+    pub(crate) fn page(handle: SheetHandle, content: Entity<V>, cx: &mut Context<Self>) -> Self {
+        Self {
+            page: true,
+            ..Self::new(crate::controls::sheet::sheet(), handle, content, cx)
         }
     }
 }
 
-/// Escape is Cancel, as in every sheet. Return is left to the default button (macOS) or the
-/// focused field (iOS).
+/// Escape is Cancel, as in every sheet, and Command-[ goes back from a pushed page. Return is
+/// left to the default button (macOS) or the focused field (iOS).
 fn keys(handle: SheetHandle) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
     move |event: &KeyDownEvent, window, cx| {
         let keystroke = &event.keystroke;
-        let cancel = keystroke.key == "escape" && !keystroke.modifiers.modified()
-            || keystroke.key == "." && keystroke.modifiers.platform;
+        let mods = keystroke.modifiers;
+        let cancel =
+            keystroke.key == "escape" && !mods.modified() || keystroke.key == "." && mods.platform;
         if cancel {
             cx.stop_propagation();
             handle.request_dismiss(true, window, cx);
+        } else if keystroke.key == "[" && mods.platform && !mods.shift && handle.back(cx) {
+            cx.stop_propagation();
         }
     }
 }
@@ -85,7 +101,13 @@ mod mac {
     use gpui::{FontWeight, StatefulInteractiveElement, div, prelude::FluentBuilder};
 
     use super::*;
-    use crate::controls::native_button;
+    use crate::controls::sheet::SheetMetrics;
+    use crate::controls::{ButtonBezel, native_button};
+    use crate::core::motion::{Easing, Spring};
+    use crate::core::sheet_pages::{PageStyle, page_stack};
+
+    /// A push across the sheet, about as long as UIKit's.
+    const PUSH: Easing = Easing::Spring(Spring::new(0.35, 1.));
     use crate::core::theme::SystemColor;
     use crate::platform::macos::system::tokens::{system_color, system_font, system_font_size};
 
@@ -103,31 +125,87 @@ mod mac {
             }
             let chrome = self.handle.chrome();
             let fixed = self.sheet.height;
-            let content = self.content.clone().into_any_element();
-            let title = chrome.title.clone().map(|title| {
+            let page = self.handle.top_page();
+            let surface = system_color(SystemColor::WindowBackground);
+            let content = page_stack(
+                &self.handle,
+                self.content.clone().into(),
+                PageStyle::Cover {
+                    under: 0.3,
+                    dim: 0.04,
+                },
+                PUSH,
+                surface,
+                0.,
+                window,
+            );
+            let (title_text, subtitle) = match &page {
+                Some(entry) => (Some(entry.page.title.clone()), entry.page.subtitle.clone()),
+                None => (chrome.title.clone(), chrome.subtitle.clone()),
+            };
+            // A pushed page leads with a back button on the title's margin.
+            let back = page.is_some().then(|| {
+                let handle = self.handle.clone();
+                native_button("ng-sheet-back", "")
+                    .symbol("chevron.left")
+                    .accessible_label("Back")
+                    .bezel_style(ButtonBezel::Toolbar)
+                    .on_click(move |_, _, cx| handle.pop_page(cx))
+            });
+            // With no primary action there is nothing to balance, so the title centers.
+            let centered = chrome.primary.is_none() && page.is_none();
+            let title = (title_text.is_some() || back.is_some()).then(|| {
                 div()
                     .flex_none()
                     .w_full()
                     .px(px(MARGIN))
                     .pt(px(MARGIN))
                     .pb(px(TITLE_BELOW))
-                    .font(system_font(FontWeight::BOLD))
-                    .text_size(system_font_size())
-                    .text_color(system_color(SystemColor::Label))
-                    .child(title)
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .when(centered, |this| this.justify_center())
+                    .children(back)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .when(centered, |this| this.items_center())
+                            .children(title_text.map(|title| {
+                                div()
+                                    .font(system_font(FontWeight::BOLD))
+                                    .text_size(system_font_size())
+                                    .text_color(system_color(SystemColor::Label))
+                                    .truncate()
+                                    .child(title)
+                            }))
+                            .children(subtitle.map(|subtitle| {
+                                div()
+                                    .text_size(system_font_size() * 0.85)
+                                    .text_color(system_color(SystemColor::SecondaryLabel))
+                                    .truncate()
+                                    .child(subtitle)
+                            })),
+                    )
             });
             let cancel = chrome.cancel.clone().map(|label| {
                 let handle = self.handle.clone();
                 native_button("ng-sheet-cancel", label.to_string())
                     .on_click(move |_, window, cx| handle.request_dismiss(true, window, cx))
             });
-            let primary = chrome.primary.clone().map(|label| {
-                let handle = self.handle.clone();
-                native_button("ng-sheet-primary", label.to_string())
-                    .default_button(true)
-                    .enabled(chrome.primary_enabled)
-                    .on_click(move |_, window, cx| handle.activate_primary(window, cx))
-            });
+            // The primary action is the root page's; Cancel or Done stays the sheet's.
+            let primary = chrome
+                .primary
+                .clone()
+                .filter(|_| page.is_none())
+                .map(|label| {
+                    let handle = self.handle.clone();
+                    native_button("ng-sheet-primary", label.to_string())
+                        .default_button(true)
+                        .enabled(chrome.primary_enabled)
+                        .on_click(move |_, window, cx| handle.activate_primary(window, cx))
+                });
             let has_buttons = cancel.is_some() || primary.is_some();
             let bar = has_buttons.then(|| {
                 div()
@@ -141,6 +219,8 @@ mod mac {
                     .children(cancel)
                     .children(primary)
             });
+            // Last frame's chrome, before this frame measures it again.
+            let around = self.title_height.get() + self.bar_height.get();
             self.title_height.set(0.);
             self.bar_height.set(0.);
             let heights = (
@@ -149,6 +229,15 @@ mod mac {
                 self.bar_height.clone(),
             );
             let width = self.sheet.width;
+            let room = window.display(cx).map_or(800., |display| {
+                f32::from(display.bounds().size.height) * 0.85
+            });
+            if self.handle.set_metrics(SheetMetrics {
+                content_width: width,
+                max_height: px((room - around).max(0.)),
+            }) {
+                window.refresh();
+            }
             let column = div()
                 .id("ng-sheet")
                 .track_focus(&self.focus)
@@ -156,7 +245,7 @@ mod mac {
                 .size_full()
                 .flex()
                 .flex_col()
-                .bg(system_color(SystemColor::WindowBackground))
+                .bg(surface)
                 .font(system_font(FontWeight::NORMAL))
                 .text_size(system_font_size())
                 .text_color(system_color(SystemColor::Label))
@@ -216,6 +305,16 @@ mod ios {
             let handle = self.handle.clone();
             let height = self.content_height.clone();
             let chrome = f32::from(top + bottom);
+            let page = self.page;
+            if self
+                .handle
+                .set_metrics(crate::controls::sheet::SheetMetrics {
+                    content_width: viewport.width,
+                    max_height: (viewport.height - top - bottom).max(px(0.)),
+                })
+            {
+                window.refresh();
+            }
             crate::native_root(
                 div()
                     .track_focus(&self.focus)
@@ -234,7 +333,11 @@ mod ios {
                     )
                     .child(
                         canvas(
-                            move |_, _, _| handle.set_fit(height.get() + chrome),
+                            move |_, _, _| {
+                                if !page {
+                                    handle.set_fit(height.get() + chrome);
+                                }
+                            },
                             |_, _, _, _| {},
                         )
                         .absolute()

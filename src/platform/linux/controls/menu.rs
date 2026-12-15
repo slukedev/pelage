@@ -18,6 +18,7 @@ use crate::core::a11y::accessible_name;
 use crate::core::element::{ComposedElement, composed_element};
 use crate::core::menu::{MenuEntry, MenuOrigin};
 use crate::core::value::CheckState;
+use crate::platform::linux::chrome::header_bar::in_header_bar;
 use crate::platform::linux::controls::FocusStop;
 use crate::platform::linux::controls::button::{Look, fills};
 use crate::platform::linux::glyph::Glyph;
@@ -537,6 +538,8 @@ impl ComposedElement for NativePopup {
         };
         let look = if self.tinted {
             Look::Suggested
+        } else if in_header_bar() {
+            Look::Flat
         } else {
             Look::Raised
         };
@@ -577,11 +580,14 @@ impl ComposedElement for NativePopup {
         let open_entity = state.clone();
         let opener = move |window: &mut Window, cx: &mut App| {
             let bounds = open_entity.read(cx).bounds;
-            let mut rows = popup_rows(&entries, first, selected);
-            let highlight = rows.iter().position(|r| r.checked == CheckState::On);
-            if first > 0 {
-                rows.iter_mut().for_each(|r| r.checked = CheckState::Off);
-            }
+            let rows = if first > 0 {
+                pull_down_rows(&entries)
+            } else {
+                popup_rows(&entries, first, selected)
+            };
+            let highlight = (first == 0)
+                .then(|| rows.iter().position(|r| r.checked == CheckState::On))
+                .flatten();
             let mut menu = OpenMenu::new(rows, Placement::Below(bounds), window, cx);
             menu.highlight = highlight.or_else(|| menu.step(None, 1));
             open_entity.update(cx, |state, cx| {
@@ -683,6 +689,16 @@ fn popup_rows(entries: &[MenuEntry], first: usize, selected: usize) -> Vec<Row> 
                 })
         })
         .collect()
+}
+
+/// A pull-down's rows past its face, with submenus, each reporting its depth-first index with
+/// the face counted, as a context menu's do.
+fn pull_down_rows(entries: &[MenuEntry]) -> Vec<Row> {
+    let mut rows = rows_of(entries);
+    if matches!(entries.first(), Some(MenuEntry::Item { .. })) && !rows.is_empty() {
+        rows.remove(0);
+    }
+    rows
 }
 
 struct ContextState {
@@ -889,5 +905,29 @@ mod tests {
         );
         assert_eq!(rows[3].checked, CheckState::On);
         assert!(rows.iter().all(|r| r.children.is_empty()));
+    }
+
+    #[test]
+    fn a_pull_down_keeps_submenus_and_counts_them_depth_first() {
+        let entries = [
+            MenuEntry::item("").symbol("ellipsis"),
+            MenuEntry::item("Open"),
+            MenuEntry::item("Sort By").submenu([MenuEntry::item("Name"), MenuEntry::item("Date")]),
+            MenuEntry::separator(),
+            MenuEntry::item("Delete"),
+        ];
+        let rows = pull_down_rows(&entries);
+        let ids: Vec<_> = rows.iter().map(|r| (r.title.to_string(), r.id)).collect();
+        assert_eq!(
+            ids,
+            [
+                ("Open".into(), 1),
+                ("Sort By".into(), 2),
+                (String::new(), usize::MAX),
+                ("Delete".into(), 6),
+            ]
+        );
+        let inner: Vec<_> = rows[1].children.iter().map(|r| r.id).collect();
+        assert_eq!(inner, [3, 4]);
     }
 }
