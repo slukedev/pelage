@@ -35,6 +35,8 @@ pub(crate) mod root;
 #[cfg(target_os = "windows")]
 pub(crate) mod runtime;
 #[cfg(target_os = "windows")]
+pub(crate) mod sheet;
+#[cfg(target_os = "windows")]
 pub mod sidebar;
 #[cfg(target_os = "windows")]
 pub(crate) mod surface;

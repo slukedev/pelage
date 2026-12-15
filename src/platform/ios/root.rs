@@ -150,6 +150,10 @@ impl NativeRoot {
 /// an iPhone's sidebar is a pushed list, so the insets are the system's and its bar's; with tabs,
 /// the page's bar above and the tab bar below.
 fn publish_safe_area(window: &mut Window, cx: &mut App) {
+    // The metrics are the app's, and a sheet's own insets are not the page's under it.
+    if crate::controls::sheet::is_sheet_window(window) {
+        return;
+    }
     let viewport = window.viewport_size();
     let visible = window.fully_visible_bounds();
     let bars = tabs::insets(window, cx);

@@ -77,6 +77,14 @@ pub(crate) use macos::feedback;
 #[cfg(target_os = "windows")]
 pub(crate) use windows::feedback;
 
+// Sheets each platform draws in the window that presents them.
+#[cfg(target_os = "android")]
+pub(crate) use android::sheet as sheets;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::feedback::sheet as sheets;
+#[cfg(target_os = "windows")]
+pub(crate) use windows::sheet as sheets;
+
 // `pelage::kit`: each platform's tokens, and how it hosts a view the app made.
 #[cfg(target_os = "android")]
 pub(crate) use android::kit;

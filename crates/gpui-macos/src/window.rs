@@ -975,6 +975,7 @@ pub(crate) struct MacWindow(Arc<Mutex<MacWindowState>>, MainThreadMarker);
 
 thread_local! {
     static DEFER_INITIAL_SHOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static NEXT_SHEET_PARENT: std::cell::Cell<id> = const { std::cell::Cell::new(ptr::null_mut()) };
     static INITIAL_WINDOWS: std::cell::RefCell<Vec<(Weak<Mutex<MacWindowState>>, bool)>> =
         Default::default();
 }
@@ -987,6 +988,14 @@ pub fn defer_initial_window_show() {
     let is_main: BOOL = unsafe { msg_send![class!(NSThread), isMainThread] };
     assert!(is_main == YES, "initial show requires main thread");
     DEFER_INITIAL_SHOW.with(|defer| defer.set(true));
+}
+
+/// The `NSWindow` the next `WindowKind::Dialog` window opened on this thread attaches to as a
+/// sheet, in place of the app's main window. The main window is nil while the app is inactive
+/// (as at launch, or under automation), and the window asking for the sheet knows its parent.
+/// `parent` must stay alive until that window has opened.
+pub fn set_next_sheet_parent(parent: *mut std::ffi::c_void) {
+    NEXT_SHEET_PARENT.with(|next| next.set(parent.cast()));
 }
 
 pub(crate) fn show_initial_windows() {
@@ -1349,6 +1358,12 @@ impl MacWindow {
                     );
                 }
                 WindowKind::Dialog => {
+                    let requested = NEXT_SHEET_PARENT.with(|next| next.replace(ptr::null_mut()));
+                    let main_window = if requested.is_null() {
+                        main_window
+                    } else {
+                        requested
+                    };
                     if !main_window.is_null() {
                         let parent = {
                             let active_sheet: id = msg_send![main_window, attachedSheet];

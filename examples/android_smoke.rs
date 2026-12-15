@@ -234,6 +234,8 @@ fn report_tap_target(bounds: Bounds<Pixels>, scale: f32, expect: &'static str) {
 mod feedback;
 #[path = "smoke_pages/form.rs"]
 mod form;
+#[path = "smoke_pages/sheet.rs"]
+mod sheet;
 #[path = "smoke_pages/steps.rs"]
 mod steps;
 
@@ -243,6 +245,7 @@ fn launch(cx: &mut App) {
         Ok("controls") => return controls::open(cx),
         Ok("feedback") => return feedback::open(cx),
         Ok("form") => return form::open(cx),
+        Ok("sheet") => return sheet::open(cx),
         Ok("nav") => return nav::open(cx),
         _ => {}
     }

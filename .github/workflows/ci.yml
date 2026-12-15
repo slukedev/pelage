@@ -273,6 +273,12 @@ jobs:
         shell: pwsh
         run: scripts/windows/smoke.ps1 -Exe target/release/examples/fluent_gallery.exe -Out shots -Seconds 8
 
+      # A sheet drawn as a ContentDialog over the window, its page's controls hidden under it.
+      - name: Smoke the sheet
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: scripts/windows/sheet.ps1 -Exe target/release/examples/tabs.exe -Out shots -Seconds 6
+
       - name: Upload the Windows smoke
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -324,6 +330,17 @@ jobs:
         env:
           SMOKE_REQUIRE: 1
           SMOKE_EXAMPLES: reading_list
+      - name: Smoke the sheet
+        run: scripts/linux/smoke.sh shots/sheet
+        env:
+          SMOKE_REQUIRE: 1
+          SMOKE_EXAMPLES: tabs
+      - name: Smoke the sheet as a bottom sheet
+        run: scripts/linux/smoke.sh shots/sheet-narrow
+        env:
+          SMOKE_REQUIRE: 1
+          SMOKE_EXAMPLES: tabs
+          SHOT_WINDOW_SIZE: 400x720
       - name: Upload the Linux smoke
         if: always() && hashFiles('shots/**') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -426,7 +443,7 @@ jobs:
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -stdouterr-file ${{ github.workspace }}/shots/emulator.txt
           # One line: the runner starts a shell per line, and every page runs even when one fails.
-          script: s=0; scripts/android/smoke.sh "$SMOKE_EXAMPLE" emulator-5554 shots "$SMOKE_SECONDS" || s=1; NG_SMOKE_PAGE=controls SMOKE_FLINGS=6 scripts/android/smoke.sh "$SMOKE_EXAMPLE" emulator-5554 shots "$SMOKE_SECONDS" || s=1; NG_SMOKE_PAGE=feedback SMOKE_FLING=0 scripts/android/smoke.sh "$SMOKE_EXAMPLE" emulator-5554 shots "$SMOKE_SECONDS" || s=1; NG_SMOKE_PAGE=form scripts/android/smoke.sh "$SMOKE_EXAMPLE" emulator-5554 shots "$SMOKE_SECONDS" || s=1; scripts/android/nav.sh emulator-5554 shots || s=1; SMOKE_APK=$GALLERY_APK SMOKE_FLING=0 scripts/android/smoke.sh gallery emulator-5554 shots "$SMOKE_SECONDS" || s=1; exit $s
+          script: s=0; scripts/android/smoke.sh "$SMOKE_EXAMPLE" emulator-5554 shots "$SMOKE_SECONDS" || s=1; NG_SMOKE_PAGE=controls SMOKE_FLINGS=6 scripts/android/smoke.sh "$SMOKE_EXAMPLE" emulator-5554 shots "$SMOKE_SECONDS" || s=1; NG_SMOKE_PAGE=feedback SMOKE_FLING=0 scripts/android/smoke.sh "$SMOKE_EXAMPLE" emulator-5554 shots "$SMOKE_SECONDS" || s=1; NG_SMOKE_PAGE=form scripts/android/smoke.sh "$SMOKE_EXAMPLE" emulator-5554 shots "$SMOKE_SECONDS" || s=1; NG_SMOKE_PAGE=sheet SMOKE_FLING=0 scripts/android/smoke.sh "$SMOKE_EXAMPLE" emulator-5554 shots "$SMOKE_SECONDS" || s=1; scripts/android/nav.sh emulator-5554 shots || s=1; SMOKE_APK=$GALLERY_APK SMOKE_FLING=0 scripts/android/smoke.sh gallery emulator-5554 shots "$SMOKE_SECONDS" || s=1; exit $s
       - name: Upload the Android smoke
         if: always() && hashFiles('shots/**') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

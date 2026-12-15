@@ -9,6 +9,7 @@
 # through the argument domain (-AppleInterfaceStyle Dark), so the system setting is left alone.
 # SMOKE_NAME names the files instead of the binary; SMOKE_SCREEN=1 captures the whole screen, so
 # a sheet, a window of its own, shows with its parent.
+# Without it, an app with more than one window on screen is captured as the rectangle around them.
 set -euo pipefail
 
 (( $# >= 2 )) || { printf 'usage: %s <binary> <out-dir> [seconds]\n' "$0" >&2; exit 2; }
@@ -45,9 +46,13 @@ for appearance in light dark; do
   if ! kill -0 "$pid" 2>/dev/null; then
     printf 'smoke: %s (%s) exited within %s seconds\n' "$example" "$appearance" "$seconds" >&2
     fail=1
-  elif window=$("$tmp/window_id" "$pid"); then
+  elif found=$("$tmp/window_id" "$pid"); then
+    read -r window count around <<<"$found"
     if [[ ${SMOKE_SCREEN:-} == 1 ]]; then
       screencapture -x "$shot"
+    elif (( count > 1 )); then
+      # A sheet is a window of its own, so the shot is the screen around the app's windows.
+      screencapture -x -R "$around" "$shot"
     else
       screencapture -x -o -l "$window" "$shot"
     fi

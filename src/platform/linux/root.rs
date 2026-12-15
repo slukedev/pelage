@@ -582,6 +582,7 @@ impl ComposedElement for NativeRoot {
             .child(body)
             .children(menu_panel)
             .child(toast_layer())
+            .children(feedback::sheet::sheet_layer(window, cx))
             .children(feedback::alert_layer(window, cx))
             .into_any_element();
         frame::frame(content, &p, window)

@@ -198,10 +198,12 @@ src/
     dialogs.rs        what a dialog is asked for: file types, starting folder, link schemes
     alert.rs          AlertStyle, AlertRole, AlertKeys: the buttons Return and Escape pick
     toast.rs          ToastQueue: one toast shown, the rest queued, timed while not hovered
+    sheet_stack.rs    the sheets Linux and Windows draw over a window: stack, focus, motion
     system/           app services' checks and decisions: AppInfo and id rules, folder layouts,
                       Notification, ShareRequest (resolves paths), Secret (zeroized), errors
   controls/           builders, the public API: props and setters shared by every platform
     alert.rs toast.rs form.rs   present_alert, show_toast, native_form and its rows
+    sheet.rs          present_sheet and SheetHandle: the chrome, edits and the ways out
   platform/
     mod.rs            the realizer contract
     interim.rs        GPUI's prompt, where WinUI cannot show an alert
@@ -285,6 +287,13 @@ iOS), an `InfoBar`, an `AdwToast`, or a `Snackbar`; System Settings rows, a `UIC
 list, Settings cards, boxed lists, or a Compose `LazyColumn` of segmented list items. Form rows
 are GPUI-drawn except on iOS and Android and hold native controls, each named by its row's title
 (`core::a11y`).
+
+Sheets follow the same split. `SheetHandle` owns the chrome the content sets (title, primary
+button, edits) and the rule every platform asks it: Cancel, Escape, a swipe, a tap outside and
+Back close a sheet without edits and ask the content while it has them. macOS and iOS present a
+GPUI window of kind `Dialog` (`apple/sheet_frame.rs` draws the Mac's title and buttons and
+measures the content); Linux, Windows and Android draw the sheet in the asking window. On Windows
+the host hides islands under the dialog (`Host::set_occluder`), since XAML would draw them over it.
 
 ## Threading
 

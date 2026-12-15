@@ -249,7 +249,7 @@ impl Sections {
         let entity = cx.entity();
         let button = native_button("plan", "Plan a meal").on_click(move |_, window, cx| {
             let detents = [Detent::Medium, Detent::Large];
-            let closed = present_sheet(sheet().detents(detents), window, cx, |_, _| PlanSheet {
+            let closed = present_sheet(sheet().detents(detents), window, cx, |_, _, _| PlanSheet {
                 name: SharedString::default(),
                 leftovers: false,
             });
@@ -257,7 +257,7 @@ impl Sections {
             cx.spawn(async move |cx| {
                 let status = match closed.await {
                     Ok(()) => "Sheet closed",
-                    Err(_) => "No sheets here",
+                    Err(_) => "The sheet did not open",
                 };
                 entity.update(cx, |this, cx| this.set_status(status, cx));
             })

@@ -20,6 +20,7 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 - Dependabot for GitHub Actions, Cargo and Gradle, weekly and grouped.
 - `NativeNavigation`, `native_pages` and `native_page`: tabs with their own stacks of pages and a bar per page. iOS realizes them as a `UITabBarController` of `UINavigationController`s with a search tab, a bottom accessory, bar buttons, menus and a prominent primary action; elsewhere the tabs are the sidebar. The `tabs` example shows them, smoked on macOS and the iOS simulator.
 - `present_sheet` and `dismiss_sheet`: a GPUI view as a page sheet with detents on iOS and a window sheet on macOS. `gpui_ios` presents `Dialog` windows instead of making them the scene's root.
+- CI smokes the `tabs` sheet on Linux (wide and as a bottom sheet) and Windows (`scripts/windows/sheet.ps1`), and Android's `NG_SMOKE_PAGE=sheet`. `scripts/linux/shot.sh` takes `SHOT_WINDOW_SIZE` to resize the window before its shot.
 - Swipe actions on iOS form rows: `FormRow::leading_swipe`, `trailing_swipe` and `swipe_action`.
 - `NativeForm::scroll_to`: a form that opens partway down (iOS only).
 - Android: `NativeNavigation` as Material 3 Expressive's navigation bar and navigation rail, pages pushed and popped with Material's shared axis motion and a predictive back preview, and each `native_page` bar as top app bar actions, a floating action button or FAB menu, a floating toolbar (`NativePage::toolbar`) and a search bar with its search view (`NativePage::search`, `page_search`). `present_sheet` is a modal bottom sheet dragged between its detents, and form rows take swipe actions. The `sections` example shows them.
@@ -39,6 +40,7 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 
 ### Changed
 
+- `present_sheet` is a form sheet on every platform. Its builder gets a `SheetHandle`, which sets the title, enables the primary button, marks edits and closes the sheet; `Sheet` takes `title`, `cancel`, `primary`, `primary_enabled`, `width`, `height` and `on_dismiss`, and `Detent::Fit` rests at the content's height. `dialog()` presents a long form full height. macOS sizes the sheet to its content with the title on the margin and the buttons along the bottom; iOS adds a navigation bar with Cancel and the primary action, keeps the content above the keyboard and blocks a swipe down while there are edits; Windows draws a `ContentDialog`; Linux an adaptive `AdwDialog`, floating or a bottom sheet; Android adds a header and a full-screen dialog. `SheetError::Unsupported` is gone.
 - Linux: `native_root`'s `.title` is always the content's title, with `.subtitle` under it as `AdwWindowTitle` draws them; with a sidebar it no longer moves to the sidebar's bar, which takes `.sidebar_title`. The overlay sidebar below 400 px is gone, replaced by the collapsed navigation above.
 
 - macOS: the AppKit window sheet is `present_appkit_sheet`, so `present_sheet` is the cross-platform one.

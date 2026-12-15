@@ -65,7 +65,9 @@ pub use progress::{
 pub use rule::{NativeRule, native_rule};
 pub use scroll::{NativeScroll, native_scroll};
 pub use scroller::{NativeScrollBars, native_scroll_bars};
-pub use sheet::{Detent, Sheet, SheetError, dismiss_sheet, present_sheet, sheet};
+pub use sheet::{
+    Detent, Sheet, SheetError, SheetHandle, SheetStyle, dialog, dismiss_sheet, present_sheet, sheet,
+};
 pub use slider::{NativeSlider, native_slider};
 pub use small::{
     ColorWellStyle, DateElements, DatePickerStyle, NativeColorWell, NativeDatePicker,
