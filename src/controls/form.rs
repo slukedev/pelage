@@ -26,6 +26,7 @@ pub fn native_form(id: impl Into<ElementId>) -> NativeForm {
         id: id.into(),
         header: None,
         sections: Vec::new(),
+        scroll_to: None,
     }
 }
 
@@ -33,6 +34,8 @@ pub struct NativeForm {
     pub(crate) id: ElementId,
     pub(crate) header: Option<AnyElement>,
     pub(crate) sections: Vec<FormSection>,
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    pub(crate) scroll_to: Option<ElementId>,
 }
 
 impl NativeForm {
@@ -52,6 +55,13 @@ impl NativeForm {
 
     pub fn sections(mut self, sections: impl IntoIterator<Item = FormSection>) -> Self {
         self.sections.extend(sections);
+        self
+    }
+
+    /// Scrolls the list once to the row with this id, just below the bar: a page that opens
+    /// partway down. iOS only; other platforms ignore it.
+    pub fn scroll_to(mut self, row: impl Into<ElementId>) -> Self {
+        self.scroll_to = Some(row.into());
         self
     }
 }

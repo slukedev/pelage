@@ -22,6 +22,7 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 - `present_sheet` and `dismiss_sheet`: a GPUI view as a page sheet with detents on iOS and a window sheet on macOS. `gpui_ios` presents `Dialog` windows instead of making them the scene's root.
 - CI smokes the `tabs` sheet on Linux (wide and as a bottom sheet) and Windows (`scripts/windows/sheet.ps1`), and Android's `NG_SMOKE_PAGE=sheet`. `scripts/linux/shot.sh` takes `SHOT_WINDOW_SIZE` to resize the window before its shot.
 - Swipe actions on iOS form rows: `FormRow::leading_swipe`, `trailing_swipe` and `swipe_action`.
+- `NativeForm::scroll_to`: a form that opens partway down (iOS only).
 - Android: `NativeNavigation` as Material 3 Expressive's navigation bar and navigation rail, pages pushed and popped with Material's shared axis motion and a predictive back preview, and each `native_page` bar as top app bar actions, a floating action button or FAB menu, a floating toolbar (`NativePage::toolbar`) and a search bar with its search view (`NativePage::search`, `page_search`). `present_sheet` is a modal bottom sheet dragged between its detents, and form rows take swipe actions. The `sections` example shows them.
 
 - `SidebarMetrics::content_size` and `SidebarMetrics::chrome`: the room the app's content really has. Linux publishes the window frame, the header bar and the sidebar beside the content as `chrome`, and Windows its title and menu bars, so layouts that switch at a width do so at the right one.
@@ -44,6 +45,8 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 
 ### Fixed
 
+- iOS: a page's `native_form` runs under its bar and the tab bar and scrolls its rows under them, folding the large title, as a UIKit page's list does, with the bars' scroll edge effect over the rows. `NativeForm::scroll_to` lands once UIKit has sized the rows, so none is drawn squashed.
+- iOS: a tab's page content starts below its bar and large title and ends above the tab bar, even when UIKit lays the bar out after GPUI's last frame. The tabs smoke captures the page alone and with the sheet, and the iOS smoke waits for a drawn, settled screen and fails on a blank one.
 - Linux: a header bar's title no longer runs under the controls beside it. It stays centered while there is room, moves away from the wider side when there is not, and ellipsizes last, as `GtkCenterBox` does.
 - Android: a render thread panic aborts instead of freezing the window, the startup renderer never touches a destroyed surface, and a swapchain that keeps refusing frames is redrawn only four times.
 - Android: a frame painted before an edit's handler runs no longer undoes the edit, and hidden controls stay composed, so a scroll never rebuilds them.

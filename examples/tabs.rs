@@ -6,7 +6,8 @@
 //! everywhere.
 //!
 //! The New Item sheet opens at launch, so a screenshot shows the sheet, the bar and the tabs;
-//! `NG_TABS_PLAIN=1` leaves it closed.
+//! `NG_TABS_PLAIN=1` leaves it closed. `NG_TABS_SCROLL=1` leaves it closed too and opens Today
+//! scrolled partway down a longer list, its rows under the folded bar.
 
 use gpui::{
     App, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, ParentElement,
@@ -42,6 +43,8 @@ struct TabsApp {
     next: usize,
     query: SharedString,
     timer: bool,
+    /// The row Today opens scrolled to.
+    scroll_to: Option<usize>,
 }
 
 impl TabsApp {
@@ -51,6 +54,7 @@ impl TabsApp {
             next: 0,
             query: SharedString::default(),
             timer: true,
+            scroll_to: None,
         };
         for (tab, title) in [
             ("today", "Call the dentist"),
@@ -60,6 +64,30 @@ impl TabsApp {
             ("notes", "Ideas for the weekend"),
         ] {
             app.add(tab, title);
+        }
+        if flag("NG_TABS_SCROLL") {
+            for title in [
+                "Water the plants",
+                "Return the library books",
+                "Book a haircut",
+                "Pay the electric bill",
+                "Email the landlord",
+                "Plan the weekend hike",
+                "Renew the passport",
+                "Back up the laptop",
+                "Order a birthday gift",
+                "Clean out the fridge",
+                "Call Grandma",
+                "Fix the bike tire",
+            ] {
+                app.add("today", title);
+            }
+            app.scroll_to = app
+                .items
+                .iter()
+                .filter(|item| item.tab == "today")
+                .nth(5)
+                .map(|item| item.id);
         }
         app
     }
@@ -235,9 +263,12 @@ impl TabsApp {
                     )
                     .trailing_swipe(swipe_action("Delete", delete).symbol("trash").destructive())
             });
-        native_form(SharedString::from(format!("list-{}", page.tab)))
-            .section(form_section().rows(rows))
-            .into_any_element()
+        let form = native_form(SharedString::from(format!("list-{}", page.tab)))
+            .section(form_section().rows(rows));
+        match self.scroll_to.filter(|_| page.tab.as_ref() == "today") {
+            Some(id) => form.scroll_to(("item", id)).into_any_element(),
+            None => form.into_any_element(),
+        }
     }
 
     fn detail(&self, page: &PageRef) -> gpui::AnyElement {
@@ -463,7 +494,7 @@ fn launch(cx: &mut App) {
         navigation.on_select_tab(move |_, _, cx| {
             let _ = selected.update(cx, |_, cx| cx.notify());
         });
-        if std::env::var_os("NG_TABS_PLAIN").is_none() {
+        if !flag("NG_TABS_PLAIN") && !flag("NG_TABS_SCROLL") {
             let launched = app.clone();
             window.on_next_frame(move |window, cx| {
                 open_sheet(&launched, "today".into(), window, cx);
@@ -475,4 +506,8 @@ fn launch(cx: &mut App) {
         log::error!("tabs: the window did not open");
         cx.quit();
     }
+}
+
+fn flag(name: &str) -> bool {
+    std::env::var_os(name).is_some()
 }

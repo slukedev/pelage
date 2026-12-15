@@ -567,6 +567,13 @@ impl Shared {
             .setTabBarMinimizeBehavior(minimize_behavior(minimizes));
     }
 
+    /// The view of a page in the stack, the parent a page's list runs under the bars in.
+    pub(crate) fn page_view(&self, tab: &str, key: &str) -> Option<Retained<UIView>> {
+        let state = self.tab(tab)?;
+        self.page_if_any(&state, &SharedString::from(key.to_owned()))?
+            .viewIfLoaded()
+    }
+
     /// The scroll view a page's content scrolls with: the bar's large title collapses and the
     /// tab bar minimizes as it moves.
     pub(crate) fn page_scrolls(&self, tab: &str, key: &str, scroll: &UIScrollView) {
@@ -689,7 +696,7 @@ fn page_controller(
     tab: &SharedString,
     root: bool,
 ) -> Retained<UIViewController> {
-    let page = UIViewController::new(mtm);
+    let page = PageController::new(mtm, Rc::downgrade(shared)).into_super();
     if let Some(view) = page.view() {
         view.setBackgroundColor(Some(&UIColor::clearColor()));
     }
@@ -891,11 +898,15 @@ fn animate(
     };
     to.setFrame(context.finalFrameForViewController(&to_vc));
     container.addSubview(&to);
-    // The pages are clear: GPUI draws them. UIKit needs a running animation to scrub the bar's.
-    to.setAlpha(0.);
+    // GPUI moves the pages, and the page's own list moves with GPUI's frame. UIKit needs a
+    // running animation to scrub the bar's, so an empty view of no size runs it.
+    let pace = UIView::initWithFrame(UIView::alloc(shared.mtm), CGRect::ZERO);
+    pace.setUserInteractionEnabled(false);
+    pace.setAlpha(0.);
+    container.addSubview(&pace);
     let animations = {
-        let to = to.clone();
-        RcBlock::new(move || to.setAlpha(1.))
+        let pace = pace.clone();
+        RcBlock::new(move || pace.setAlpha(1.))
     };
     let completion = {
         let weak = Rc::downgrade(shared);
@@ -903,7 +914,7 @@ fn animate(
         let context = context.retain();
         RcBlock::new(move |_: Bool| {
             guard(|| {
-                to.setAlpha(1.);
+                pace.removeFromSuperview();
                 let cancelled = context.transitionWasCancelled();
                 context.completeTransition(!cancelled);
                 if let Some(shared) = weak.upgrade() {
@@ -1005,6 +1016,41 @@ impl TabsContainer {
         let this = Self::alloc(mtm).set_ivars(shared);
         // SAFETY: `initWithFrame:` is UIView's designated initializer.
         unsafe { msg_send![super(this), initWithFrame: frame] }
+    }
+}
+
+define_class!(
+    /// A clear page GPUI draws under. Its safe area grows once its bar is laid out, often after
+    /// GPUI's last frame, so it asks for another and content starts below the bar.
+    #[unsafe(super(UIViewController, UIResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "NGTabsPage"]
+    #[ivars = Weak<Shared>]
+    struct PageController;
+
+    impl PageController {
+        #[unsafe(method(viewSafeAreaInsetsDidChange))]
+        fn safe_area_changed(&self) {
+            // SAFETY: UIKit requires overrides to call the superclass implementation.
+            let () = unsafe { msg_send![super(self), viewSafeAreaInsetsDidChange] };
+            self.ask_frame();
+        }
+    }
+);
+
+impl PageController {
+    fn new(mtm: MainThreadMarker, shared: Weak<Shared>) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(shared);
+        // SAFETY: UIViewController's `init` calls its designated initializer with no nib.
+        unsafe { msg_send![super(this), init] }
+    }
+
+    fn ask_frame(&self) {
+        guard(|| {
+            if let Some(shared) = self.ivars().upgrade() {
+                shared.ask_frame();
+            }
+        })
     }
 }
 

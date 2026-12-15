@@ -7,6 +7,9 @@
 # Writes <out-dir>/macos-<example>-{light,dark}.png and a .log of the app's output next to each.
 # Needs a logged-in session, which hosted macOS runners have. Dark is forced for the app alone
 # through the argument domain (-AppleInterfaceStyle Dark), so the system setting is left alone.
+# SMOKE_NAME names the files instead of the binary; SMOKE_SCREEN=1 captures the whole screen, so
+# a sheet, a window of its own, shows with its parent.
+# Without it, an app with more than one window on screen is captured as the rectangle around them.
 set -euo pipefail
 
 (( $# >= 2 )) || { printf 'usage: %s <binary> <out-dir> [seconds]\n' "$0" >&2; exit 2; }
@@ -17,7 +20,8 @@ seconds=${3:-5}
 [[ $seconds =~ ^[0-9]+$ ]] || { printf 'smoke: bad seconds %s\n' "$seconds" >&2; exit 2; }
 
 here=$(cd "$(dirname "$0")" && pwd)
-example=$(basename "$bin")
+example=${SMOKE_NAME:-$(basename "$bin")}
+[[ $example =~ ^[a-z0-9_-]+$ ]] || { printf 'smoke: bad name %s\n' "$example" >&2; exit 2; }
 mkdir -p "$out"
 tmp=$(mktemp -d)
 pid=
@@ -44,7 +48,9 @@ for appearance in light dark; do
     fail=1
   elif found=$("$tmp/window_id" "$pid"); then
     read -r window count around <<<"$found"
-    if (( count > 1 )); then
+    if [[ ${SMOKE_SCREEN:-} == 1 ]]; then
+      screencapture -x "$shot"
+    elif (( count > 1 )); then
       # A sheet is a window of its own, so the shot is the screen around the app's windows.
       screencapture -x -R "$around" "$shot"
     else
