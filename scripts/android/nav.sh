@@ -355,8 +355,12 @@ sleep 3
 # Back on the task's root takes the app away (on API 36 it finishes the activity); bring the
 # app forward again. The manifest enforces its intent filter, so the intent names MAIN and
 # LAUNCHER.
+seen['render: first frame presented']=$(count 'render: first frame presented')
 "${adb[@]}" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
   -n "$activity" >/dev/null || true
+# Until the new window presents, a capture can show the launcher's last frame (not black) and
+# then the window black over it, so on_screen alone can pass before GPUI's pixels are up.
+wait_for 'render: first frame presented' 15 || true
 on_screen 15 || miss 'GPUI never reached the display after the app came back'
 shot after-second
 ui after-second
