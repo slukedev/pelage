@@ -1,11 +1,12 @@
 //! The source-list sidebar as data: items, the tree they build and the minimal update between two.
 
+pub mod drop;
 pub mod model;
 pub mod plan;
 
 use std::path::PathBuf;
 
-use gpui::{Global, Pixels, SharedString};
+use gpui::{App, Global, Pixels, SharedString, Size, Window};
 
 use super::theme::SystemColor;
 
@@ -28,18 +29,45 @@ pub enum PaneAlign {
     FillPane,
 }
 
-/// Where GPUI's content starts beside the sidebar and an inspector.
+/// Where GPUI's content starts beside the sidebar and an inspector, published as a global by
+/// [`native_root`](crate::native_root) and the sidebar on every platform.
+///
+/// `left`, `top`, `right` and `bottom` are insets for the app to pad its content by. `chrome` is
+/// room the root already lays the content beside, so no padding is needed for it, but which the
+/// window's viewport still counts. [`content_size`](Self::content_size) takes both away, so
+/// layouts that switch at a width see the room their content really has.
 #[derive(Copy, Clone, PartialEq, Debug, Default)]
 pub struct SidebarMetrics {
     pub left: Pixels,
     pub top: Pixels,
     pub right: Pixels,
     pub bottom: Pixels,
+    /// Linux: the window frame's shadow, the header bar and a sidebar beside the content.
+    /// Zero elsewhere, where the content keeps the whole window.
+    pub chrome: Size<Pixels>,
     pub thickness: Pixels,
+    /// No sidebar beside the content: hidden, or a page of its own in a narrow window.
     pub collapsed: bool,
 }
 
 impl Global for SidebarMetrics {}
+
+impl SidebarMetrics {
+    /// The size the app's content has in `window`, insets and chrome taken away.
+    pub fn content_size(&self, window: &Window) -> Size<Pixels> {
+        let viewport = window.viewport_size();
+        Size {
+            width: (viewport.width - self.left - self.right - self.chrome.width).max(Pixels::ZERO),
+            height: (viewport.height - self.top - self.bottom - self.chrome.height)
+                .max(Pixels::ZERO),
+        }
+    }
+
+    /// The current window's metrics, or none when nothing has published them yet.
+    pub fn current(cx: &App) -> Self {
+        cx.try_global::<Self>().copied().unwrap_or_default()
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum SidebarIcon {
@@ -61,6 +89,7 @@ pub struct SidebarItem {
     pub(crate) badge: Option<i64>,
     pub(crate) eject: bool,
     pub(crate) drops: bool,
+    pub(crate) drag: bool,
     pub(crate) muted: bool,
     pub(crate) group: bool,
     pub(crate) children: Vec<SidebarItem>,
@@ -74,6 +103,7 @@ pub fn sidebar_item(id: impl Into<SharedString>, title: impl Into<SharedString>)
         badge: None,
         eject: false,
         drops: false,
+        drag: false,
         muted: false,
         group: false,
         children: Vec::new(),
@@ -106,8 +136,16 @@ impl SidebarItem {
         self
     }
 
+    /// Takes files, and rows that are [`draggable`](Self::draggable), dropped on it.
     pub fn accepts_drops(mut self, accepts: bool) -> Self {
         self.drops = accepts;
+        self
+    }
+
+    /// Drags onto rows that [`accept_drops`](Self::accepts_drops), reported by `on_drop_row`.
+    /// Rows of a `reorderable` sidebar drag within their parent whatever this says.
+    pub fn draggable(mut self, draggable: bool) -> Self {
+        self.drag = draggable;
         self
     }
 
@@ -149,6 +187,13 @@ pub struct SidebarDrop {
     pub group: SharedString,
     pub index: usize,
     pub onto: Option<SharedString>,
+}
+
+/// A draggable row, `id`, dropped on the row `onto`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SidebarRowDrop {
+    pub id: SharedString,
+    pub onto: SharedString,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]

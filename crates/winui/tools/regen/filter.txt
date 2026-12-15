@@ -138,7 +138,7 @@ Microsoft::UI::Xaml::Controls::ComboBoxItem::CreateInstance
 Microsoft::UI::Xaml::Controls::TextBlock::CreateInstance
 Microsoft::UI::Xaml::Controls::ITextBlock::{get_Text, put_Text, put_FontSize, put_FontWeight, put_FontFamily, put_Foreground, put_TextWrapping, put_TextTrimming, put_TextAlignment, put_IsTextSelectionEnabled, put_MaxLines}
 Microsoft::UI::Xaml::Controls::TextBox::CreateInstance
-Microsoft::UI::Xaml::Controls::ITextBox::{get_Text, put_Text, put_Header, put_PlaceholderText, put_IsReadOnly, put_AcceptsReturn, put_TextWrapping, put_MaxLength, get_SelectionStart, put_SelectionStart, get_SelectionLength, put_SelectionLength, SelectAll, add_TextChanged, remove_TextChanged}
+Microsoft::UI::Xaml::Controls::ITextBox::{get_Text, put_Text, put_Header, put_PlaceholderText, put_IsReadOnly, put_AcceptsReturn, put_TextWrapping, put_MaxLength, put_TextAlignment, get_SelectionStart, put_SelectionStart, get_SelectionLength, put_SelectionLength, SelectAll, add_TextChanged, remove_TextChanged}
 Microsoft::UI::Xaml::Controls::TextChangedEventArgs::{}
 Microsoft::UI::Xaml::Controls::PasswordBox::CreateInstance
 Microsoft::UI::Xaml::Controls::IPasswordBox::{get_Password, put_Password, put_Header, put_PlaceholderText, add_PasswordChanged, remove_PasswordChanged}

@@ -25,6 +25,7 @@ pub(super) fn face(
     title: &str,
     symbol: Option<&str>,
     only: bool,
+    leads: bool,
     size: f64,
 ) -> Result<IInspectable> {
     let icon = symbol.and_then(|name| symbol_icon(name, size + 2.));
@@ -38,8 +39,13 @@ pub(super) fn face(
             let label = TextBlock::new()?;
             label.SetText(title)?;
             let children = row.cast::<winui::bindings::Panel>()?.Children()?;
-            children.Append(&label)?;
-            children.Append(&icon)?;
+            if leads {
+                children.Append(&icon)?;
+                children.Append(&label)?;
+            } else {
+                children.Append(&label)?;
+                children.Append(&icon)?;
+            }
             row.cast()
         }
     }
@@ -56,7 +62,7 @@ pub(super) fn accent_style() -> Option<XamlStyle> {
 
 #[derive(Default)]
 struct ButtonShadow {
-    face: Option<(String, Option<String>, bool, u64)>,
+    face: Option<(String, Option<String>, bool, bool, u64)>,
     font: Option<u64>,
     weight: Option<u16>,
     accent: Option<bool>,
@@ -83,11 +89,18 @@ impl NativeButton {
             self.title.clone(),
             self.symbol.clone(),
             self.symbol_only,
+            self.symbol_leads,
             size.to_bits(),
         );
         if changed(&mut shadow.face, wanted) {
             let result = (|| -> Result<()> {
-                let content = face(&self.title, self.symbol.as_deref(), self.symbol_only, size)?;
+                let content = face(
+                    &self.title,
+                    self.symbol.as_deref(),
+                    self.symbol_only,
+                    self.symbol_leads,
+                    size,
+                )?;
                 control.cast::<ContentControl>()?.SetContent(&content)?;
                 let element: UIElement = control.cast()?;
                 let tip = (self.symbol.is_some() && self.symbol_only && !self.title.is_empty())
@@ -128,6 +141,7 @@ impl NativeElement for NativeButton {
             &self.title,
             &self.symbol,
             self.symbol_only,
+            self.symbol_leads,
             size_.to_bits(),
             self.weight.map(|w| w.0.to_bits()),
         );
@@ -143,7 +157,13 @@ impl NativeElement for NativeButton {
         );
         let fitted = measured(window, cx, "Button", inputs, fallback, || {
             let button = Button::new()?;
-            let content = face(&self.title, self.symbol.as_deref(), self.symbol_only, size_)?;
+            let content = face(
+                &self.title,
+                self.symbol.as_deref(),
+                self.symbol_only,
+                self.symbol_leads,
+                size_,
+            )?;
             button.cast::<ContentControl>()?.SetContent(&content)?;
             button
                 .cast::<winui::bindings::Control>()?

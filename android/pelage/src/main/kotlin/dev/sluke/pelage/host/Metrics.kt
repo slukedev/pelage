@@ -231,6 +231,7 @@ object Metrics {
         val pullDown = fields.getOrNull(0) == "1"
         val titles = fields.getOrElse(1) { "" }.split('\u001e')
         val size = fields.getOrNull(2)?.toIntOrNull() ?: ControlSize.REGULAR
+        if (pullDown && fields.getOrNull(4) == "1") return pack(TOUCH_TARGET, TOUCH_TARGET)
         if (pullDown) {
             val style = typography.labelLarge
             val width = 12f + text.width(titles.firstOrNull().orEmpty(), style) + 8f + 18f + 16f

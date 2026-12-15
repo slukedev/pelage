@@ -45,6 +45,18 @@ fn app_id() -> Option<String> {
         .then(|| stem.to_owned())
 }
 
+/// The width and height the frame's shadow band takes from the viewport.
+pub(crate) fn insets(window: &Window) -> (Pixels, Pixels) {
+    let Decorations::Client { tiling } = window.window_decorations() else {
+        return (px(0.), px(0.));
+    };
+    let band = |tiled: bool| if tiled { px(0.) } else { SHADOW };
+    (
+        band(tiling.left) + band(tiling.right),
+        band(tiling.top) + band(tiling.bottom),
+    )
+}
+
 /// The corners the window rounds: none on any tiled or maximized edge.
 pub(crate) struct Corners {
     pub top_left: Pixels,

@@ -21,6 +21,8 @@ pub(crate) struct Line {
     pub muted: bool,
     pub expandable: bool,
     pub expanded: bool,
+    pub drops: bool,
+    pub drag: bool,
 }
 
 /// Groups become section headers; their children and expanded items' children follow them.
@@ -48,6 +50,8 @@ pub(crate) fn lines(model: &Model, expanded: &HashSet<u64>, groups_open: bool) -
             muted: node.muted,
             expandable,
             expanded: open,
+            drops: node.drops,
+            drag: node.drag,
         });
         if open || header && groups_open {
             let child_depth = if header { depth } else { depth + 1 };

@@ -10,8 +10,10 @@
 
 use std::rc::Rc;
 
+use crate::controls::label::LabelAlign;
 use crate::controls::text_field::{Kind as FieldKind, NativeTextField};
 use crate::platform::android::batch::{Kind, Prop};
+use crate::platform::android::controls::label::align as label_align;
 use crate::platform::android::controls::rules::{control_size, utf16_range};
 use crate::platform::android::controls::write_label;
 use crate::platform::android::host::{EventPayload, NativeEvent, NativeRead, Props};
@@ -43,6 +45,17 @@ pub(crate) fn write(field: &NativeTextField, name: Option<&str>, props: &mut Pro
         .bool(Prop::Borderless, field.borderless)
         .i32(Prop::ControlSize, control_size(field.control_size))
         .opt(Prop::FontSize, field.font_size, Props::f32)
+        .opt(
+            Prop::FontWeight,
+            field.weight.map(|weight| weight.0.round() as i32),
+            Props::i32,
+        )
+        .opt(
+            Prop::Align,
+            (field.align != LabelAlign::Natural).then(|| label_align(field.align)),
+            Props::i32,
+        )
+        .opt(Prop::Tabular, field.tabular.then_some(true), Props::bool)
         .opt(Prop::Selection, selection, |props, prop, (start, end)| {
             props.i32_range(prop, start, end)
         })

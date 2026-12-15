@@ -24,6 +24,7 @@ pub(crate) type RowHandler<V> = Rc<dyn Fn(&V, &mut Window, &mut App)>;
 pub fn native_form(id: impl Into<ElementId>) -> NativeForm {
     NativeForm {
         id: id.into(),
+        header: None,
         sections: Vec::new(),
         scroll_to: None,
     }
@@ -31,12 +32,22 @@ pub fn native_form(id: impl Into<ElementId>) -> NativeForm {
 
 pub struct NativeForm {
     pub(crate) id: ElementId,
+    pub(crate) header: Option<AnyElement>,
     pub(crate) sections: Vec<FormSection>,
     #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
     pub(crate) scroll_to: Option<ElementId>,
 }
 
 impl NativeForm {
+    /// Content above the first section, at the form's own width and margins, so it lines up with
+    /// the rows under it however the platform narrows the form (GNOME's `AdwClamp`, the 640 px
+    /// column on macOS, Windows' 1000 px one). On iOS and Android, whose forms are native lists
+    /// that scroll themselves, it sits above the list and stays put while the list scrolls.
+    pub fn header(mut self, element: impl IntoElement) -> Self {
+        self.header = Some(element.into_any_element());
+        self
+    }
+
     pub fn section(mut self, section: FormSection) -> Self {
         self.sections.push(section);
         self

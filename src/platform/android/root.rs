@@ -55,6 +55,11 @@ impl NativeRoot {
         self
     }
 
+    /// Linux only, the sidebar's header bar title; ignored elsewhere.
+    pub fn sidebar_title(self, _: impl Into<SharedString>) -> Self {
+        self
+    }
+
     /// Linux only, a control at the header bar's start; ignored elsewhere.
     pub fn header_start(self, _: impl IntoElement) -> Self {
         self
@@ -174,6 +179,7 @@ fn publish_safe_area(
         top: visible.top() + bar,
         right: (viewport.width - visible.right()).max(px(right)),
         bottom: (viewport.height - visible.bottom()).max(px(bottom)),
+        chrome: gpui::Size::default(),
         thickness: px(0.),
         collapsed: true,
     };

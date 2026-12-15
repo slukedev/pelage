@@ -24,7 +24,18 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 - `NativeForm::scroll_to`: a form that opens partway down (iOS only).
 - Android: `NativeNavigation` as Material 3 Expressive's navigation bar and navigation rail, pages pushed and popped with Material's shared axis motion and a predictive back preview, and each `native_page` bar as top app bar actions, a floating action button or FAB menu, a floating toolbar (`NativePage::toolbar`) and a search bar with its search view (`NativePage::search`, `page_search`). `present_sheet` is a modal bottom sheet dragged between its detents, and form rows take swipe actions. The `sections` example shows them.
 
+- `SidebarMetrics::content_size` and `SidebarMetrics::chrome`: the room the app's content really has. Linux publishes the window frame, the header bar and the sidebar beside the content as `chrome`, and Windows its title and menu bars, so layouts that switch at a width do so at the right one.
+- Linux: a window too narrow for the sidebar and the content collapses as `AdwNavigationSplitView` does. The sidebar becomes a page of its own, and a selection pushes the content over it on `AdwNavigationView`'s spring, with a back button, Alt+Left and the mouse's back button. `content_min_thickness` sets the content's narrowest width (360 px unless set).
+- `SidebarItem::draggable` and `NativeSidebar::on_drop_row`: a row dragged onto a row that accepts drops, on macOS (with `SidebarOptions::draggable_rows`) and Linux. Linux rows also reorder within their parent (`on_reorder`) and take file drops (`on_drop_paths`).
+- `NativeRoot::sidebar_title` heads the Linux sidebar's own header bar.
+- `NativeForm::header`: content above the first section at the form's own width, so it lines up with the rows under it.
+- `native_menu_button(id, symbol)`: a button showing only a symbol that opens a menu, as each platform draws one (`NSPopUpButton` pulling down with an image, `UIButton` showing its menu, `GtkMenuButton`, `DropDownButton`, Material's `IconButton` and `DropdownMenu`). A pull-down `native_popup` whose entry 0 is a symbol without a title draws the same face.
+- `NativeButton::leading_symbol`: a symbol before a title that stays drawn, as `AdwButtonContent` on Linux, an icon and label on Windows, `ImageLeading` on macOS, the configuration's leading image on iOS and a leading icon on Android.
+- `NativeTextField::text_align`, `font_weight`, `font_design` and `monospaced_digits`, for an amount typed large and centered. `FontDesign::Rounded` is SF Pro Rounded on macOS and iOS; the other platforms have no rounded system face and keep theirs. Windows aligns only a plain field's text, and Segoe UI's digits are already of one width.
+
 ### Changed
+
+- Linux: `native_root`'s `.title` is always the content's title, with `.subtitle` under it as `AdwWindowTitle` draws them; with a sidebar it no longer moves to the sidebar's bar, which takes `.sidebar_title`. The overlay sidebar below 400 px is gone, replaced by the collapsed navigation above.
 
 - macOS: the AppKit window sheet is `present_appkit_sheet`, so `present_sheet` is the cross-platform one.
 - `rust-toolchain.toml` pins Rust 1.97, and every crate declares `rust-version = "1.97"`.
@@ -34,6 +45,7 @@ Notable changes to Pelage. The format follows [Keep a Changelog](https://keepach
 
 - iOS: a page's `native_form` runs under its bar and the tab bar and scrolls its rows under them, folding the large title, as a UIKit page's list does, with the bars' scroll edge effect over the rows. `NativeForm::scroll_to` lands once UIKit has sized the rows, so none is drawn squashed.
 - iOS: a tab's page content starts below its bar and large title and ends above the tab bar, even when UIKit lays the bar out after GPUI's last frame. The tabs smoke captures the page alone and with the sheet, and the iOS smoke waits for a drawn, settled screen and fails on a blank one.
+- Linux: a header bar's title no longer runs under the controls beside it. It stays centered while there is room, moves away from the wider side when there is not, and ellipsizes last, as `GtkCenterBox` does.
 - Android: a render thread panic aborts instead of freezing the window, the startup renderer never touches a destroyed surface, and a swapchain that keeps refusing frames is redrawn only four times.
 - Android: a frame painted before an edit's handler runs no longer undoes the edit, and hidden controls stay composed, so a scroll never rebuilds them.
 - An inverted stepper, level or slider range no longer crashes a TalkBack adjust.

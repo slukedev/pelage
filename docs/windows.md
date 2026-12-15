@@ -31,9 +31,9 @@ nothing, and the log says once what to install.
 | `native_segmented` | `SelectorBar` |
 | `native_slider`, `native_stepper` | `Slider` with ticks and snapping, `NumberBox` with inline spin buttons |
 | `native_progress`, `native_spinner`, `native_level` | `ProgressBar`, `ProgressRing`, `RatingControl` or a paused/error `ProgressBar` |
-| `native_text_field` and kin | `TextBox`, `PasswordBox`, `AutoSuggestBox`, editable `ComboBox` |
+| `native_text_field` and kin | `TextBox`, `PasswordBox`, `AutoSuggestBox`, editable `ComboBox`. `font_weight` sets `FontWeight` on each; `text_align` sets a `TextBox`'s `TextAlignment` (the others have none) |
 | `native_text_view`, `native_tabs`, `native_link` | `TextBox` with `AcceptsReturn` and wrapping, `SelectorBar`, `HyperlinkButton` |
-| `native_popup` | `ComboBox`; a pull-down is a `DropDownButton` with a `MenuFlyout` |
+| `native_popup` | `ComboBox`; a pull-down is a `DropDownButton` with a `MenuFlyout`, and `native_menu_button` one with a `FontIcon` for its face |
 | `native_context_menu` | `MenuFlyout` at the pointer, with accelerator text |
 | `native_color_well`, `native_date_picker`, `native_path_control` | a swatch `Button` opening a `ColorPicker`, `CalendarDatePicker` and `TimePicker`, `BreadcrumbBar` |
 | `native_label`, `native_rule`, `native_image` | drawn by GPUI with DirectWrite, Fluent colours and Segoe Fluent Icons; an island each would cost a child window for text GPUI already draws the same |

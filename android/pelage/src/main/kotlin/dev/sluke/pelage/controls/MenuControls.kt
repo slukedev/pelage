@@ -23,6 +23,7 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
@@ -191,18 +192,25 @@ internal fun PopupControl(node: ControlNode, host: ControlHost, modifier: Modifi
     val label = node.label()
     Box(modifier.described(label), contentAlignment = Alignment.CenterStart) {
         if (pullDown) {
-            val face = (rows.firstOrNull()?.entry as? BatchMenuEntry.Item)?.title.orEmpty()
+            val first = rows.firstOrNull()?.entry as? BatchMenuEntry.Item
+            val face = first?.title.orEmpty()
             val menuRows = if (rows.isNotEmpty()) rows.drop(1) else rows
+            // A face that is only a symbol is Material's menu icon button.
+            val icon = first?.symbol?.takeIf { face.isEmpty() && it.isNotEmpty() }
             Box {
-                val content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
-                    Text(face, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                    SymbolIcon("expand_more", ButtonDefaults.IconSize)
-                }
-                if (node.bool(Prop.EMPHASIZED, false) || node.int(Prop.BUTTON_KIND, ButtonKind.TEXT) == ButtonKind.TONAL) {
-                    FilledTonalButton({ expanded = true }, ButtonDefaults.shapes(), enabled = enabled, content = content)
+                if (icon != null) {
+                    IconButton({ expanded = true }, enabled = enabled) { SymbolIcon(icon, 24.dp) }
                 } else {
-                    TextButton({ expanded = true }, ButtonDefaults.shapes(), enabled = enabled, content = content)
+                    val content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+                        Text(face, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                        SymbolIcon("expand_more", ButtonDefaults.IconSize)
+                    }
+                    if (node.bool(Prop.EMPHASIZED, false) || node.int(Prop.BUTTON_KIND, ButtonKind.TEXT) == ButtonKind.TONAL) {
+                        FilledTonalButton({ expanded = true }, ButtonDefaults.shapes(), enabled = enabled, content = content)
+                    } else {
+                        TextButton({ expanded = true }, ButtonDefaults.shapes(), enabled = enabled, content = content)
+                    }
                 }
                 DropdownMenu(expanded = expanded, onDismissRequest = close) {
                     MenuItems(menuRows, -1, path, { path = it }, pick)

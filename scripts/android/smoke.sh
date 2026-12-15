@@ -124,7 +124,10 @@ fence_timed_out() {
 redraw() {
   local since _
   since=$(device_now)
-  "${adb[@]}" shell am start -n "$activity" -f 0x20000000 --ez NG_SMOKE_REDRAW true >/dev/null
+  # The manifest enforces its intent filter: an intent without MAIN and LAUNCHER resolves to no
+  # activity ("Error type 3"), so the request would never arrive.
+  "${adb[@]}" shell am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
+    -n "$activity" -f 0x20000000 --ez NG_SMOKE_REDRAW true >/dev/null
   for _ in $(seq 1 30); do
     "${adb[@]}" logcat -d -T "$since" --pid="$pid" -s gpui:I | tr -d '\r' \
       | grep -E 'render: frame [0-9]+ presented on request' >/dev/null && return 0

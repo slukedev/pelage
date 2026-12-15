@@ -2,14 +2,14 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::{App, SharedString, Style, Window, relative};
+use gpui::{App, FontWeight, SharedString, Style, Window, relative};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSComboBox, NSComboBoxDelegate, NSControl, NSControlTextEditingDelegate, NSFocusRingType,
-    NSSearchField, NSSearchFieldDelegate, NSSecureTextField, NSTextField, NSTextFieldDelegate,
-    NSTextView,
+    NSFont, NSFontDescriptorSystemDesignRounded, NSSearchField, NSSearchFieldDelegate,
+    NSSecureTextField, NSTextAlignment, NSTextField, NSTextFieldDelegate, NSTextView,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSNotification, NSNumber, NSObject, NSRange, NSString,
@@ -17,6 +17,7 @@ use objc2_foundation::{
 
 use crate::controls::text_field::*;
 use crate::core::element::NativeElement;
+use crate::core::value::FontDesign;
 use crate::platform::macos::controls::{
     measured, nsstring_is, sync_accessible_label, sync_control_size, sync_enabled, sync_font_size,
     with_width,
@@ -24,6 +25,7 @@ use crate::platform::macos::controls::{
 use crate::platform::macos::host::{
     Layer, NativeHost, NativeRead, Slot, Target, ValueKind, hosted_element, wire,
 };
+use crate::platform::macos::system::tokens::ns_font_weight;
 
 const CHANGE_CHANNEL: u64 = 0;
 
@@ -44,11 +46,70 @@ impl Kind {
     }
 }
 
+thread_local! {
+    /// One font per face asked for, so a field already showing it is left alone.
+    static FACES: RefCell<HashMap<(u64, u32, FontDesign, bool), Retained<NSFont>>> =
+        RefCell::new(HashMap::new());
+}
+
+impl NativeTextField {
+    /// The weight, rounded design and digit widths the app asked for, at the field's size.
+    fn sync_face(&self, field: &NSTextField) {
+        if self.weight.is_none() && self.design == FontDesign::Default && !self.tabular {
+            return;
+        }
+        let points = self
+            .font_size
+            .map(f64::from)
+            .unwrap_or_else(|| NSFont::systemFontSizeForControlSize(self.control_size.into()));
+        let weight = self.weight.unwrap_or(FontWeight::NORMAL);
+        let key = (
+            points.to_bits(),
+            weight.0.to_bits(),
+            self.design,
+            self.tabular,
+        );
+        let font = FACES.with_borrow_mut(|faces| {
+            faces
+                .entry(key)
+                .or_insert_with(|| face(points, weight, self.design, self.tabular))
+                .clone()
+        });
+        if !field.font().is_some_and(|held| held == font) {
+            field.setFont(Some(&font));
+        }
+    }
+}
+
+fn face(points: f64, weight: FontWeight, design: FontDesign, tabular: bool) -> Retained<NSFont> {
+    let weight = ns_font_weight(weight);
+    let base = if tabular {
+        NSFont::monospacedDigitSystemFontOfSize_weight(points, weight)
+    } else {
+        NSFont::systemFontOfSize_weight(points, weight)
+    };
+    if design != FontDesign::Rounded {
+        return base;
+    }
+    // SAFETY: AppKit's constant design name, set before any code runs.
+    let rounded = unsafe { NSFontDescriptorSystemDesignRounded };
+    base.fontDescriptor()
+        .fontDescriptorWithDesign(rounded)
+        .and_then(|descriptor| NSFont::fontWithDescriptor_size(&descriptor, points))
+        .unwrap_or(base)
+}
+
 impl NativeElement for NativeTextField {
     type Host = NativeHost;
 
     fn layout(&self, _: &mut Window, _: &mut App) -> Style {
-        let inputs = (self.control_size, self.font_size.map(f32::to_bits));
+        let inputs = (
+            self.control_size,
+            self.font_size.map(f32::to_bits),
+            self.weight.map(|w| w.0.to_bits()),
+            self.design,
+            self.tabular,
+        );
         let style = measured(self.kind.class(), inputs, |mtm| {
             let field: Retained<NSTextField> = match self.kind {
                 Kind::Plain => NSTextField::new(mtm),
@@ -58,6 +119,7 @@ impl NativeElement for NativeTextField {
             };
             field.setControlSize(self.control_size.into());
             sync_font_size(&field, self.font_size.map(f64::from));
+            self.sync_face(&field);
             field.fittingSize()
         });
         with_width(style, self.stretch.then(|| relative(1.).into()))
@@ -102,6 +164,11 @@ impl NativeElement for NativeTextField {
 
         sync_control_size(&field, self.control_size);
         sync_font_size(&field, self.font_size.map(f64::from));
+        self.sync_face(&field);
+        let align = NSTextAlignment::from(self.align);
+        if field.alignment() != align {
+            field.setAlignment(align);
+        }
         sync_enabled(&field, self.enabled);
         sync_accessible_label(&field, self.accessible_label.as_ref(), "");
         if self.borderless && field.drawsBackground() {
