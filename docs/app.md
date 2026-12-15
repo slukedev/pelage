@@ -23,7 +23,9 @@ source = "icon.png"
 ```
 
 `version` and the executable name come from the `Cargo.toml` next to the manifest (or from
-Cargo, in a build script). `description` is optional, but AppStream needs a summary, so it falls
+Cargo, in a build script). A crate with `version.workspace = true` takes the workspace's
+`[workspace.package] version`, from its `package.workspace` path or the nearest directory above
+with a `[workspace]`; `--version 1.4.2` on the command line sets it outright. `description` is optional, but AppStream needs a summary, so it falls
 back to the name without it.
 
 ## Full example
@@ -182,6 +184,7 @@ cargo run -p pelage-app -- check                       # validate the manifest a
 cargo run -p pelage-app -- generate                    # every platform into target/native-app
 cargo run -p pelage-app -- generate --manifest app/NativeApp.toml --out dist/app \
     --platform ios --platform android
+cargo run -p pelage-app -- generate --version 1.4.2    # when [app] version is missing
 ```
 
 Errors name the field and say what to change, without a backtrace, and the exit status is 1

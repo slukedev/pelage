@@ -9,8 +9,8 @@ const HELP: &str = "\
 pelage-app: icons and packaging files for every platform from NativeApp.toml
 
 USAGE:
-    pelage-app generate [--manifest <path>] [--out <dir>] [--platform <name>]...
-    pelage-app check [--manifest <path>]
+    pelage-app generate [--manifest <path>] [--version <x.y.z>] [--out <dir>] [--platform <name>]...
+    pelage-app check [--manifest <path>] [--version <x.y.z>]
     pelage-app --help
 
 COMMANDS:
@@ -19,12 +19,14 @@ COMMANDS:
 
 OPTIONS:
     --manifest <path>    The manifest (default: NativeApp.toml)
+    --version <x.y.z>    The app's version when [app] version is missing (default: Cargo.toml's)
     --out <dir>          Output directory (default: target/native-app)
     --platform <name>    macos, ios, windows, linux or android; repeat for several
                          (default: all)
     -h, --help           Show this help
 
-A missing [app] version or executable comes from the Cargo.toml next to the manifest.
+A missing [app] version or executable comes from the Cargo.toml next to the manifest, and
+version.workspace = true from the workspace's [workspace.package] version.
 ";
 
 #[derive(Debug, PartialEq)]
@@ -32,9 +34,11 @@ enum Command {
     Help,
     Check {
         manifest: PathBuf,
+        version: Option<String>,
     },
     Generate {
         manifest: PathBuf,
+        version: Option<String>,
         out: PathBuf,
         platforms: Vec<Platform>,
     },
@@ -48,6 +52,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         Some(other) => return Err(format!("unknown command {other:?}; run with --help")),
     };
     let mut manifest = PathBuf::from("NativeApp.toml");
+    let mut version = None;
     let mut out = PathBuf::from("target/native-app");
     let mut platforms = Vec::new();
     while let Some(arg) = args.next() {
@@ -59,6 +64,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         match arg.as_str() {
             "-h" | "--help" => return Ok(Command::Help),
             "--manifest" => manifest = PathBuf::from(value("--manifest")?),
+            "--version" => version = Some(value("--version")?),
             "--out" if command == "generate" => out = PathBuf::from(value("--out")?),
             "--platform" if command == "generate" => {
                 let name = value("--platform")?;
@@ -75,29 +81,34 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         platforms = Platform::ALL.to_vec();
     }
     Ok(match command {
-        "check" => Command::Check { manifest },
+        "check" => Command::Check { manifest, version },
         _ => Command::Generate {
             manifest,
+            version,
             out,
             platforms,
         },
     })
 }
 
-fn load(manifest: &Path) -> Result<(Manifest, PathBuf), Error> {
+fn load(manifest: &Path, version: Option<String>) -> Result<(Manifest, PathBuf), Error> {
     let dir = match manifest.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
         _ => PathBuf::from("."),
     };
-    let parsed = Manifest::load(manifest, &Defaults::from_cargo_toml(&dir))?;
+    let mut defaults = Defaults::from_cargo_toml(&dir);
+    if version.is_some() {
+        defaults.version = version;
+    }
+    let parsed = Manifest::load(manifest, &defaults)?;
     Ok((parsed, dir))
 }
 
 fn run(command: Command) -> Result<(), Error> {
     match command {
         Command::Help => print!("{HELP}"),
-        Command::Check { manifest } => {
-            let (parsed, dir) = load(&manifest)?;
+        Command::Check { manifest, version } => {
+            let (parsed, dir) = load(&manifest, version)?;
             pelage_app::check(&parsed, &dir)?;
             println!(
                 "{}: {} ({}) is valid",
@@ -108,10 +119,11 @@ fn run(command: Command) -> Result<(), Error> {
         }
         Command::Generate {
             manifest,
+            version,
             out,
             platforms,
         } => {
-            let (parsed, dir) = load(&manifest)?;
+            let (parsed, dir) = load(&manifest, version)?;
             let files = pelage_app::generate(&parsed, &dir, &out, &platforms)?;
             for file in &files {
                 println!("{}", out.join(file).display());
@@ -158,6 +170,7 @@ mod tests {
             parse_args(&args(&["generate"])),
             Ok(Command::Generate {
                 manifest: "NativeApp.toml".into(),
+                version: None,
                 out: "target/native-app".into(),
                 platforms: Platform::ALL.to_vec(),
             })
@@ -180,10 +193,27 @@ mod tests {
             command,
             Command::Generate {
                 manifest: "NativeApp.toml".into(),
+                version: None,
                 out: "o".into(),
                 platforms: vec![Platform::Ios, Platform::Linux],
             }
         );
+    }
+
+    #[test]
+    fn version_overrides_cargo_for_both_commands() {
+        assert_eq!(
+            parse_args(&args(&["check", "--version", "1.2.0"])),
+            Ok(Command::Check {
+                manifest: "NativeApp.toml".into(),
+                version: Some("1.2.0".into()),
+            })
+        );
+        assert!(matches!(
+            parse_args(&args(&["generate", "--version", "3.0.0"])),
+            Ok(Command::Generate { version: Some(v), .. }) if v == "3.0.0"
+        ));
+        assert!(parse_args(&args(&["check", "--version"])).is_err());
     }
 
     #[test]

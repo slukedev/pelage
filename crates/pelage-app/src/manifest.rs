@@ -22,33 +22,62 @@ pub struct Defaults {
 
 impl Defaults {
     /// Reads `[package] version` and `[package] name` from the `Cargo.toml` in `dir`, if there
-    /// is one. Workspace-inherited values (`version.workspace = true`) are not followed.
+    /// is one. `version.workspace = true` takes `[workspace.package] version` from the workspace
+    /// root: the `package.workspace` path when set, else the nearest ancestor with `[workspace]`.
     pub fn from_cargo_toml(dir: &Path) -> Self {
-        #[derive(Deserialize)]
-        struct CargoToml {
-            package: Option<Package>,
-        }
-        #[derive(Deserialize)]
-        struct Package {
-            name: Option<toml::Value>,
-            version: Option<toml::Value>,
-        }
-        let text = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap_or_default();
-        let package = toml::from_str::<CargoToml>(&text)
-            .ok()
-            .and_then(|cargo| cargo.package);
-        let string = |value: Option<toml::Value>| match value {
-            Some(toml::Value::String(text)) => Some(text),
+        let Some(package) =
+            read_toml(&dir.join("Cargo.toml")).and_then(|cargo| cargo.get("package").cloned())
+        else {
+            return Self::default();
+        };
+        let version = match package.get("version") {
+            Some(toml::Value::String(text)) => Some(text.clone()),
+            Some(toml::Value::Table(table))
+                if table.get("workspace") == Some(&toml::Value::Boolean(true)) =>
+            {
+                let root = match package.get("workspace") {
+                    Some(toml::Value::String(path)) => Some(dir.join(path)),
+                    _ => workspace_root(dir),
+                };
+                root.and_then(|root| workspace_version(&root))
+            }
             _ => None,
         };
-        match package {
-            Some(package) => Self {
-                version: string(package.version),
-                executable: string(package.name),
-            },
-            None => Self::default(),
+        Self {
+            version,
+            executable: package
+                .get("name")
+                .and_then(toml::Value::as_str)
+                .map(str::to_owned),
         }
     }
+}
+
+fn read_toml(path: &Path) -> Option<toml::Table> {
+    let text = std::fs::read_to_string(path).ok()?;
+    text.parse::<toml::Table>().ok()
+}
+
+/// The nearest directory above `dir` whose `Cargo.toml` has a `[workspace]` table.
+fn workspace_root(dir: &Path) -> Option<PathBuf> {
+    let dir = std::path::absolute(dir).ok()?;
+    dir.ancestors()
+        .skip(1)
+        .find(|ancestor| {
+            read_toml(&ancestor.join("Cargo.toml"))
+                .is_some_and(|cargo| cargo.contains_key("workspace"))
+        })
+        .map(Path::to_path_buf)
+}
+
+fn workspace_version(root: &Path) -> Option<String> {
+    let cargo = read_toml(&root.join("Cargo.toml"))?;
+    cargo
+        .get("workspace")?
+        .get("package")?
+        .get("version")?
+        .as_str()
+        .map(str::to_owned)
 }
 
 /// A validated `NativeApp.toml`.

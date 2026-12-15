@@ -481,8 +481,56 @@ fn defaults_read_package_name_and_version() {
 }
 
 #[test]
-fn defaults_ignore_workspace_inherited_version() {
-    let dir = std::env::temp_dir().join(format!("ng-app-defaults-ws-{}", std::process::id()));
+fn defaults_follow_a_workspace_inherited_version() {
+    let root = std::env::temp_dir().join(format!("ng-app-defaults-ws-{}", std::process::id()));
+    let member = root.join("crates/notes");
+    std::fs::create_dir_all(&member).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/*\"]\n\n[workspace.package]\nversion = \"2.3.1\"\n",
+    )
+    .unwrap();
+    // A Cargo.toml between the member and the root that is not a workspace is passed over.
+    std::fs::write(
+        root.join("crates/Cargo.toml"),
+        "[package]\nname = \"other\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        member.join("Cargo.toml"),
+        "[package]\nname = \"notes\"\nversion.workspace = true\n",
+    )
+    .unwrap();
+    let defaults = Defaults::from_cargo_toml(&member);
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(defaults.version.as_deref(), Some("2.3.1"));
+    assert_eq!(defaults.executable.as_deref(), Some("notes"));
+}
+
+#[test]
+fn defaults_follow_an_explicit_workspace_path() {
+    let root = std::env::temp_dir().join(format!("ng-app-defaults-wsp-{}", std::process::id()));
+    let member = root.join("apps/notes");
+    std::fs::create_dir_all(root.join("ws")).unwrap();
+    std::fs::create_dir_all(&member).unwrap();
+    std::fs::write(
+        root.join("ws/Cargo.toml"),
+        "[workspace]\n\n[workspace.package]\nversion = \"5.0.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        member.join("Cargo.toml"),
+        "[package]\nname = \"notes\"\nworkspace = \"../../ws\"\nversion = { workspace = true }\n",
+    )
+    .unwrap();
+    let defaults = Defaults::from_cargo_toml(&member);
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(defaults.version.as_deref(), Some("5.0.0"));
+}
+
+#[test]
+fn defaults_without_a_workspace_version_leave_it_missing() {
+    let dir = std::env::temp_dir().join(format!("ng-app-defaults-nows-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("Cargo.toml"),
