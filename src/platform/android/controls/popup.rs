@@ -3,21 +3,22 @@
 //! way). `pull_down(true)` is a button opening the menu, entry 0 on its face. Rows are the
 //! Expressive menu items: the selected one in the selected shape and colours.
 //!
-//! `bezel_style` picks the pull-down's button as for a button; `bordered` is macOS only and
-//! ignored; `tinted` gives the pull-down the tonal button. `control_size`, `font_size` and
+//! A titled pull-down is an outlined button; `bezel_style` picks another as for a button;
+//! `bordered` is macOS only and ignored; `tinted` gives the pull-down the tonal button. `control_size`, `font_size` and
 //! `width` size it as a text field.
 
 use std::rc::Rc;
 
+use crate::controls::button::ButtonBezel;
 use crate::controls::menu::NativePopup;
 use crate::platform::android::batch::Prop;
-use crate::platform::android::controls::rules::{button_kind, control_size};
+use crate::platform::android::controls::rules::{ButtonKind, button_kind, control_size};
 use crate::platform::android::controls::symbols::material_name;
 use crate::platform::android::controls::write_label;
 use crate::platform::android::host::{EventPayload, NativeEvent, NativeRead, Props};
 
 pub(crate) fn write(popup: &NativePopup, name: Option<&str>, props: &mut Props<'_>) {
-    let kind = button_kind(popup.bezel, popup.tinted, true, false);
+    let kind = face_kind(popup);
     props
         .menu(Prop::Menu, &popup.entries, &material_name)
         .i32(
@@ -31,6 +32,20 @@ pub(crate) fn write(popup: &NativePopup, name: Option<&str>, props: &mut Props<'
         .opt(Prop::FontSize, popup.font_size.map(f32::from), Props::f32)
         .bool(Prop::Enabled, popup.enabled);
     write_label(props, name);
+}
+
+/// A titled pull-down at the automatic bezel is Material's menu button, an outlined button with
+/// a dropdown arrow; any other takes its bezel's button.
+fn face_kind(popup: &NativePopup) -> ButtonKind {
+    if popup.pull_down
+        && popup.symbol_face().is_none()
+        && popup.bezel == ButtonBezel::Automatic
+        && !popup.tinted
+    {
+        ButtonKind::Outlined
+    } else {
+        button_kind(popup.bezel, popup.tinted, true, false)
+    }
 }
 
 /// A pick as the `isize` the handler takes: the row's depth-first index.

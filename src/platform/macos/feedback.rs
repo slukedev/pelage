@@ -556,6 +556,21 @@ fn flatten(row: FormRow, depth: usize, window: &mut Window, cx: &mut App, out: &
                     .into_any_element(),
             );
         }
+        // System Settings marks the chosen option with an accent checkmark and no chevron.
+        RowKind::Choice { chosen, on_choose } => {
+            activate = Some(Rc::new(move |window, cx| on_choose(&(), window, cx)));
+            trailing = chosen
+                .then(|| {
+                    sf_symbol_colored(
+                        "checkmark",
+                        px(13.),
+                        FontWeight::SEMIBOLD,
+                        &SymbolColor::Hierarchical(SystemColor::ControlAccent),
+                    )
+                })
+                .flatten()
+                .map(|symbol| symbol.img().into_any_element());
+        }
     }
     let activate = activate.filter(|_| enabled);
     let trailing = trailing.map(|control| {

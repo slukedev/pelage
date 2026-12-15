@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
@@ -65,6 +66,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.sluke.pelage.bridge.Kind
 import dev.sluke.pelage.bridge.Prop
+import dev.sluke.pelage.controls.Haptics
 import dev.sluke.pelage.controls.Icons
 import dev.sluke.pelage.host.ControlHost
 import dev.sluke.pelage.host.ControlNode
@@ -80,6 +82,7 @@ private object RowStyle {
     const val SECURE_ENTRY = 4
     const val EXPANDER = 5
     const val BUTTON = 6
+    const val CHOICE = 7
 }
 
 /** The channel an expander row reports toggles on; values go on channel 0. */
@@ -327,6 +330,30 @@ private fun FormRowItem(row: ControlNode, index: Int, count: Int, host: ControlH
                 },
                 supportingContent = supporting,
                 trailingContent = { Icon(FeedbackIcons.ExpandMore, null, Modifier.rotate(turn)) },
+                content = headline,
+            )
+        }
+
+        RowStyle.CHOICE -> {
+            val chosen = row.bool(Prop.ON, false)
+            SegmentedListItem(
+                onClick = {
+                    Haptics.tick(view)
+                    host.sendTap(row)
+                },
+                shapes = shapes,
+                colors = itemColors,
+                enabled = enabled,
+                modifier = Modifier.semantics {
+                    role = Role.RadioButton
+                    selected = chosen
+                },
+                supportingContent = supporting,
+                trailingContent = if (chosen) {
+                    { Icon(Icons.Check, null, tint = colors.primary) }
+                } else {
+                    null
+                },
                 content = headline,
             )
         }

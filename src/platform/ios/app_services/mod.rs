@@ -9,7 +9,7 @@ mod lifecycle;
 mod notifications;
 mod share;
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use gpui::{App, Task, Window};
 use objc2::rc::Retained;
@@ -91,6 +91,9 @@ fn info_string(bundle: &NSBundle, key: &str) -> Option<String> {
 
 /// The device kind, read from `UIDevice` the first time this runs on the main thread.
 static DEVICE: OnceLock<DeviceKind> = OnceLock::new();
+/// `UIDevice.name`: the user's name for the device with the user-assigned device name
+/// entitlement, else the model ("iPhone") on iOS 16 and later.
+static DEVICE_NAME: Mutex<Option<String>> = Mutex::new(None);
 
 pub(crate) fn system_info() -> SystemInfo {
     let mut info = SystemInfo::unknown();
@@ -100,17 +103,24 @@ pub(crate) fn system_info() -> SystemInfo {
         version.minorVersion,
         version.patchVersion,
     );
-    // `UIDevice` is main-thread only; off the main thread the kind is what the main thread saw.
+    // `UIDevice` is main-thread only; off the main thread the kind and name are what the main
+    // thread last saw.
     let device = match MainThreadMarker::new() {
-        Some(mtm) => Some(
-            *DEVICE
-                .get_or_init(|| device_kind(UIDevice::currentDevice(mtm).userInterfaceIdiom().0)),
-        ),
+        Some(mtm) => {
+            let current = UIDevice::currentDevice(mtm);
+            *DEVICE_NAME.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some(current.name().to_string());
+            Some(*DEVICE.get_or_init(|| device_kind(current.userInterfaceIdiom().0)))
+        }
         None => DEVICE.get().copied(),
     };
     if let Some(device) = device {
         info.device = device;
     }
+    info.device_name = DEVICE_NAME
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
     info.locale = NSLocale::currentLocale().localeIdentifier().to_string();
     info
 }
@@ -215,9 +225,8 @@ pub(crate) fn secure_save(
     secret: Secret,
     cx: &App,
 ) -> Task<Result<(), SystemError>> {
-    cx.background_executor().spawn(async move {
-        keychain::save(Keychain::DataProtection, &service, &account, &secret)?.entitled()
-    })
+    cx.background_executor()
+        .spawn(async move { secure_save_blocking(&service, &account, &secret) })
 }
 
 pub(crate) fn secure_load(
@@ -225,9 +234,8 @@ pub(crate) fn secure_load(
     account: String,
     cx: &App,
 ) -> Task<Result<Option<Secret>, SystemError>> {
-    cx.background_executor().spawn(async move {
-        keychain::load(Keychain::DataProtection, &service, &account)?.entitled()
-    })
+    cx.background_executor()
+        .spawn(async move { secure_load_blocking(&service, &account) })
 }
 
 pub(crate) fn secure_delete(
@@ -235,9 +243,27 @@ pub(crate) fn secure_delete(
     account: String,
     cx: &App,
 ) -> Task<Result<bool, SystemError>> {
-    cx.background_executor().spawn(async move {
-        keychain::delete(Keychain::DataProtection, &service, &account)?.entitled()
-    })
+    cx.background_executor()
+        .spawn(async move { secure_delete_blocking(&service, &account) })
+}
+
+pub(crate) fn secure_save_blocking(
+    service: &str,
+    account: &str,
+    secret: &Secret,
+) -> Result<(), SystemError> {
+    keychain::save(Keychain::DataProtection, service, account, secret)?.entitled()
+}
+
+pub(crate) fn secure_load_blocking(
+    service: &str,
+    account: &str,
+) -> Result<Option<Secret>, SystemError> {
+    keychain::load(Keychain::DataProtection, service, account)?.entitled()
+}
+
+pub(crate) fn secure_delete_blocking(service: &str, account: &str) -> Result<bool, SystemError> {
+    keychain::delete(Keychain::DataProtection, service, account)?.entitled()
 }
 
 pub(crate) fn watch_app_phase(

@@ -597,6 +597,19 @@ fn sheet_header(
     interactive: bool,
 ) -> impl IntoElement {
     if let Some(entry) = handle.top_page() {
+        let close = entry.page.cancel.clone().map(|label| {
+            let handle = handle.clone();
+            native_button("ng-sheet-cancel", label.to_string())
+                .bezel_style(ButtonBezel::Toolbar)
+                .on_click(move |_, window, cx| handle.request_dismiss(true, window, cx))
+        });
+        let primary = entry.page.primary.clone().map(|label| {
+            let handle = handle.clone();
+            native_button("ng-sheet-primary", label.to_string())
+                .default_button(interactive)
+                .enabled(entry.page.primary_enabled)
+                .on_click(move |_, window, cx| handle.activate_primary(window, cx))
+        });
         return div()
             .flex_none()
             .h(px(HEADER))
@@ -605,12 +618,15 @@ fn sheet_header(
             .items_center()
             .gap(px(4.))
             .child(back_button(handle))
-            .child(titles(
+            .child(div().flex_1().min_w_0().child(titles(
                 Some(entry.page.title),
                 entry.page.subtitle,
                 16.,
                 FontWeight::MEDIUM,
-            ));
+            )))
+            .children(close)
+            .children(primary)
+            .child(div().w(px(8.)));
     }
     let cancel = chrome.cancel.clone().map(|label| {
         let handle = handle.clone();
@@ -663,30 +679,37 @@ fn app_bar(
     interactive: bool,
 ) -> impl IntoElement {
     let page = handle.top_page();
-    let close = (page.is_none() && (chrome.cancel.is_some() || chrome.dismissible)).then(|| {
+    // A pushed page keeps its own close and action; without them it shows only back.
+    let (cancel, cancel_done) = match &page {
+        Some(entry) => (entry.page.cancel.clone(), entry.page.cancel_done),
+        None => (
+            chrome
+                .cancel
+                .clone()
+                .or_else(|| chrome.dismissible.then(|| "Close".into())),
+            chrome.cancel_done,
+        ),
+    };
+    let close = cancel.map(|label| {
         let handle = handle.clone();
         native_button("ng-sheet-cancel", "")
-            .symbol(if chrome.cancel_done {
-                "checkmark"
-            } else {
-                "xmark"
-            })
-            .accessible_label(chrome.cancel.clone().unwrap_or_else(|| "Close".into()))
+            .symbol(if cancel_done { "checkmark" } else { "xmark" })
+            .accessible_label(label)
             .bezel_style(ButtonBezel::Toolbar)
             .on_click(move |_, window, cx| handle.request_dismiss(true, window, cx))
     });
     let back = page.is_some().then(|| back_button(handle));
-    let primary = chrome
-        .primary
-        .clone()
-        .filter(|_| page.is_none())
-        .map(|label| {
-            let handle = handle.clone();
-            native_button("ng-sheet-primary", label.to_string())
-                .bezel_style(ButtonBezel::Toolbar)
-                .enabled(chrome.primary_enabled && interactive)
-                .on_click(move |_, window, cx| handle.activate_primary(window, cx))
-        });
+    let (primary_label, primary_enabled) = match &page {
+        Some(entry) => (entry.page.primary.clone(), entry.page.primary_enabled),
+        None => (chrome.primary.clone(), chrome.primary_enabled),
+    };
+    let primary = primary_label.map(|label| {
+        let handle = handle.clone();
+        native_button("ng-sheet-primary", label.to_string())
+            .bezel_style(ButtonBezel::Toolbar)
+            .enabled(primary_enabled && interactive)
+            .on_click(move |_, window, cx| handle.activate_primary(window, cx))
+    });
     let (text, subtitle) = match page {
         Some(entry) => (Some(entry.page.title), entry.page.subtitle),
         None => (chrome.title.clone(), chrome.subtitle.clone()),
@@ -698,8 +721,8 @@ fn app_bar(
             .flex()
             .items_center()
             .gap(px(4.))
-            .children(close)
             .children(back)
+            .children(close)
             .child(div().flex_1().min_w_0().pl(px(12.)).child(titles(
                 text,
                 subtitle,

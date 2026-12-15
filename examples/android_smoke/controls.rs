@@ -17,7 +17,7 @@ use pelage::{
     native_date_picker, native_label, native_level, native_path_control, native_popup,
     native_progress, native_radio, native_root, native_rule, native_scroll, native_search_field,
     native_secure_field, native_segmented, native_slider, native_spinner, native_stepper,
-    native_symbol, native_text_field,
+    native_symbol, native_text_field, native_titled_menu_button,
 };
 
 use pelage::core::theme::SystemColor;
@@ -373,8 +373,7 @@ impl Controls {
                     })),
             )
             .child(
-                native_popup("actions", 0).pull_down(true).entries([
-                    MenuEntry::item("Actions"),
+                native_titled_menu_button("actions", "Actions").entries([
                     MenuEntry::item("Rename").symbol("pencil"),
                     MenuEntry::item("Move")
                         .submenu([MenuEntry::item("Inbox"), MenuEntry::item("Archive")]),

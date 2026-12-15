@@ -60,6 +60,13 @@ jobs:
           SMOKE_NAME: tabs-sheet-page
           SMOKE_SCREEN: "1"
           NG_TABS_SHEET_PAGE: "1"
+      # A second page with its own Close and Done along the bottom.
+      - name: Smoke the tabs with a page of its own buttons
+        run: scripts/macos/smoke.sh target/release/examples/tabs shots 6
+        env:
+          SMOKE_NAME: tabs-sheet-custom
+          SMOKE_SCREEN: "1"
+          NG_TABS_SHEET_PAGE: custom
       - run: cargo build --locked --release --examples --features private-api
       # The vendored gpui crates are checked upstream; ours are gated here.
       - run: cargo clippy --locked --release --all-targets -- -D warnings
@@ -168,6 +175,14 @@ jobs:
           SMOKE_BINARY: target/aarch64-apple-ios-sim/release/examples/tabs
           SMOKE_NAME: tabs-sheet-page
           SIMCTL_CHILD_NG_TABS_SHEET_PAGE: "1"
+      # A second page with Close beside its back button and Done as the confirm button.
+      - name: Smoke the tabs with a page of its own buttons on the simulator
+        run: scripts/ios/smoke.sh tabs "$UDID" shots "$SMOKE_SECONDS"
+        env:
+          UDID: ${{ steps.simulator.outputs.udid }}
+          SMOKE_BINARY: target/aarch64-apple-ios-sim/release/examples/tabs
+          SMOKE_NAME: tabs-sheet-custom
+          SIMCTL_CHILD_NG_TABS_SHEET_PAGE: custom
 
       - name: Upload the iOS smoke
         if: always() && hashFiles('shots/**') != ''
@@ -302,6 +317,14 @@ jobs:
         env:
           NG_TABS_SHEET_PAGE: "1"
 
+      # A second page with its own Close and Done in the command area.
+      - name: Smoke the sheet with a page of its own buttons
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: scripts/windows/sheet.ps1 -Exe target/release/examples/tabs.exe -Out shots/custom -Seconds 6 -Cancel Close
+        env:
+          NG_TABS_SHEET_PAGE: custom
+
       - name: Upload the Windows smoke
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -377,6 +400,29 @@ jobs:
           SMOKE_REQUIRE: 1
           SMOKE_EXAMPLES: linux_showcase
           SHOT_CLICKS: "841,22 825,106"
+      # A pushed step with its own Close and Done, Done enabled once a choice row is picked.
+      - name: Smoke a sheet page with its own buttons
+        run: scripts/linux/smoke.sh shots/sheet-page-buttons
+        env:
+          SMOKE_REQUIRE: 1
+          SMOKE_EXAMPLES: tabs
+          NG_TABS_SHEET_PAGE: custom
+          SHOT_CLICKS: "320,333"
+      # A fixed sheet height in a window too short for it: the sheet shrinks and clips.
+      - name: Smoke a fixed-height sheet in a short window
+        run: scripts/linux/smoke.sh shots/sheet-fixed-height
+        env:
+          SMOKE_REQUIRE: 1
+          SMOKE_EXAMPLES: tabs
+          NG_TABS_SHEET_HEIGHT: 600
+          SHOT_WINDOW_SIZE: 900x420
+      # The Pickers row's titled menu button opened.
+      - name: Smoke a titled menu button
+        run: scripts/linux/smoke.sh shots/titled-menu
+        env:
+          SMOKE_REQUIRE: 1
+          SMOKE_EXAMPLES: linux_showcase
+          SHOT_CLICKS: "580,475"
       # A collapsed sidebar showing the content page from code.
       - name: Smoke a collapsed sidebar showing its content
         run: scripts/linux/smoke.sh shots/sidebar-content

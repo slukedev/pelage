@@ -174,22 +174,23 @@ fn surface(
         window.refresh();
     }
 
-    // The primary action is the root page's; Close stays the dialog's on every page.
-    let primary = chrome
-        .primary
-        .clone()
-        .filter(|_| page.is_none())
-        .map(|label| {
-            let handle = handle.clone();
-            native_button("ng-sheet-primary", label.to_string())
-                .default_button(interactive)
-                .enabled(chrome.primary_enabled)
-                .width(relative(1.))
-                .on_click(move |_, window, cx| handle.activate_primary(window, cx))
-        });
-    let cancel = chrome
-        .cancel
-        .clone()
+    // A pushed page shows its own action, never the root's; Close stays the dialog's.
+    let (primary_label, primary_enabled) = match &page {
+        Some(entry) => (entry.page.primary.clone(), entry.page.primary_enabled),
+        None => (chrome.primary.clone(), chrome.primary_enabled),
+    };
+    let primary = primary_label.map(|label| {
+        let handle = handle.clone();
+        native_button("ng-sheet-primary", label.to_string())
+            .default_button(interactive)
+            .enabled(primary_enabled)
+            .width(relative(1.))
+            .on_click(move |_, window, cx| handle.activate_primary(window, cx))
+    });
+    let cancel = page
+        .as_ref()
+        .and_then(|entry| entry.page.cancel.clone())
+        .or_else(|| chrome.cancel.clone())
         .or_else(|| chrome.dismissible.then(|| "Close".into()))
         .map(|label| {
             let handle = handle.clone();

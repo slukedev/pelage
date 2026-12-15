@@ -189,23 +189,27 @@ mod mac {
                             })),
                     )
             });
-            let cancel = chrome.cancel.clone().map(|label| {
+            let cancel_label = page
+                .as_ref()
+                .and_then(|entry| entry.page.cancel.clone())
+                .or_else(|| chrome.cancel.clone());
+            let cancel = cancel_label.map(|label| {
                 let handle = self.handle.clone();
                 native_button("ng-sheet-cancel", label.to_string())
                     .on_click(move |_, window, cx| handle.request_dismiss(true, window, cx))
             });
-            // The primary action is the root page's; Cancel or Done stays the sheet's.
-            let primary = chrome
-                .primary
-                .clone()
-                .filter(|_| page.is_none())
-                .map(|label| {
-                    let handle = self.handle.clone();
-                    native_button("ng-sheet-primary", label.to_string())
-                        .default_button(true)
-                        .enabled(chrome.primary_enabled)
-                        .on_click(move |_, window, cx| handle.activate_primary(window, cx))
-                });
+            // A pushed page shows its own action, never the root's.
+            let (primary_label, primary_enabled) = match &page {
+                Some(entry) => (entry.page.primary.clone(), entry.page.primary_enabled),
+                None => (chrome.primary.clone(), chrome.primary_enabled),
+            };
+            let primary = primary_label.map(|label| {
+                let handle = self.handle.clone();
+                native_button("ng-sheet-primary", label.to_string())
+                    .default_button(true)
+                    .enabled(primary_enabled)
+                    .on_click(move |_, window, cx| handle.activate_primary(window, cx))
+            });
             let has_buttons = cancel.is_some() || primary.is_some();
             let bar = has_buttons.then(|| {
                 div()

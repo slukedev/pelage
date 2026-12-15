@@ -26,6 +26,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -206,8 +207,11 @@ internal fun PopupControl(node: ControlNode, host: ControlHost, modifier: Modifi
                         Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                         SymbolIcon("expand_more", ButtonDefaults.IconSize)
                     }
-                    if (node.bool(Prop.EMPHASIZED, false) || node.int(Prop.BUTTON_KIND, ButtonKind.TEXT) == ButtonKind.TONAL) {
+                    val kind = node.int(Prop.BUTTON_KIND, ButtonKind.TEXT)
+                    if (node.bool(Prop.EMPHASIZED, false) || kind == ButtonKind.TONAL) {
                         FilledTonalButton({ expanded = true }, ButtonDefaults.shapes(), enabled = enabled, content = content)
+                    } else if (kind == ButtonKind.OUTLINED) {
+                        OutlinedButton({ expanded = true }, ButtonDefaults.shapes(), enabled = enabled, content = content)
                     } else {
                         TextButton({ expanded = true }, ButtonDefaults.shapes(), enabled = enabled, content = content)
                     }

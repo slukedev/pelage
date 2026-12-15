@@ -16,11 +16,13 @@ mod notifications;
 pub(crate) mod rules;
 mod share;
 
+use std::ffi::c_void;
+use std::ptr::NonNull;
 use std::sync::OnceLock;
 
 use gpui::{App, Task, Window};
 use objc2_app_kit::{NSApplication, NSRequestUserAttentionType};
-use objc2_core_foundation::CFString;
+use objc2_core_foundation::{CFRetained, CFString};
 use objc2_foundation::{
     MainThreadMarker, NSBundle, NSFileManager, NSLocale, NSProcessInfo, NSSearchPathDirectory,
     NSSearchPathDomainMask, NSString,
@@ -39,7 +41,10 @@ use crate::system::{AwakeToken, PhaseUpdates, StateWatch};
 pub(crate) use integration::{
     clipboard_change_count, set_taskbar_progress, show_tray, watch_system_state, write_clipboard,
 };
-pub(crate) use keychain::{secure_delete, secure_load, secure_save};
+pub(crate) use keychain::{
+    secure_delete, secure_delete_blocking, secure_load, secure_load_blocking, secure_save,
+    secure_save_blocking,
+};
 pub(crate) use login::{launch_at_login, set_launch_at_login};
 pub(crate) use notifications::{
     listen_for_activations, notification_permission, notify, open_notification_settings,
@@ -134,7 +139,24 @@ pub(crate) fn system_info() -> SystemInfo {
             version.patchVersion,
         ),
         locale: NSLocale::currentLocale().localeIdentifier().to_string(),
+        device_name: computer_name(),
         ..SystemInfo::unknown()
+    }
+}
+
+#[link(name = "SystemConfiguration", kind = "framework")]
+unsafe extern "C" {
+    fn SCDynamicStoreCopyComputerName(store: *const c_void, encoding: *mut u32) -> *mut CFString;
+}
+
+/// The Computer Name from System Settings ▸ General ▸ Sharing, which configd answers from
+/// memory. Asked each time, as the user can rename the Mac while the app runs.
+fn computer_name() -> Option<String> {
+    // SAFETY: a null store asks configd for a session of its own; a null encoding pointer is
+    // allowed. The answer is a +1 CFStringRef or null, released by `CFRetained`.
+    unsafe {
+        let name = SCDynamicStoreCopyComputerName(std::ptr::null(), std::ptr::null_mut());
+        NonNull::new(name).map(|name| CFRetained::from_raw(name).to_string())
     }
 }
 

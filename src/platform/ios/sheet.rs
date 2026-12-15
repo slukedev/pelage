@@ -52,6 +52,8 @@ pub(crate) trait PageNavigator {
     fn push(&self, page: AnyWindowHandle, cx: &mut App);
     /// Pops `count` pages, animated as UIKit pops.
     fn pop(&self, count: usize, cx: &mut App);
+    /// Enables or disables the action of the page at `depth` (1 is the first pushed page).
+    fn page_primary_enabled(&self, depth: usize, enabled: bool);
 }
 
 struct Navigator {
@@ -83,6 +85,20 @@ impl PageNavigator for Navigator {
         } else {
             let to = controllers.objectAtIndex(len - 1 - count);
             let _ = navigation.popToViewController_animated(&to, true);
+        }
+    }
+
+    fn page_primary_enabled(&self, depth: usize, enabled: bool) {
+        let Some(navigation) = self.navigation.load() else {
+            return;
+        };
+        let controllers = navigation.viewControllers();
+        if depth == 0 || depth >= controllers.len() {
+            return;
+        }
+        let item = controllers.objectAtIndex(depth).navigationItem();
+        if let Some(primary) = item.rightBarButtonItem() {
+            primary.setEnabled(enabled);
         }
     }
 }
@@ -117,13 +133,66 @@ pub(crate) fn open_page<V: gpui::Render + 'static>(
         })
         .ok()?;
     let window: AnyWindowHandle = opened.into();
-    let _ = window.update(cx, |_, window, _| {
+    let _ = window.update(cx, |_, window, cx| {
         let controller = gpui_controller(window);
         let item = controller.navigationItem();
         item.setTitle(Some(&NSString::from_str(&page.title)));
         set_subtitle(&item, page.subtitle.as_deref());
+        page_buttons(&item, &page, handle, &window.to_async(cx));
     });
     Some(window)
+}
+
+/// A page's own Close beside its back button and its action as the confirm button.
+fn page_buttons(
+    item: &objc2_ui_kit::UINavigationItem,
+    page: &SheetPage,
+    handle: &SheetHandle,
+    cx: &AsyncWindowContext,
+) {
+    let mtm = MainThreadMarker::new().expect("gpui runs its windows on the main thread");
+    let button = |system, label: &str, run: Rc<dyn Fn(&SheetHandle, &mut Window, &mut App)>| {
+        let (cx, handle) = (cx.clone(), handle.clone());
+        let block = RcBlock::new(move |_: NonNull<UIAction>| {
+            guard(|| {
+                let (handle, run) = (handle.clone(), run.clone());
+                defer(&cx, move |window, cx| run(&handle, window, cx));
+            })
+        });
+        // SAFETY: the block is valid for the call, and UIKit copies it into the action.
+        let action = unsafe { UIAction::actionWithHandler(RcBlock::as_ptr(&block), mtm) };
+        let made = UIBarButtonItem::initWithBarButtonSystemItem_primaryAction(
+            UIBarButtonItem::alloc(mtm),
+            system,
+            Some(&action),
+        );
+        made.setAccessibilityLabel(Some(&NSString::from_str(label)), mtm);
+        made
+    };
+    if let Some(label) = &page.cancel {
+        let system = if page.cancel_done {
+            UIBarButtonSystemItem::Done
+        } else {
+            UIBarButtonSystemItem::Close
+        };
+        let close = button(
+            system,
+            label,
+            Rc::new(|handle, window, cx| handle.request_dismiss(true, window, cx)),
+        );
+        item.setLeftItemsSupplementBackButton(true);
+        item.setLeftBarButtonItem(Some(&close));
+    }
+    if let Some(label) = &page.primary {
+        let next = button(
+            UIBarButtonSystemItem::Done,
+            label,
+            Rc::new(|handle, window, cx| handle.activate_primary(window, cx)),
+        );
+        next.setStyle(UIBarButtonItemStyle::Prominent);
+        next.setEnabled(page.primary_enabled);
+        item.setRightBarButtonItem(Some(&next));
+    }
 }
 
 /// Closes a page's GPUI window once UIKit no longer shows it.
@@ -303,8 +372,9 @@ fn detent_for(
     }
 }
 
-/// The cancel button's label and whether it is Done, and the primary's label.
-type Made = (Option<(String, bool)>, Option<String>);
+/// The cancel button's label, whether it is Done and whether it sits trailing, and the
+/// primary's label.
+type Made = (Option<(String, bool, bool)>, Option<String>);
 
 /// The navigation bar's buttons, kept so a change from the content reaches them.
 struct Bar {
@@ -365,17 +435,18 @@ impl Bar {
     /// Makes the buttons the chrome asks for: Cancel as the close button, or Done's checkmark
     /// for a sheet with nothing to lose, and the primary action as the prominent confirm button.
     fn remake(&self, chrome: &Chrome) {
+        let trailing = chrome.cancel_done && chrome.done_trailing && chrome.primary.is_none();
         let wanted = (
             chrome
                 .cancel
                 .as_ref()
-                .map(|label| (label.to_string(), chrome.cancel_done)),
+                .map(|label| (label.to_string(), chrome.cancel_done, trailing)),
             chrome.primary.as_ref().map(|label| label.to_string()),
         );
         if self.made.borrow().as_ref() == Some(&wanted) {
             return;
         }
-        let cancel = wanted.0.as_ref().map(|(label, done)| {
+        let cancel = wanted.0.as_ref().map(|(label, done, _)| {
             let system = if *done {
                 UIBarButtonSystemItem::Done
             } else {
@@ -393,8 +464,13 @@ impl Bar {
             made
         });
         let navigation = self.controller.navigationItem();
-        navigation.setLeftBarButtonItem(cancel.as_deref());
-        navigation.setRightBarButtonItem(primary.as_deref());
+        if trailing {
+            navigation.setLeftBarButtonItem(None);
+            navigation.setRightBarButtonItem(cancel.as_deref());
+        } else {
+            navigation.setLeftBarButtonItem(cancel.as_deref());
+            navigation.setRightBarButtonItem(primary.as_deref());
+        }
         *self.cancel.borrow_mut() = cancel;
         *self.primary.borrow_mut() = primary;
         *self.made.borrow_mut() = Some(wanted);

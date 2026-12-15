@@ -70,6 +70,23 @@ pub(super) async fn within<T>(
     }
 }
 
+/// As [`within`], blocking the calling thread on zbus's own reactor; never the UI thread.
+pub(super) fn block_within<T>(
+    limit: Duration,
+    what: &str,
+    future: impl Future<Output = Result<T, SystemError>>,
+) -> Result<T, SystemError> {
+    async_io::block_on(async {
+        match select(pin!(future), async_io::Timer::after(limit)).await {
+            Either::Left((result, _)) => result,
+            Either::Right(_) => Err(SystemError::Failed(format!(
+                "{what} did not answer within {} s",
+                limit.as_secs()
+            ))),
+        }
+    })
+}
+
 /// The window's X11 id; Wayland gives none, as GPUI does not export an xdg-foreign handle.
 pub(super) fn xid(window: &Window) -> Option<c_ulong> {
     let handle = HasWindowHandle::window_handle(window).ok()?;

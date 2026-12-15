@@ -280,9 +280,15 @@ pub struct SystemInfo {
     pub device: DeviceKind,
     /// The user's language as a BCP 47 tag, such as `en-US`; `und` when unknown.
     pub locale: String,
+    /// The name the user gave this device, as the system shows it ("Luke's MacBook Pro"), to
+    /// tell their devices apart; `None` when the system has none to give. iOS 16 and later
+    /// answer only the model ("iPhone") unless the app has Apple's user-assigned device name
+    /// entitlement.
+    pub device_name: Option<String>,
 }
 
 const OS_VERSION_MAX_BYTES: usize = 64;
+const DEVICE_NAME_MAX_BYTES: usize = 128;
 
 impl SystemInfo {
     /// What is known without asking the OS: the target's OS, the usual device for it, no
@@ -297,25 +303,33 @@ impl SystemInfo {
                 _ => DeviceKind::Desktop,
             },
             locale: "und".to_owned(),
+            device_name: None,
         }
     }
 
     /// The same info with what the OS reported made safe to show: control characters dropped
-    /// from the version, which is cut to 64 bytes, and the locale through [`normalize_locale`].
+    /// from the version and the device name, which are cut to 64 and 128 bytes, a blank name
+    /// `None`, and the locale through [`normalize_locale`].
     pub(crate) fn sanitized(self) -> Self {
-        let mut os_version: String = self
-            .os_version
-            .trim()
-            .chars()
-            .filter(|c| !c.is_control())
-            .collect();
-        truncate_at_char(&mut os_version, OS_VERSION_MAX_BYTES);
+        let device_name = self
+            .device_name
+            .as_deref()
+            .map(|name| shown(name, DEVICE_NAME_MAX_BYTES))
+            .filter(|name| !name.is_empty());
         Self {
-            os_version,
+            os_version: shown(&self.os_version, OS_VERSION_MAX_BYTES),
             locale: normalize_locale(&self.locale),
+            device_name,
             ..self
         }
     }
+}
+
+/// `text` trimmed, without control characters, and cut to `max_bytes` on a character boundary.
+fn shown(text: &str, max_bytes: usize) -> String {
+    let mut text: String = text.chars().filter(|c| !c.is_control()).collect();
+    truncate_at_char(&mut text, max_bytes);
+    text.trim().to_owned()
 }
 
 fn truncate_at_char(text: &mut String, max_bytes: usize) {
@@ -649,6 +663,27 @@ mod tests {
         assert!(info.os_version.len() <= 64);
         assert!(info.os_version.starts_with("26.1[0m"));
         assert_eq!(info.locale, "fr-FR");
+    }
+
+    #[test]
+    fn sanitized_device_names_are_one_short_line_or_none() {
+        let named = |name: &str| {
+            SystemInfo {
+                device_name: Some(name.to_owned()),
+                ..SystemInfo::unknown()
+            }
+            .sanitized()
+            .device_name
+        };
+        assert_eq!(
+            named("  Luke\u{2019}s MacBook Pro\n"),
+            Some("Luke\u{2019}s MacBook Pro".into())
+        );
+        assert_eq!(named("Pixel\u{0}\u{1b}9"), Some("Pixel9".into()));
+        assert_eq!(named(" \t "), None);
+        let long = named(&"\u{e9}".repeat(100)).unwrap();
+        assert_eq!(long.len(), 128);
+        assert!(long.chars().all(|c| c == '\u{e9}'));
     }
 
     #[test]

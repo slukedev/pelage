@@ -164,6 +164,14 @@ impl NativeTextField {
         self
     }
 
+    /// Whether focus draws Adwaita's focus ring around the field, on by default: turn it off
+    /// for a large borderless entry, such as an amount, whose caret shows the focus. Linux
+    /// only; macOS, iOS, Windows and Android draw focus their own way.
+    pub fn focus_ring(mut self, shown: bool) -> Self {
+        self.focus_ring = shown;
+        self
+    }
+
     /// Takes first responder on appearing, with these characters selected.
     pub fn editing(mut self, selected: std::ops::Range<usize>) -> Self {
         self.editing = Some(selected);

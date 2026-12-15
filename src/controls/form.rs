@@ -236,6 +236,10 @@ pub(crate) enum RowKind {
     Button {
         on_click: RowHandler<()>,
     },
+    Choice {
+        chosen: bool,
+        on_choose: RowHandler<()>,
+    },
 }
 
 impl FormRow {
@@ -298,6 +302,21 @@ impl FormRow {
         self.kind = RowKind::Plain {
             control,
             on_activate: Some(Rc::new(handler)),
+        };
+        self
+    }
+
+    /// Makes the row one choice of its section's, as a page of options such as Repeat lists
+    /// them: a click anywhere on it chooses it, the chosen row shows the platform's checkmark,
+    /// and no row shows a chevron, as none leads anywhere. Replaces a trailing control.
+    pub fn choice(
+        mut self,
+        chosen: bool,
+        on_choose: impl Fn(&(), &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.kind = RowKind::Choice {
+            chosen,
+            on_choose: Rc::new(on_choose),
         };
         self
     }
